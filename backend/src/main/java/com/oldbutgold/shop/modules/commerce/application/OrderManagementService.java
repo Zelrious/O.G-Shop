@@ -713,45 +713,39 @@ public class OrderManagementService {
             throw new IllegalStateException("Đơn hàng chưa có mốc giao hàng hợp lệ (validDeliveredAt)");
         }
 
-        // Điều kiện 2: now >= valid_delivered_at + 3 days HOẶC early_completed_at IS NOT NULL
-        boolean isThreeDaysPassed = !now.isBefore(order.getValidDeliveredAt().plus(Duration.ofDays(3)));
+        // Điều kiện 2: now >= valid_delivered_at + 72 giờ (3 ngày) HOẶC early_completed_at IS NOT NULL
+        boolean isThreeDaysPassed = !now.isBefore(order.getValidDeliveredAt().plus(Duration.ofHours(72)));
         boolean isEarlyCompleted = order.getEarlyCompletedAt() != null;
         if (!isThreeDaysPassed && !isEarlyCompleted) {
             throw new IllegalStateException("Chưa đủ 3 ngày kể từ khi giao hàng và đơn hàng chưa được xác nhận hoàn tất sớm");
         }
 
-        // Điều kiện 3: og_order_has_blocking_case(orderId) = false
-        if (jdbcTemplate != null) {
-            try {
-                Boolean hasBlockingCase = jdbcTemplate.queryForObject(
-                        "SELECT og_order_has_blocking_case(?)", Boolean.class, orderId);
-                if (Boolean.TRUE.equals(hasBlockingCase)) {
-                    throw new IllegalStateException("Đơn hàng đang có hồ sơ khiếu nại/trả hàng chưa đóng, không thể giải ngân");
-                }
-            } catch (DataAccessException e) {
-                log.debug("og_order_has_blocking_case check: {}", e.getMessage());
-            }
+        // Điều kiện 3 (Fail-closed): og_order_has_blocking_case(orderId) = false
+        Boolean hasBlockingCase = jdbcTemplate.queryForObject(
+                "SELECT og_order_has_blocking_case(?)", Boolean.class, orderId);
+        if (hasBlockingCase == null) {
+            throw new IllegalStateException("Không thể xác minh trạng thái hồ sơ khiếu nại/trả hàng của đơn #" + orderId);
+        }
+        if (Boolean.TRUE.equals(hasBlockingCase)) {
+            throw new IllegalStateException("Đơn hàng đang có hồ sơ khiếu nại/trả hàng chưa đóng, không thể giải ngân");
         }
 
-        // Điều kiện 4: Không còn money_holds có closed_at IS NULL cho các component của đơn
-        if (jdbcTemplate != null) {
-            try {
-                Boolean hasActiveHold = jdbcTemplate.queryForObject("""
-                        SELECT EXISTS(
-                            SELECT 1 FROM money_holds mh
-                            JOIN order_fund_components ofc ON ofc.component_id = mh.component_id
-                            WHERE ofc.order_id = ? AND mh.closed_at IS NULL
-                        )
-                        """, Boolean.class, orderId);
-                if (Boolean.TRUE.equals(hasActiveHold)) {
-                    throw new IllegalStateException("Đơn hàng có khoản tiền đang bị tạm giữ (money_hold chưa đóng), không thể giải ngân");
-                }
-            } catch (DataAccessException e) {
-                log.debug("money_holds check: {}", e.getMessage());
-            }
+        // Điều kiện 4 (Fail-closed): Không còn money_holds có closed_at IS NULL cho các component của đơn
+        Boolean hasActiveHold = jdbcTemplate.queryForObject("""
+                SELECT EXISTS(
+                    SELECT 1 FROM og_compat.money_holds mh
+                    JOIN og_compat.order_fund_components ofc ON ofc.component_id = mh.component_id
+                    WHERE ofc.order_id = ? AND mh.closed_at IS NULL
+                )
+                """, Boolean.class, orderId);
+        if (hasActiveHold == null) {
+            throw new IllegalStateException("Không thể xác minh khoản tạm giữ (money_holds) của đơn #" + orderId);
+        }
+        if (Boolean.TRUE.equals(hasActiveHold)) {
+            throw new IllegalStateException("Đơn hàng có khoản tiền đang bị tạm giữ (money_hold chưa đóng), không thể giải ngân");
         }
 
-        // Điều kiện 5 (Financial Safety Guard): Không giải ngân COMPLETION nếu đơn có phán quyết cuối hoàn tiền hoặc miễn hoàn tiền hàng (Fail-closed)
+        // Điều kiện 5 (Financial Safety Guard, Fail-closed): Không giải ngân COMPLETION nếu đơn có phán quyết cuối hoàn tiền hoặc miễn hoàn tiền hàng
         Boolean hasRefundDecision = jdbcTemplate.queryForObject("""
                 SELECT EXISTS(
                     SELECT 1 FROM og_compat.case_decisions cd
@@ -763,9 +757,28 @@ public class OrderManagementService {
                       AND cd.outcome IN ('FULL_GOODS_REFUND', 'EXEMPT_GOODS_REFUND')
                 )
                 """, Boolean.class, orderId);
-
+        if (hasRefundDecision == null) {
+            throw new IllegalStateException("Không thể xác minh phán quyết tài chính của đơn #" + orderId);
+        }
         if (Boolean.TRUE.equals(hasRefundDecision)) {
             throw new IllegalStateException("Đơn hàng đã có quyết định hoàn tiền hoặc miễn hoàn tiền hàng (FULL_GOODS_REFUND/EXEMPT_GOODS_REFUND), không thể giải ngân theo hoàn tất.");
+        }
+
+        // Điều kiện 6 (Financial Outcome Guard, Fail-closed): Không ghi giải ngân COMPLETION nếu đơn đã có bút toán hoàn tiền hoặc giải ngân theo luồng khác
+        Boolean hasNonCompletionSettlement = jdbcTemplate.queryForObject("""
+                SELECT EXISTS(
+                    SELECT 1 FROM og_compat.settlement_operations so
+                    JOIN og_compat.order_fund_components ofc ON ofc.component_id = so.component_id
+                    WHERE ofc.order_id = ?
+                      AND so.cause_type <> 'COMPLETION'
+                      AND so.state IN ('REQUESTED', 'PROCESSING', 'CONFIRMED')
+                )
+                """, Boolean.class, orderId);
+        if (hasNonCompletionSettlement == null) {
+            throw new IllegalStateException("Không thể xác minh kết quả tài chính đã ghi của đơn #" + orderId);
+        }
+        if (Boolean.TRUE.equals(hasNonCompletionSettlement)) {
+            throw new IllegalStateException("Đơn hàng đã có kết quả tài chính theo luồng hoàn/quyết định khác, không giải ngân theo hoàn tất thông thường.");
         }
 
         if (isLegacy) {
@@ -1033,7 +1046,7 @@ public class OrderManagementService {
      */
     public OrderManagementDtos.OverdueDeliveryBatchResult reconcileOverdueDeliveries() {
         Instant now = clock.instant();
-        Instant cutoff = now.minus(Duration.ofDays(3));
+        Instant cutoff = now.minus(Duration.ofHours(72));
         List<Long> overdueOrderIds = orderRepository.findOverdueDeliveredOrderIds(cutoff);
 
         List<Long> processedOrderIds = new ArrayList<>();
