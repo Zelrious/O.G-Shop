@@ -1,10 +1,16 @@
 package com.oldbutgold.shop.modules.commerce.application;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.commerce.application.SellerKpiRewardDtos.ClawbackResult;
+import com.oldbutgold.shop.modules.commerce.application.SellerKpiRewardDtos.EvaluationQueueItem;
 import com.oldbutgold.shop.modules.commerce.application.SellerKpiRewardDtos.EvaluationResult;
 import com.oldbutgold.shop.modules.commerce.application.SellerKpiRewardDtos.GrantResult;
 import com.oldbutgold.shop.modules.commerce.application.SellerKpiRewardDtos.MetricCheck;
+import com.oldbutgold.shop.modules.commerce.application.SellerKpiRewardDtos.MonthlyBatchEvaluationResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -46,6 +52,8 @@ public class SellerKpiRewardService {
     public static final int MAX_VERIFIED_REPORTS_2M = 5;
     public static final long MONTHLY_CAP_COINS = 10_000L;
 
+    private static final Logger log = LoggerFactory.getLogger(SellerKpiRewardService.class);
+
     private final JdbcTemplate jdbcTemplate;
     private final ObjectMapper objectMapper;
     private final Clock clock;
@@ -54,6 +62,7 @@ public class SellerKpiRewardService {
     private final long monthlyRewardCoins;
     private final boolean grantEnabled;
     private final boolean clawbackEnabled;
+    private ObjectProvider<SellerKpiRewardService> selfProvider;
 
     @Autowired
     public SellerKpiRewardService(
@@ -64,7 +73,8 @@ public class SellerKpiRewardService {
             @Value("${app.rewards.seller-kpi.policy-version:SELLER_KPI_V1}") String policyVersion,
             @Value("${app.rewards.seller-kpi.monthly-reward-coins:10000}") long monthlyRewardCoins,
             @Value("${app.rewards.seller-kpi.grant-enabled:false}") boolean grantEnabled,
-            @Value("${app.rewards.seller-kpi.clawback-enabled:false}") boolean clawbackEnabled
+            @Value("${app.rewards.seller-kpi.clawback-enabled:false}") boolean clawbackEnabled,
+            ObjectProvider<SellerKpiRewardService> selfProvider
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
@@ -74,6 +84,20 @@ public class SellerKpiRewardService {
         this.monthlyRewardCoins = Math.min(monthlyRewardCoins, MONTHLY_CAP_COINS);
         this.grantEnabled = grantEnabled;
         this.clawbackEnabled = clawbackEnabled;
+        this.selfProvider = selfProvider;
+    }
+
+    public SellerKpiRewardService(
+            JdbcTemplate jdbcTemplate,
+            ObjectMapper objectMapper,
+            Clock clock,
+            String programCode,
+            String policyVersion,
+            long monthlyRewardCoins,
+            boolean grantEnabled,
+            boolean clawbackEnabled
+    ) {
+        this(jdbcTemplate, objectMapper, clock, programCode, policyVersion, monthlyRewardCoins, grantEnabled, clawbackEnabled, null);
     }
 
     /**
@@ -105,7 +129,7 @@ public class SellerKpiRewardService {
             throw new IllegalArgumentException("sellerId không được để trống.");
         }
         YearMonth resolvedCycle = cycleMonth != null ? cycleMonth : YearMonth.now(clock.withZone(VN_ZONE));
-        Instant cutoff = resolveCutoffForCycle(sellerId, resolvedCycle, explicitCutoffAt);
+        Instant cutoff = resolveAndLockCutoffForCycle(sellerId, resolvedCycle, explicitCutoffAt);
         EvaluationResult computed = evaluateInternal(sellerId, resolvedCycle, cutoff, false, effectivePolicyVersion);
 
         String status = computed.eligible() ? "PENDING_APPROVAL" : "INELIGIBLE";
@@ -467,6 +491,183 @@ public class SellerKpiRewardService {
         );
     }
 
+    /**
+     * Monthly batch evaluation job for all approved sellers (Row 63).
+     * ONLY evaluates and persists PENDING_APPROVAL / INELIGIBLE rows into the approval queue.
+     * NEVER auto-grants coins (KTV/Admin approval is mandatory).
+     * Intentionally non-transactional at batch level so each seller runs in an isolated transaction.
+     */
+    public MonthlyBatchEvaluationResult runMonthlyEvaluationBatch(YearMonth cycleMonth, Instant explicitCutoffAt) {
+        YearMonth resolvedCycle = cycleMonth != null
+                ? cycleMonth
+                : YearMonth.now(clock.withZone(VN_ZONE)).minusMonths(1);
+
+        List<Long> sellerIds = jdbcTemplate.query("""
+                SELECT DISTINCT s.seller_id FROM (
+                    SELECT sp.user_id AS seller_id
+                    FROM og_compat.seller_profiles sp
+                    JOIN og_compat.seller_profile_decisions spd ON spd.seller_profile_id = sp.seller_profile_id
+                    WHERE spd.outcome = 'APPROVED'
+                    UNION
+                    SELECT sv.user_id AS seller_id
+                    FROM og_compat.seller_verifications sv
+                    WHERE sv.status = 'VERIFIED'
+                ) s
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM public.seller_kpi_evaluations e
+                    WHERE e.program_code = ?
+                      AND e.seller_id = s.seller_id
+                      AND e.cycle_month = ?
+                )
+                ORDER BY s.seller_id DESC
+                LIMIT 100
+                """, (rs, rowNum) -> rs.getLong("seller_id"), programCode, resolvedCycle.toString());
+
+        int eligiblePending = 0;
+        int ineligible = 0;
+        int alreadyEvaluated = 0;
+        int failed = 0;
+
+        SellerKpiRewardService proxy = (selfProvider != null && selfProvider.getIfAvailable() != null)
+                ? selfProvider.getIfAvailable()
+                : this;
+
+        for (Long sellerId : sellerIds) {
+            try {
+                Integer existingCount = jdbcTemplate.queryForObject("""
+                        SELECT count(*) FROM public.seller_kpi_evaluations
+                        WHERE program_code = ? AND seller_id = ? AND cycle_month = ?
+                          AND status IN ('PENDING_APPROVAL', 'APPROVED_GRANTED')
+                        """, Integer.class, programCode, sellerId, resolvedCycle.toString());
+                if (existingCount != null && existingCount > 0) {
+                    alreadyEvaluated++;
+                    continue;
+                }
+                EvaluationResult res = proxy.evaluateAndPersist(sellerId, resolvedCycle, explicitCutoffAt);
+                if (res.eligible()) {
+                    eligiblePending++;
+                } else {
+                    ineligible++;
+                }
+            } catch (Exception ex) {
+                log.error("Monthly Seller KPI evaluation failed for seller #{} cycle {}: {}",
+                        sellerId, resolvedCycle, ex.getMessage(), ex);
+                failed++;
+            }
+        }
+
+        return new MonthlyBatchEvaluationResult(
+                resolvedCycle.toString(),
+                sellerIds.size(),
+                eligiblePending,
+                ineligible,
+                alreadyEvaluated,
+                failed
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<EvaluationQueueItem> listEvaluations(String cycleMonth, String status, Long sellerId) {
+        StringBuilder sql = new StringBuilder("""
+                SELECT evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
+                       window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
+                       approved_listings_count, completed_orders_2m, delivered_orders_2m,
+                       returned_orders_2m, return_rate_percent, verified_reports_2m,
+                       eligible, reward_coins, failure_reasons, evidence_snapshot,
+                       status, evaluated_at, approved_by, approved_at, approval_note
+                FROM public.seller_kpi_evaluations
+                WHERE program_code = ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(programCode);
+
+        if (cycleMonth != null && !cycleMonth.isBlank()) {
+            sql.append(" AND cycle_month = ?");
+            params.add(cycleMonth.trim());
+        }
+        if (status != null && !status.isBlank()) {
+            sql.append(" AND status = ?");
+            params.add(status.trim().toUpperCase());
+        }
+        if (sellerId != null) {
+            sql.append(" AND seller_id = ?");
+            params.add(sellerId);
+        }
+        sql.append(" ORDER BY evaluated_at DESC");
+
+        return jdbcTemplate.query(sql.toString(), (rs, rowNum) -> mapEvaluationQueueItem(rs), params.toArray());
+    }
+
+    @Transactional(readOnly = true)
+    public EvaluationQueueItem getEvaluationDetail(UUID evaluationId) {
+        List<EvaluationQueueItem> items = jdbcTemplate.query("""
+                SELECT evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
+                       window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
+                       approved_listings_count, completed_orders_2m, delivered_orders_2m,
+                       returned_orders_2m, return_rate_percent, verified_reports_2m,
+                       eligible, reward_coins, failure_reasons, evidence_snapshot,
+                       status, evaluated_at, approved_by, approved_at, approval_note
+                FROM public.seller_kpi_evaluations
+                WHERE evaluation_id = ?
+                """, (rs, rowNum) -> mapEvaluationQueueItem(rs), evaluationId);
+        if (items.isEmpty()) {
+            throw new NoSuchElementException("Không tìm thấy hồ sơ xét KPI #" + evaluationId);
+        }
+        return items.getFirst();
+    }
+
+    private EvaluationQueueItem mapEvaluationQueueItem(java.sql.ResultSet rs) throws java.sql.SQLException {
+        Timestamp approvedTs = rs.getTimestamp("seller_approved_at");
+        Timestamp decisionTs = rs.getTimestamp("approved_at");
+        Object approvedByObj = rs.getObject("approved_by");
+        return new EvaluationQueueItem(
+                rs.getObject("evaluation_id", UUID.class),
+                rs.getString("program_code"),
+                rs.getLong("seller_id"),
+                rs.getString("cycle_month"),
+                rs.getString("policy_version"),
+                rs.getString("timezone"),
+                rs.getTimestamp("window_start_at").toInstant(),
+                rs.getTimestamp("cutoff_at").toInstant(),
+                approvedTs != null ? approvedTs.toInstant() : null,
+                rs.getBoolean("tenure_months_met"),
+                rs.getInt("approved_listings_count"),
+                rs.getInt("completed_orders_2m"),
+                rs.getInt("delivered_orders_2m"),
+                rs.getInt("returned_orders_2m"),
+                rs.getBigDecimal("return_rate_percent"),
+                rs.getInt("verified_reports_2m"),
+                rs.getBoolean("eligible"),
+                rs.getLong("reward_coins"),
+                WALLET_LABEL,
+                fromJsonList(rs.getString("failure_reasons")),
+                fromJsonMap(rs.getString("evidence_snapshot")),
+                rs.getString("status"),
+                rs.getTimestamp("evaluated_at").toInstant(),
+                approvedByObj != null ? ((Number) approvedByObj).longValue() : null,
+                decisionTs != null ? decisionTs.toInstant() : null,
+                rs.getString("approval_note")
+        );
+    }
+
+    private List<String> fromJsonList(String json) {
+        if (json == null || json.isBlank()) return List.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception e) {
+            return List.of();
+        }
+    }
+
+    private Map<String, Object> fromJsonMap(String json) {
+        if (json == null || json.isBlank()) return Map.of();
+        try {
+            return objectMapper.readValue(json, new TypeReference<>() {});
+        } catch (Exception e) {
+            return Map.of();
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<GrantResult> getGrantHistory(Long sellerId) {
         return jdbcTemplate.query("""
@@ -637,9 +838,14 @@ public class SellerKpiRewardService {
 
     private Instant resolveCutoffForCycle(Long sellerId, YearMonth cycleMonth, Instant explicitCutoffAt) {
         if (explicitCutoffAt != null) {
-            return explicitCutoffAt;
+            validateCutoffInput(cycleMonth, explicitCutoffAt);
         }
-        // Reuse existing cutoff_at for this (program, seller, cycle_month) if previously evaluated
+        // Check canonical immutable cutoff table first
+        Optional<Instant> locked = findLockedCutoff(sellerId, cycleMonth);
+        if (locked.isPresent()) {
+            return locked.get();
+        }
+        // Fallback to any existing persisted evaluation cutoff
         List<Timestamp> existingCutoffs = jdbcTemplate.query(
                 """
                 SELECT cutoff_at FROM public.seller_kpi_evaluations
@@ -653,8 +859,57 @@ public class SellerKpiRewardService {
         if (!existingCutoffs.isEmpty() && existingCutoffs.getFirst() != null) {
             return existingCutoffs.getFirst().toInstant();
         }
-        // Default cutoff: end of cycle month (last nanosecond of cycleMonth in Asia/Ho_Chi_Minh) or now if earlier
-        Instant cycleEnd = cycleMonth.plusMonths(1).atDay(1).atStartOfDay(VN_ZONE).toInstant().minusNanos(1);
+        return explicitCutoffAt != null ? explicitCutoffAt : computeDefaultCutoff(cycleMonth);
+    }
+
+    /**
+     * Atomically fixes and returns the single canonical cutoff_at for (program_code, seller_id, cycle_month)
+     * in Asia/Ho_Chi_Minh. Once set, subsequent or concurrent requests cannot alter it.
+     */
+    private Instant resolveAndLockCutoffForCycle(Long sellerId, YearMonth cycleMonth, Instant explicitCutoffAt) {
+        if (explicitCutoffAt != null) {
+            validateCutoffInput(cycleMonth, explicitCutoffAt);
+        }
+        Instant candidate = explicitCutoffAt != null ? explicitCutoffAt : computeDefaultCutoff(cycleMonth);
+
+        jdbcTemplate.update("""
+                INSERT INTO public.seller_kpi_cycle_cutoffs(program_code, seller_id, cycle_month, timezone, cutoff_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (program_code, seller_id, cycle_month) DO NOTHING
+                """,
+                programCode, sellerId, cycleMonth.toString(), TIMEZONE_ID, Timestamp.from(candidate)
+        );
+
+        return findLockedCutoff(sellerId, cycleMonth)
+                .orElseThrow(() -> new IllegalStateException("Không thể cố định mốc chốt cutoff_at cho kỳ " + cycleMonth));
+    }
+
+    private Optional<Instant> findLockedCutoff(Long sellerId, YearMonth cycleMonth) {
+        List<Timestamp> locked = jdbcTemplate.query(
+                """
+                SELECT cutoff_at FROM public.seller_kpi_cycle_cutoffs
+                WHERE program_code = ? AND seller_id = ? AND cycle_month = ?
+                """,
+                (rs, rowNum) -> rs.getTimestamp("cutoff_at"),
+                programCode, sellerId, cycleMonth.toString()
+        );
+        if (!locked.isEmpty() && locked.getFirst() != null) {
+            return Optional.of(locked.getFirst().toInstant());
+        }
+        return Optional.empty();
+    }
+
+    private void validateCutoffInput(YearMonth cycleMonth, Instant explicitCutoffAt) {
+        YearMonth cutoffMonthVn = YearMonth.from(explicitCutoffAt.atZone(VN_ZONE));
+        if (!cutoffMonthVn.equals(cycleMonth)) {
+            throw new IllegalArgumentException(
+                    "Mốc chốt cutoffAt (" + explicitCutoffAt.atZone(VN_ZONE)
+                            + ") phải thuộc đúng kỳ xét " + cycleMonth + " theo múi giờ " + TIMEZONE_ID + ".");
+        }
+    }
+
+    private Instant computeDefaultCutoff(YearMonth cycleMonth) {
+        Instant cycleEnd = cycleMonth.plusMonths(1).atDay(1).atStartOfDay(VN_ZONE).toInstant().minusSeconds(1);
         Instant now = clock.instant();
         return now.isBefore(cycleEnd) ? now : cycleEnd;
     }
@@ -719,6 +974,10 @@ public class SellerKpiRewardService {
     }
 
     private int queryReturnedOrRefundedAmongDeliveredCount(Long sellerId, Instant windowStartAt, Instant cutoffAt) {
+        // Chỉ tính đơn thuộc đúng tập giao thành công hợp lệ trong 2 tháng VÀ đã trả hàng hợp lệ (valid_returned_at <= cutoffAt)
+        // HOẶC đã có phán quyết hoàn tiền cuối FULL_GOODS_REFUND <= cutoffAt
+        // HOẶC đã có bút toán hoàn tiền người mua được xác nhận (REFUND_BUYER CONFIRMED <= cutoffAt).
+        // APPROVE_RETURN ở Vòng 1 chỉ cho phép gửi trả, KHÔNG được tính riêng vào tử số.
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT o.order_id)
                 FROM og_compat.orders o
@@ -730,13 +989,20 @@ public class SellerKpiRewardService {
                       EXISTS (
                           SELECT 1
                           FROM og_compat.cases c
-                          JOIN og_compat.case_rounds cr ON cr.case_id = c.case_id
-                          JOIN og_compat.case_decisions cd ON cd.round_id = cr.round_id
                           WHERE c.order_id = o.order_id
                             AND c.case_type = 'RETURN'
-                            AND cd.is_final = true
-                            AND cd.outcome IN ('APPROVE_RETURN', 'FULL_GOODS_REFUND')
-                            AND cd.decided_at <= ?
+                            AND (
+                                (c.valid_returned_at IS NOT NULL AND c.valid_returned_at <= ?)
+                                OR EXISTS (
+                                    SELECT 1
+                                    FROM og_compat.case_rounds cr
+                                    JOIN og_compat.case_decisions cd ON cd.round_id = cr.round_id
+                                    WHERE cr.case_id = c.case_id
+                                      AND cd.is_final = true
+                                      AND cd.outcome = 'FULL_GOODS_REFUND'
+                                      AND cd.decided_at <= ?
+                                )
+                            )
                       )
                       OR EXISTS (
                           SELECT 1
@@ -749,7 +1015,7 @@ public class SellerKpiRewardService {
                       )
                   )
                 """, Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt),
-                Timestamp.from(cutoffAt), Timestamp.from(cutoffAt));
+                Timestamp.from(cutoffAt), Timestamp.from(cutoffAt), Timestamp.from(cutoffAt));
         return count != null ? count : 0;
     }
 

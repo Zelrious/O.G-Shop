@@ -100,4 +100,42 @@ public final class SellerKpiRewardDtos {
             String reason,
             String commandKey
     ) {}
+
+    public record EvaluationQueueItem(
+            UUID evaluationId,
+            String programCode,
+            Long sellerId,
+            String cycleMonth,
+            String policyVersion,
+            String timezone,
+            Instant windowStartAt,
+            Instant cutoffAt,
+            Instant sellerApprovedAt,
+            boolean tenureMet,
+            int approvedListingsCount,
+            int completedOrders2m,
+            int deliveredOrders2m,
+            int returnedOrders2m,
+            BigDecimal returnRatePercent,
+            int verifiedReports2m,
+            boolean eligible,
+            long rewardCoins,
+            String walletLabel,
+            List<String> failureReasons,
+            Map<String, Object> evidenceSnapshot,
+            String status,
+            Instant evaluatedAt,
+            Long approvedBy,
+            Instant approvedAt,
+            String approvalNote
+    ) {}
+
+    public record MonthlyBatchEvaluationResult(
+            String cycleMonth,
+            int totalScanned,
+            int eligiblePendingCount,
+            int ineligibleCount,
+            int alreadyEvaluatedCount,
+            int failedCount
+    ) {}
 }

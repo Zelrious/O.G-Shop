@@ -114,6 +114,10 @@ app:
       enabled: ${UC48_REMINDERS_ENABLED:false}
       fixed-delay-ms: ${UC48_REMINDERS_DELAY:60000}
       on-duty-ktv-id: ${UC48_ON_DUTY_KTV_ID:0}
+    seller-kpi-monthly:
+      enabled: ${SELLER_KPI_MONTHLY_SCHEDULER_ENABLED:false}
+      fixed-delay-ms: ${SELLER_KPI_MONTHLY_SCHEDULER_DELAY:3600000}
+      initial-delay-ms: ${SELLER_KPI_MONTHLY_SCHEDULER_INITIAL_DELAY:60000}
   trustsafety:
     evidence-strict-verify: ${TRUSTSAFETY_EVIDENCE_STRICT_VERIFY:false}
     evidence-storage-root: ${TRUSTSAFETY_EVIDENCE_STORAGE_ROOT:uploads}

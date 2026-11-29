@@ -317,7 +317,7 @@ class SellerKpiRewardPostgresTest {
         Instant justUnder6Months = exact6MonthsAgo.plus(Duration.ofDays(2));
         SellerFixture failingSeller = createApprovedSellerWithListings(justUnder6Months, 2, 2); // 4 listings
         createLegacyDeliveredOrder(failingSeller.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
-        createLegacyDeliveredOrderWithReturn(failingSeller.sellerId(), inWindow, inWindow.plusSeconds(7200), false); // 1/3 = 33.33% FAIL
+        createLegacyDeliveredOrderWithReturn(failingSeller.sellerId(), inWindow, inWindow.plusSeconds(7200), true); // valid return + refund -> 1/3 = 33.33% FAIL
         createLegacyDeliveredOrder(failingSeller.sellerId(), inWindow, false, null);
         for (int i = 1; i <= 6; i++) {
             insertReport(failingSeller.sellerId(), "RESOLVED", ktvId, inWindow.plusSeconds(i * 10L), "INC_F_" + failingSeller.sellerId() + "_" + i);
@@ -359,7 +359,7 @@ class SellerKpiRewardPostgresTest {
         createLegacyDeliveredOrder(seller.sellerId(), inside2m, true, inside2m.plusSeconds(3600));
         createLegacyDeliveredOrder(seller.sellerId(), inside2m, false, null);
         createLegacyDeliveredOrder(seller.sellerId(), inside2m, false, null);
-        createLegacyDeliveredOrderWithReturn(seller.sellerId(), outside2m, outside2m.plusSeconds(3600), false);
+        createLegacyDeliveredOrderWithReturn(seller.sellerId(), outside2m, outside2m.plusSeconds(3600), true);
 
         // 5 reports inside 2m + 1 old report OUTSIDE 2m + 1 LATE-ARRIVING verification AFTER cutoff
         for (int i = 1; i <= 5; i++) {
@@ -381,10 +381,111 @@ class SellerKpiRewardPostgresTest {
         assertThat(evalReconcile.verifiedReports2m()).isEqualTo(5);
         assertThat(evalReconcile.eligible()).isTrue();
 
-        // Evaluating at a later cutoff (after late-arriving verification) sees the 6th verified report -> FAIL!
-        var evalLater = service.evaluateDryRun(seller.sellerId(), cycleMonth, afterCutoff.plusSeconds(60));
+        // Evaluating at a later cutoff (after late-arriving verification) in a fresh cycle month sees the 6th verified report -> FAIL!
+        YearMonth nextCycle = YearMonth.of(2026, 12);
+        Instant nextCycleCutoff = ZonedDateTime.of(2026, 12, 1, 2, 1, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        var evalLater = service.evaluateDryRun(seller.sellerId(), nextCycle, nextCycleCutoff);
         assertThat(evalLater.verifiedReports2m()).isEqualTo(6);
         assertThat(evalLater.eligible()).isFalse();
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("5. Return rate: Round 1 APPROVE_RETURN without buyer shipment counts 0; valid return + confirmed refund counts 1")
+    void returnRate_round1ApproveWithoutReturnCountsZero_andValidReturnPlusRefundCountsOne() {
+        Instant sevenMonthsAgo = cutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant inWindow = cutoff.minus(Duration.ofDays(10));
+
+        // Seller A: 3 delivered orders, 1 has Round 1 APPROVE_RETURN ONLY (Buyer has NOT sent return -> valid_returned_at IS NULL) -> numerator MUST be 0 (0/3 = 0% PASS)
+        SellerFixture sellerApproveOnly = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerApproveOnly.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(sellerApproveOnly.sellerId(), inWindow, false, null);
+        createLegacyDeliveredOrderWithReturn(sellerApproveOnly.sellerId(), inWindow, inWindow.plusSeconds(7200), false); // Round 1 APPROVE_RETURN only!
+
+        var resApproveOnly = service.evaluateDryRun(sellerApproveOnly.sellerId(), cycleMonth, cutoff);
+        assertThat(resApproveOnly.deliveredOrders2m()).isEqualTo(3);
+        assertThat(resApproveOnly.returnedOrders2m()).isZero();
+        assertThat(resApproveOnly.returnRatePercent()).isEqualByComparingTo("0.0000");
+        assertThat(resApproveOnly.eligible()).isTrue();
+
+        // Seller B: 5 delivered orders, 1 order has BOTH valid_returned_at AND Round 2 FULL_GOODS_REFUND -> counted ONCE (1/5 = 20% PASS)
+        SellerFixture sellerReturnAndRefund = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerReturnAndRefund.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
+        createLegacyDeliveredOrderWithReturn(sellerReturnAndRefund.sellerId(), inWindow, inWindow.plusSeconds(7200), true);
+        createLegacyDeliveredOrder(sellerReturnAndRefund.sellerId(), inWindow, false, null);
+        createLegacyDeliveredOrder(sellerReturnAndRefund.sellerId(), inWindow, false, null);
+        createLegacyDeliveredOrder(sellerReturnAndRefund.sellerId(), inWindow, false, null);
+
+        var resReturnAndRefund = service.evaluateDryRun(sellerReturnAndRefund.sellerId(), cycleMonth, cutoff);
+        assertThat(resReturnAndRefund.deliveredOrders2m()).isEqualTo(5);
+        assertThat(resReturnAndRefund.returnedOrders2m()).isEqualTo(1);
+        assertThat(resReturnAndRefund.returnRatePercent()).isEqualByComparingTo("20.0000");
+        assertThat(resReturnAndRefund.eligible()).isTrue();
+    }
+
+    @Test
+    @DisplayName("6. Fixed cutoffAt per (program, seller, month): rejects out-of-month cutoff, preserves locked cutoff on later requests, and converges on concurrent requests with different cutoffs")
+    void fixedCutoff_validation_immutability_andConcurrentConvergence() throws Exception {
+        Instant sevenMonthsAgo = cutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant inWindow = cutoff.minus(Duration.ofDays(15));
+        SellerFixture sellerSeq = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerSeq.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(sellerSeq.sellerId(), inWindow, false, null);
+        createLegacyDeliveredOrder(sellerSeq.sellerId(), inWindow, false, null);
+
+        // (A) Invalid cutoff outside cycleMonth (2026-10-31 for cycle 2026-11) -> rejected
+        Instant outOfMonth = ZonedDateTime.of(2026, 10, 31, 23, 59, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        assertThatThrownBy(() -> service.evaluateAndPersist(sellerSeq.sellerId(), cycleMonth, outOfMonth))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("2026-11");
+
+        // (B) Sequential requests with two different cutoffs -> second request CANNOT change locked cutoff
+        Instant cutoffNov28 = ZonedDateTime.of(2026, 11, 28, 12, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant cutoffNov30 = ZonedDateTime.of(2026, 11, 30, 23, 59, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        var first = service.evaluateAndPersist(sellerSeq.sellerId(), cycleMonth, cutoffNov28);
+        var second = service.evaluateAndPersist(sellerSeq.sellerId(), cycleMonth, cutoffNov30);
+        assertThat(first.cutoffAt()).isEqualTo(cutoffNov28);
+        assertThat(second.cutoffAt()).isEqualTo(cutoffNov28);
+
+        // (C) Concurrent requests creating the same cycle with two different cutoffs -> BOTH converge to ONE single cutoff!
+        SellerFixture sellerConc = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerConc.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(sellerConc.sellerId(), inWindow, false, null);
+        createLegacyDeliveredOrder(sellerConc.sellerId(), inWindow, false, null);
+
+        Instant cutoffA = ZonedDateTime.of(2026, 11, 20, 10, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant cutoffB = ZonedDateTime.of(2026, 11, 25, 18, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<SellerKpiRewardDtos.EvaluationResult> f1 = pool.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                return service.evaluateAndPersist(sellerConc.sellerId(), cycleMonth, cutoffA);
+            });
+            Future<SellerKpiRewardDtos.EvaluationResult> f2 = pool.submit(() -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                return service.evaluateAndPersist(sellerConc.sellerId(), cycleMonth, cutoffB);
+            });
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            var r1 = f1.get(15, TimeUnit.SECONDS);
+            var r2 = f2.get(15, TimeUnit.SECONDS);
+
+            assertThat(r1.cutoffAt()).isEqualTo(r2.cutoffAt());
+            assertThat(r1.cutoffAt()).isIn(cutoffA, cutoffB);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        Integer distinctCutoffs = jdbcTemplate.queryForObject(
+                "SELECT COUNT(DISTINCT cutoff_at) FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = ?",
+                Integer.class, sellerConc.sellerId(), cycleMonth.toString());
+        assertThat(distinctCutoffs).isEqualTo(1);
+        log.info("ROW63_CUTOFF_CONVERGENCE_EVIDENCE: sellerId={} distinctCutoffs={}", sellerConc.sellerId(), distinctCutoffs);
     }
 
     @Test

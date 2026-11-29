@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.YearMonth;
@@ -26,6 +27,24 @@ public class SellerKpiRewardController {
 
     public SellerKpiRewardController(SellerKpiRewardService sellerKpiRewardService) {
         this.sellerKpiRewardService = sellerKpiRewardService;
+    }
+
+    @GetMapping("/evaluations")
+    @PreAuthorize("hasAnyRole('KTV', 'ADMIN')")
+    public ResponseEntity<List<SellerKpiRewardDtos.EvaluationQueueItem>> listEvaluations(
+            @RequestParam(required = false) String cycleMonth,
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long sellerId
+    ) {
+        return ResponseEntity.ok(sellerKpiRewardService.listEvaluations(cycleMonth, status, sellerId));
+    }
+
+    @GetMapping("/evaluations/{evaluationId}")
+    @PreAuthorize("hasAnyRole('KTV', 'ADMIN')")
+    public ResponseEntity<SellerKpiRewardDtos.EvaluationQueueItem> getEvaluationDetail(
+            @PathVariable UUID evaluationId
+    ) {
+        return ResponseEntity.ok(sellerKpiRewardService.getEvaluationDetail(evaluationId));
     }
 
     @PostMapping("/evaluate")
