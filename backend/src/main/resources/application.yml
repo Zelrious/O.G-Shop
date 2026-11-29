@@ -117,6 +117,13 @@ app:
   trustsafety:
     evidence-strict-verify: ${TRUSTSAFETY_EVIDENCE_STRICT_VERIFY:false}
     evidence-storage-root: ${TRUSTSAFETY_EVIDENCE_STORAGE_ROOT:uploads}
+  rewards:
+    seller-kpi:
+      program-code: ${SELLER_KPI_REWARD_PROGRAM_CODE:SELLER_KPI_MONTHLY}
+      policy-version: ${SELLER_KPI_REWARD_POLICY_VERSION:SELLER_KPI_V1}
+      monthly-reward-coins: ${SELLER_KPI_REWARD_COINS:10000}
+      grant-enabled: ${SELLER_KPI_REWARD_GRANT_ENABLED:false}
+      clawback-enabled: ${SELLER_KPI_REWARD_CLAWBACK_ENABLED:false}
 server:
   port: ${BACKEND_PORT:8080}
   error:
