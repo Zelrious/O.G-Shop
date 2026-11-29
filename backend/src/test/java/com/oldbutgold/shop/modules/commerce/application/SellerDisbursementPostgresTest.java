@@ -898,4 +898,105 @@ class SellerDisbursementPostgresTest {
         OrderEntity reloadedOrder = orderRepository.findById(orderId).orElseThrow();
         assertThat(reloadedOrder.getStatus()).isEqualTo(OrderEntity.STATUS_DELIVERED);
     }
+
+    @Test
+    @DisplayName("Row 65: Multi-component partial FAILED (GOODS_CASH CONFIRMED + PLATFORM_GOODS_SUBSIDY FAILED) keeps order DELIVERED on direct & scheduler calls, avoids double release, completes only after safe retry")
+    void testMultiComponent_OneConfirmedOneFailed_BlocksCompletionUntilSafeRetry() {
+        Uc83OrderFixture fixture = createDeliveredUc83Order(buyerId, sellerId, 4);
+        Long orderId = fixture.orderId();
+
+        // 1. GOODS_CASH is already CONFIRMED (250,000)
+        UUID cashOpId = UUID.randomUUID();
+        String cashKey = "DISBURSE:SELLER:" + orderId + ":GOODS_CASH:COMPLETION";
+        jdbcTemplate.update("""
+                INSERT INTO og_compat.settlement_operations(
+                    operation_id, component_id, operation_type, amount, cause_type,
+                    recipient_user_id, state, requested_at, command_key
+                ) VALUES (?, ?, 'RELEASE_SELLER', 250000.00, 'COMPLETION', ?, 'REQUESTED', CURRENT_TIMESTAMP, ?)
+                """, cashOpId, fixture.cashComponentId(), sellerId, cashKey);
+        jdbcTemplate.update("""
+                UPDATE og_compat.settlement_operations
+                SET state = 'CONFIRMED', confirmed_at = CURRENT_TIMESTAMP,
+                    provider = 'INTERNAL_SIMULATED', provider_operation_id = ?
+                WHERE operation_id = ?
+                """, "SIM-RELEASE-" + cashOpId, cashOpId);
+
+        // 2. PLATFORM_GOODS_SUBSIDY is FAILED (50,000)
+        UUID subsidyOpId = UUID.randomUUID();
+        String subsidyKey = "DISBURSE:SELLER:" + orderId + ":PLATFORM_GOODS_SUBSIDY:COMPLETION";
+        jdbcTemplate.update("""
+                INSERT INTO og_compat.settlement_operations(
+                    operation_id, component_id, operation_type, amount, cause_type,
+                    recipient_user_id, state, requested_at, command_key
+                ) VALUES (?, ?, 'RELEASE_SELLER', 50000.00, 'COMPLETION', ?, 'REQUESTED', CURRENT_TIMESTAMP, ?)
+                """, subsidyOpId, fixture.subsidyComponentId(), sellerId, subsidyKey);
+        jdbcTemplate.update("""
+                UPDATE og_compat.settlement_operations
+                SET state = 'FAILED', failure_reason = 'Simulated payout provider timeout'
+                WHERE operation_id = ?
+                """, subsidyOpId);
+
+        // 3. Direct call: order must NOT become COMPLETED; GOODS_CASH must NOT be written a second time
+        var directResp = orderManagementService.disburseSellerFunds(orderId);
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(directResp.status()).isEqualTo(OrderEntity.STATUS_DELIVERED);
+        assertThat(directResp.message()).contains("FAILED");
+        assertThat(directResp.totalDisbursedAmount()).isEqualByComparingTo("250000.00");
+
+        OrderEntity afterDirect = orderRepository.findById(orderId).orElseThrow();
+        assertThat(afterDirect.getStatus()).isEqualTo(OrderEntity.STATUS_DELIVERED);
+        assertThat(afterDirect.getCompletedAt()).isNull();
+
+        Integer cashOpCount = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM og_compat.settlement_operations WHERE component_id = ?",
+                Integer.class, fixture.cashComponentId());
+        BigDecimal cashReleased = jdbcTemplate.queryForObject(
+                "SELECT released_amount FROM og_compat.order_fund_components WHERE component_id = ?",
+                BigDecimal.class, fixture.cashComponentId());
+        BigDecimal subsidyReleased = jdbcTemplate.queryForObject(
+                "SELECT released_amount FROM og_compat.order_fund_components WHERE component_id = ?",
+                BigDecimal.class, fixture.subsidyComponentId());
+        assertThat(cashOpCount).isEqualTo(1);
+        assertThat(cashReleased).isEqualByComparingTo("250000.00");
+        assertThat(subsidyReleased).isEqualByComparingTo("0.00");
+
+        // 4. Scheduler batch path: must NOT mark COMPLETED; reports orderId in failedOrderIds; still zero duplicate writes
+        var batchResult = orderManagementService.reconcileOverdueDeliveries();
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(batchResult.processedOrderIds()).doesNotContain(orderId);
+        assertThat(batchResult.failedOrderIds()).contains(orderId);
+        assertThat(orderRepository.findById(orderId).orElseThrow().getStatus()).isEqualTo(OrderEntity.STATUS_DELIVERED);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM og_compat.settlement_operations WHERE component_id = ?",
+                Integer.class, fixture.cashComponentId())).isEqualTo(1);
+
+        // 5. Safe retry of remaining FAILED component: confirms ONLY subsidy (50,000), keeps GOODS_CASH untouched, and NOW completes order!
+        var retryResp = orderManagementService.retryFailedDisbursement(orderId);
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(retryResp.status()).isEqualTo(OrderEntity.STATUS_COMPLETED);
+        assertThat(retryResp.totalDisbursedAmount()).isEqualByComparingTo("300000.00");
+
+        OrderEntity afterRetry = orderRepository.findById(orderId).orElseThrow();
+        assertThat(afterRetry.getStatus()).isEqualTo(OrderEntity.STATUS_COMPLETED);
+        assertThat(afterRetry.getCompletedAt()).isNotNull();
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM og_compat.settlement_operations WHERE component_id = ?",
+                Integer.class, fixture.cashComponentId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM og_compat.settlement_operations WHERE component_id = ?",
+                Integer.class, fixture.subsidyComponentId())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT released_amount FROM og_compat.order_fund_components WHERE component_id = ?",
+                BigDecimal.class, fixture.cashComponentId())).isEqualByComparingTo("250000.00");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT released_amount FROM og_compat.order_fund_components WHERE component_id = ?",
+                BigDecimal.class, fixture.subsidyComponentId())).isEqualByComparingTo("50000.00");
+    }
 }

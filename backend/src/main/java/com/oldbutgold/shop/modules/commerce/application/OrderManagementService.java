@@ -824,13 +824,14 @@ public class OrderManagementService {
     private OrderManagementDtos.DisbursementResponse disburseUc83Order(OrderEntity order, Instant now) {
         Long orderId = order.getId();
         List<OrderManagementDtos.DisbursementOperationDto> operationsList = new ArrayList<>();
+        List<String> unresolvedReasons = new ArrayList<>();
         BigDecimal totalDisbursed = BigDecimal.ZERO;
 
         if (jdbcTemplate != null) {
             // Khóa order_fund_components theo thứ tự component_type để đảm bảo lock order
             List<FundComponentRecord> components = jdbcTemplate.query("""
                     SELECT component_id, component_type, confirmed_amount, reserved_amount, refunded_amount, released_amount
-                    FROM order_fund_components
+                    FROM og_compat.order_fund_components
                     WHERE order_id = ?
                       AND component_type IN ('GOODS_CASH', 'PLATFORM_GOODS_SUBSIDY')
                     ORDER BY component_type
@@ -859,7 +860,7 @@ public class OrderManagementService {
                 // Kiểm tra xem đã có operation cho command_key này chưa (Idempotency)
                 List<SettlementOpRecord> existing = jdbcTemplate.query("""
                         SELECT operation_id, state, amount
-                        FROM settlement_operations
+                        FROM og_compat.settlement_operations
                         WHERE command_key = ?
                         FOR UPDATE
                         """,
@@ -879,9 +880,13 @@ public class OrderManagementService {
                                 op.amount(), op.state(), commandKey
                         ));
                         totalDisbursed = totalDisbursed.add(op.amount());
+                        // Kiểm tra nếu vẫn còn dư chưa giải ngân trên component đã có op CONFIRMED
+                        if (available.compareTo(BigDecimal.ZERO) > 0) {
+                            unresolvedReasons.add(comp.componentType() + " còn dư " + available + " chưa được giải ngân");
+                        }
                     } else if ("REQUESTED".equals(op.state()) || "PROCESSING".equals(op.state())) {
                         jdbcTemplate.update("""
-                                UPDATE settlement_operations
+                                UPDATE og_compat.settlement_operations
                                 SET state = 'CONFIRMED',
                                     confirmed_at = ?,
                                     provider = 'INTERNAL_SIMULATED',
@@ -895,12 +900,41 @@ public class OrderManagementService {
                                 op.amount(), "CONFIRMED", commandKey
                         ));
                         totalDisbursed = totalDisbursed.add(op.amount());
+                    } else if ("FAILED".equals(op.state())) {
+                        operationsList.add(new OrderManagementDtos.DisbursementOperationDto(
+                                op.operationId(), comp.componentId(), comp.componentType(),
+                                op.amount(), op.state(), commandKey
+                        ));
+                        if (available.compareTo(BigDecimal.ZERO) > 0) {
+                            unresolvedReasons.add(comp.componentType() + " có giao dịch giải ngân trạng thái FAILED (operationId=" + op.operationId() + ", còn thiếu=" + available + ")");
+                        }
+                    } else {
+                        operationsList.add(new OrderManagementDtos.DisbursementOperationDto(
+                                op.operationId(), comp.componentId(), comp.componentType(),
+                                op.amount(), op.state(), commandKey
+                        ));
+                        if (available.compareTo(BigDecimal.ZERO) > 0) {
+                            unresolvedReasons.add(comp.componentType() + " có giao dịch giải ngân chưa xác nhận (state=" + op.state() + ")");
+                        }
                     }
                 } else if (available.compareTo(BigDecimal.ZERO) > 0) {
+                    // Kiểm tra nếu có bản ghi FAILED theo cùng component (kể cả command_key khác)
+                    Integer failedOtherOps = jdbcTemplate.queryForObject("""
+                            SELECT count(*) FROM og_compat.settlement_operations
+                            WHERE component_id = ?
+                              AND operation_type = 'RELEASE_SELLER'
+                              AND cause_type = 'COMPLETION'
+                              AND state = 'FAILED'
+                            """, Integer.class, comp.componentId());
+                    if (failedOtherOps != null && failedOtherOps > 0) {
+                        unresolvedReasons.add(comp.componentType() + " có giao dịch giải ngân bị FAILED trước đó (còn thiếu=" + available + "), cần xử lý thử lại an toàn");
+                        continue;
+                    }
+
                     UUID opId = UUID.randomUUID();
                     // 1. Chèn operation ở trạng thái REQUESTED
                     jdbcTemplate.update("""
-                            INSERT INTO settlement_operations(
+                            INSERT INTO og_compat.settlement_operations(
                                 operation_id, component_id, operation_type, amount, cause_type,
                                 recipient_user_id, state, requested_at, command_key
                             ) VALUES (
@@ -914,7 +948,7 @@ public class OrderManagementService {
 
                     // 2. Cập nhật sang CONFIRMED (trigger DB trg_settlement_operation_guard tự động cộng released_amount)
                     jdbcTemplate.update("""
-                            UPDATE settlement_operations
+                            UPDATE og_compat.settlement_operations
                             SET state = 'CONFIRMED',
                                 confirmed_at = ?,
                                 provider = 'INTERNAL_SIMULATED',
@@ -930,8 +964,33 @@ public class OrderManagementService {
                     ));
                     totalDisbursed = totalDisbursed.add(available);
                 }
-                // Nếu available <= 0 và chưa có operation: bỏ qua (không tạo giao dịch 0đ)
+                // Nếu available <= 0 và chưa có operation (khoản 0đ hoặc đã xử lý đủ): bỏ qua hợp lệ
             }
+
+            // Kiểm tra lại toàn bộ component sau khi xử lý: không được hoàn tất đơn nếu còn số dư chưa giải ngân hoặc khoản bị FAILED/chưa xác nhận
+            if (unresolvedReasons.isEmpty()) {
+                BigDecimal remainingTotal = jdbcTemplate.queryForObject("""
+                        SELECT COALESCE(SUM(GREATEST(confirmed_amount - reserved_amount - refunded_amount - released_amount, 0)), 0)
+                        FROM og_compat.order_fund_components
+                        WHERE order_id = ?
+                          AND component_type IN ('GOODS_CASH', 'PLATFORM_GOODS_SUBSIDY')
+                        """, BigDecimal.class, orderId);
+                if (remainingTotal != null && remainingTotal.compareTo(BigDecimal.ZERO) > 0) {
+                    unresolvedReasons.add("Tổng số tiền hàng còn chưa giải ngân: " + remainingTotal);
+                }
+            }
+        }
+
+        if (!unresolvedReasons.isEmpty()) {
+            String detail = String.join("; ", unresolvedReasons);
+            log.warn("Đơn hàng UC83 #{} chưa chuyển COMPLETED do còn khoản giải ngân lỗi/chưa xác nhận: {}", orderId, detail);
+            return new OrderManagementDtos.DisbursementResponse(
+                    orderId,
+                    order.getStatus(),
+                    operationsList,
+                    totalDisbursed,
+                    "Chưa thể hoàn tất đơn hàng vì còn khoản giải ngân chưa xác nhận hoặc bị lỗi: " + detail
+            );
         }
 
         order.markCompleted(now);
@@ -951,6 +1010,33 @@ public class OrderManagementService {
                 totalDisbursed,
                 "Giải ngân tiền bán thành công cho đơn hàng UC83."
         );
+    }
+
+    /**
+     * Thử lại an toàn các khoản giải ngân COMPLETION đang ở trạng thái FAILED của đơn UC83.
+     * Chỉ mở lại phần còn lỗi (FAILED -> REQUESTED) rồi gọi lại {@link #disburseSellerFunds(Long)},
+     * tuyệt đối không ghi lại các khoản đã CONFIRMED.
+     */
+    @Transactional
+    public OrderManagementDtos.DisbursementResponse retryFailedDisbursement(Long orderId) {
+        orderRepository.findByIdForUpdate(orderId)
+                .orElseThrow(() -> new NoSuchElementException("Không tìm thấy đơn hàng #" + orderId));
+
+        int reopened = jdbcTemplate.update("""
+                UPDATE og_compat.settlement_operations so
+                SET state = 'REQUESTED',
+                    failure_reason = NULL
+                FROM og_compat.order_fund_components ofc
+                WHERE so.component_id = ofc.component_id
+                  AND ofc.order_id = ?
+                  AND ofc.component_type IN ('GOODS_CASH', 'PLATFORM_GOODS_SUBSIDY')
+                  AND so.operation_type = 'RELEASE_SELLER'
+                  AND so.cause_type = 'COMPLETION'
+                  AND so.state = 'FAILED'
+                """, orderId);
+
+        log.info("Đã mở lại {} giao dịch giải ngân FAILED sang REQUESTED cho đơn #{}.", reopened, orderId);
+        return disburseSellerFunds(orderId);
     }
 
     private List<OrderManagementDtos.DisbursementOperationDto> queryExistingDisbursementOperations(Long orderId) {
@@ -1065,8 +1151,11 @@ public class OrderManagementService {
                 if (response != null) {
                     if ("Đơn hàng đã được giải ngân và hoàn tất trước đó.".equals(response.message())) {
                         skippedOrderIds.add(orderId);
-                    } else {
+                    } else if (OrderEntity.STATUS_COMPLETED.equals(response.status())) {
                         processedOrderIds.add(orderId);
+                    } else {
+                        log.warn("Overdue delivery auto-disbursement incomplete for order #{}: {}", orderId, response.message());
+                        failedOrderIds.add(orderId);
                     }
                 } else {
                     skippedOrderIds.add(orderId);
