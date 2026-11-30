@@ -47,6 +47,12 @@ function loadInitialSelection(stateSelection?: CartSelectionItem[]): CartSelecti
   return stateSelection ?? [];
 }
 
+// Only a hash of the confirmed content is stored, never the address or phone number itself.
+async function hashFingerprint(content: unknown): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(content)));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 // Command keys survive a reload so that a repeated confirmation replays the same order.
 function loadCommandKeys(): Record<string, string> {
   try {
@@ -245,7 +251,7 @@ export const GroupCheckoutView: React.FC = () => {
     const coins = group.groupIndex === 1 ? group.coinsUsed : 0;
     // One key per account and per confirmed content: a lost response is retried with the same key,
     // while a re-confirmed (changed) checkout gets a new one.
-    const fingerprint = JSON.stringify([accountId, group.deliveryMethod, paymentMethod, shippingAddress, groupItems, voucherCode, coins, group.expectedTotal]);
+    const fingerprint = await hashFingerprint([accountId, group.deliveryMethod, paymentMethod, shippingAddress, groupItems, voucherCode, coins, group.expectedTotal]);
     const commandKeys = loadCommandKeys();
     const commandKey = commandKeys[fingerprint] ?? createBuyNowCommandKey(groupItems[0].productId);
     saveCommandKeys({ ...commandKeys, [fingerprint]: commandKey });

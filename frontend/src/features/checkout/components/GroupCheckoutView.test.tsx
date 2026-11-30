@@ -279,6 +279,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(a.expectedTotal).toBe(130000);
     expect(a.items).toEqual([{ productId: 101, quantity: 1, expectedReturnAllowed: true, expectedUnitPrice: 100000 }]);
     expect(b.commandKey).toBe(a.commandKey);
+    expect(sessionStorage.getItem('og_cart_checkout_command_keys')).not.toMatch(/0900000000|Người Nhận/);
 
     // After the price changed and the Buyer confirmed the new total, a new key is used
     const repriced = structuredClone(singleItemPreview);
