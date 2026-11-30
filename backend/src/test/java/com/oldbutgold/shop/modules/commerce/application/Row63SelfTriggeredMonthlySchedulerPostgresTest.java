@@ -1,0 +1,307 @@
+package com.oldbutgold.shop.modules.commerce.application;
+
+import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.VoucherWalletRepository;
+import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import java.sql.Timestamp;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZonedDateTime;
+import java.util.List;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * Isolated Spring Boot test proving:
+ * 1. SellerKpiMonthlyScheduler auto-triggers via @Scheduled on PostgreSQL 17 and writes
+ *    PENDING_APPROVAL rows into the approval queue WITHOUT auto-granting coins.
+ * 2. Via HTTP (MockMvc): KTV/Admin can inspect the pending queue and approve; Seller is rejected (403);
+ *    wallet increases by 10,000 coins ONLY after approval; duplicate approval does NOT add coins twice.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@ActiveProfiles("test")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@TestPropertySource(properties = {
+        "app.scheduling.seller-kpi-monthly.enabled=true",
+        "app.scheduling.seller-kpi-monthly.initial-delay-ms=1500",
+        "app.scheduling.seller-kpi-monthly.fixed-delay-ms=500",
+        "app.scheduling.seller-kpi-monthly.target-cycle-month=",
+        "app.rewards.seller-kpi.grant-enabled=true",
+        "app.rewards.seller-kpi.clawback-enabled=true"
+})
+@EnabledIfEnvironmentVariable(named = "OGSHOP_TEST_DB_URL", matches = ".+")
+@DisplayName("Row 63 Live Monthly Scheduler + HTTP Approval Queue & RBAC on PostgreSQL")
+class Row63SelfTriggeredMonthlySchedulerPostgresTest {
+
+    private static final Logger log = LoggerFactory.getLogger(Row63SelfTriggeredMonthlySchedulerPostgresTest.class);
+
+    @DynamicPropertySource
+    static void configureProperties(DynamicPropertyRegistry registry) {
+        String url = PostgresTestSafetyGuard.resolveAndAssertSafeFromEnv("OGSHOP_TEST_DB_URL");
+        registry.add("spring.datasource.url", () -> url);
+        registry.add("spring.datasource.username", () -> System.getenv("OGSHOP_TEST_DB_USER"));
+        registry.add("spring.datasource.password", () -> System.getenv("OGSHOP_TEST_DB_PASSWORD"));
+        registry.add("spring.datasource.hikari.connection-init-sql", () -> "SET search_path TO og_compat,public");
+        registry.add("spring.flyway.enabled", PostgresTestSafetyGuard::isFlywayOptInEnabled);
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+    }
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private VoucherWalletRepository voucherWalletRepository;
+
+    private Long buyerId;
+    private Long ktvId;
+    private Long adminId;
+    private Long categoryId;
+
+    @BeforeAll
+    void setUpActors() {
+        buyerId = createUser("r63_sched_buyer");
+        ktvId = createUser("r63_sched_ktv");
+        adminId = createUser("r63_sched_admin");
+        grantRole(buyerId, "BUYER");
+        grantRole(ktvId, "KTV");
+        grantRole(adminId, "ADMIN");
+        categoryId = jdbcTemplate.queryForObject("SELECT min(category_id) FROM og_compat.categories", Long.class);
+    }
+
+    private Long createUser(String prefix) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO og_compat.users(email, password_hash, full_name, status) VALUES (?, 'fixture_pass', ?, 'ACTIVE') RETURNING user_id",
+                Long.class,
+                prefix + "_" + UUID.randomUUID() + "@example.test",
+                "User " + prefix
+        );
+    }
+
+    private void grantRole(Long userId, String roleName) {
+        jdbcTemplate.update("""
+                INSERT INTO og_compat.user_roles(user_id, role_id)
+                SELECT ?, role_id FROM og_compat.roles WHERE role_name = ?
+                ON CONFLICT DO NOTHING
+                """, userId, roleName);
+    }
+
+    @Test
+    @DisplayName("Monthly @Scheduled job queues PENDING_APPROVAL without granting coins; HTTP RBAC, unclosed/future cutoff rejection & idempotent approval verified")
+    void liveMonthlySchedulerQueuesPending_httpKtvAdminApprove_sellerDenied_noDoubleCredit() throws Exception {
+        YearMonth closedCycle = YearMonth.now(SellerKpiRewardService.VN_ZONE).minusMonths(1);
+        YearMonth unclosedCycle = YearMonth.now(SellerKpiRewardService.VN_ZONE);
+        String closedCycleStr = closedCycle.toString();
+        String unclosedCycleStr = unclosedCycle.toString();
+        Instant officialCutoff = SellerKpiRewardService.officialCutoffForCycle(closedCycle);
+        Instant approved7MonthsAgo = officialCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant deliveredInClosedCycle = closedCycle.atDay(15).atTime(10, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
+
+        Long eligibleSellerId = transactionTemplate.execute(status -> {
+            Long sid = createUser("r63_sched_seller");
+            grantRole(sid, "BUYER");
+            grantRole(sid, "SELLER");
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.seller_verifications(user_id, verification_method, status, submitted_at, reviewed_at, verified_by)
+                    VALUES (?, 'MANUAL_ID_DOCUMENT', 'VERIFIED', ?, ?, ?)
+                    """, sid, Timestamp.from(approved7MonthsAgo.minusSeconds(60)), Timestamp.from(approved7MonthsAgo), ktvId);
+
+            for (int i = 0; i < 5; i++) {
+                Long pid = jdbcTemplate.queryForObject("""
+                        INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, workflow_model, quantity_total, return_allowed, delivery_options, status, created_at)
+                        VALUES (?, ?, ?, 'Desc', 100000.00, 'GOOD', 'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb, 'ACTIVE', ?) RETURNING product_id
+                        """, Long.class, sid, categoryId, "R63 Sched Product " + i, Timestamp.from(approved7MonthsAgo.plusSeconds(3600)));
+                jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+            }
+
+            for (int i = 0; i < 3; i++) {
+                boolean completed = (i == 0);
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.orders(
+                            checkout_group_id, buyer_id, seller_id, shipping_recipient_name, shipping_phone_number,
+                            shipping_province, shipping_district, shipping_ward, shipping_detail_address,
+                            subtotal, shipping_fee, total_amount, seller_proceeds,
+                            voucher_discount_amount, buyer_system_fee, seller_system_fee,
+                            payment_due_at, status, workflow_model, valid_delivered_at, completed_at,
+                            version, created_at, updated_at
+                        ) VALUES (
+                            ?, ?, ?, 'Buyer', '0912345678',
+                            'HN', 'BD', 'Ward', 'Detail',
+                            100000, 0, 100000, 100000,
+                            0, 0, 0,
+                            CURRENT_TIMESTAMP + INTERVAL '1 hour', ?, 'LEGACY_V14', ?, ?,
+                            0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                        )
+                        """,
+                        UUID.randomUUID(), buyerId, sid,
+                        completed ? "COMPLETED" : "DELIVERED",
+                        Timestamp.from(deliveredInClosedCycle),
+                        completed ? Timestamp.from(deliveredInClosedCycle.plusSeconds(3600)) : null
+                );
+            }
+            return sid;
+        });
+
+        // 1. Wait for Spring's real @Scheduled thread to evaluate eligibleSellerId into PENDING_APPROVAL (NO manual invocation!).
+        Instant deadline = Instant.now().plusSeconds(240);
+        UUID evaluationId = null;
+        while (Instant.now().isBefore(deadline)) {
+            List<UUID> ids = jdbcTemplate.query(
+                    "SELECT evaluation_id FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = ? AND status = 'PENDING_APPROVAL'",
+                    (rs, rowNum) -> rs.getObject("evaluation_id", UUID.class),
+                    eligibleSellerId, closedCycleStr
+            );
+            if (!ids.isEmpty()) {
+                evaluationId = ids.getFirst();
+                break;
+            }
+            Thread.sleep(150);
+        }
+
+        assertThat(evaluationId).as("Monthly @Scheduled job must auto-populate PENDING_APPROVAL queue").isNotNull();
+
+        // 2. Verify job NEVER auto-granted coins (wallet balance MUST still be 0!)
+        assertThat(voucherWalletRepository.points(eligibleSellerId)).isZero();
+
+        var sellerJwt = jwt().jwt(t -> t.subject(Long.toString(eligibleSellerId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_SELLER"));
+        var ktvJwt = jwt().jwt(t -> t.subject(Long.toString(ktvId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_KTV"));
+        var adminJwt = jwt().jwt(t -> t.subject(Long.toString(adminId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+
+        // 2b. HTTP Cutoff Enforcement:
+        // (i) dryRun=false on unclosed current month -> 400 Bad Request, ZERO rows created in cycle_cutoffs / evaluations
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"dryRun\":false}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+
+        // (ii) Future cutoffAt (both dryRun=false and dryRun=true) -> 400 Bad Request
+        Instant futureCutoff = Instant.now().plus(Duration.ofDays(2));
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"cutoffAt\":\"" + futureCutoff + "\",\"dryRun\":false}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"cutoffAt\":\"" + futureCutoff + "\",\"dryRun\":true}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+
+        // (iii) Preview (dryRun=true) on unclosed current month -> 200 OK, returns KPI details, writes ZERO rows!
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"dryRun\":true}")
+                        .with(ktvJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dryRun").value(true))
+                .andExpect(jsonPath("$.status").value("DRY_RUN"));
+
+        Integer unclosedCutoffs = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM public.seller_kpi_cycle_cutoffs WHERE seller_id = ? AND cycle_month = ?",
+                Integer.class, eligibleSellerId, unclosedCycleStr);
+        Integer unclosedEvals = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = ?",
+                Integer.class, eligibleSellerId, unclosedCycleStr);
+        assertThat(unclosedCutoffs).isZero();
+        assertThat(unclosedEvals).isZero();
+
+        // 3. HTTP RBAC: Seller is DENIED (403) on queue list, detail, and approve
+        mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations")
+                        .param("cycleMonth", closedCycleStr)
+                        .param("status", "PENDING_APPROVAL")
+                        .param("sellerId", eligibleSellerId.toString())
+                        .with(sellerJwt))
+                .andExpect(status().isForbidden());
+
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + evaluationId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Seller self-approve attempt\"}")
+                        .with(sellerJwt))
+                .andExpect(status().isForbidden());
+        assertThat(voucherWalletRepository.points(eligibleSellerId)).isZero();
+
+        // 4. HTTP Queue inspection: KTV lists pending queue, Admin inspects evaluation evidence
+        mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations")
+                        .param("cycleMonth", closedCycleStr)
+                        .param("status", "PENDING_APPROVAL")
+                        .param("sellerId", eligibleSellerId.toString())
+                        .with(ktvJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].evaluationId").value(evaluationId.toString()))
+                .andExpect(jsonPath("$[0].status").value("PENDING_APPROVAL"))
+                .andExpect(jsonPath("$[0].eligible").value(true))
+                .andExpect(jsonPath("$[0].rewardCoins").value(10000))
+                .andExpect(jsonPath("$[0].evidenceSnapshot.approvedListingsCount").value(5));
+
+        mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations/" + evaluationId)
+                        .with(adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.evaluationId").value(evaluationId.toString()))
+                .andExpect(jsonPath("$.timezone").value("Asia/Ho_Chi_Minh"));
+
+        // 5. HTTP Approval by KTV -> wallet increases to 10,000 coins with exact label
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + evaluationId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"KTV verified KPI evidence\"}")
+                        .with(ktvJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.grantedAmount").value(10000))
+                .andExpect(jsonPath("$.walletLabel").value("Thưởng hoạt động người bán"))
+                .andExpect(jsonPath("$.idempotentReplay").value(false));
+
+        assertThat(voucherWalletRepository.points(eligibleSellerId)).isEqualTo(10_000L);
+
+        // 6. Duplicate HTTP Approval by Admin -> idempotent replay, wallet STILL 10,000 coins (no double credit!)
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + evaluationId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Admin duplicate approve\"}")
+                        .with(adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idempotentReplay").value(true));
+
+        assertThat(voucherWalletRepository.points(eligibleSellerId)).isEqualTo(10_000L);
+        var history = voucherWalletRepository.pointsHistory(eligibleSellerId);
+        assertThat(history).hasSize(1);
+        assertThat(history.getFirst().reason()).isEqualTo("Thưởng hoạt động người bán");
+        log.info("ROW63_LIVE_SCHEDULER_HTTP_EVIDENCE: sellerId={} evaluationId={} balance={} history={}",
+                eligibleSellerId, evaluationId, voucherWalletRepository.points(eligibleSellerId), history);
+    }
+}
