@@ -1090,23 +1090,74 @@ public class SellerKpiRewardService {
         return ts != null ? ts.toInstant() : null;
     }
 
+    /**
+     * Counts distinct product_ids belonging to sellerId that were BOTH approved AND published
+     * (status ACTIVE or SOLD, not soft-deleted) as of cutoffAt.
+     *
+     * Rules enforced:
+     * 1. Approval proof before cutoff: an APPROVED decision in og_compat.product_moderation_decisions
+     *    before cutoffAt. p.created_at alone is NEVER accepted as proof of approval (fail-closed on
+     *    insufficient legacy history).
+     * 2. Publication proof before cutoff: if the approval decision has a listing_fee_assessments record
+     *    (UC83 / MANUAL_V27), it must have assessed_at before cutoffAt AND either amount_due = 0 or a
+     *    CONFIRMED listing_fee_charges + listing_fee_receipts with confirmed_at before cutoffAt.
+     * 3. Point-in-time status at cutoff: the latest row in public.product_status_history with
+     *    changed_at before cutoffAt must have new_status IN ('ACTIVE', 'SOLD') and new_deleted_at IS NULL,
+     *    so later status changes after cutoffAt (e.g., HIDDEN/REJECTED/deleted) do not corrupt historical
+     *    cycle evaluations, and listings opened at or after cutoffAt are excluded from the old cycle.
+     * 4. Deduplication: COUNT(DISTINCT p.product_id) counts each listing at most once across revisions.
+     */
     private int queryApprovedListingsCount(Long sellerId, Instant cutoffAt, boolean exclusiveUpperBound) {
         String op = exclusiveUpperBound ? "<" : "<=";
+        Timestamp cutoffTs = Timestamp.from(cutoffAt);
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT p.product_id)
                 FROM og_compat.products p
                 WHERE p.seller_id = ?
-                  AND p.status IN ('ACTIVE', 'SOLD')
+                  AND EXISTS (
+                      SELECT 1
+                      FROM og_compat.product_moderation_decisions pmd
+                      WHERE pmd.product_id = p.product_id
+                        AND pmd.decision = 'APPROVED'
+                        AND pmd.created_at %s ?
+                        AND (
+                            NOT EXISTS (
+                                SELECT 1
+                                FROM og_compat.listing_fee_assessments a
+                                WHERE a.decision_id = pmd.decision_id
+                            )
+            OR EXISTS (
+                SELECT 1
+                FROM og_compat.listing_fee_assessments a
+                WHERE a.decision_id = pmd.decision_id
                   AND (
-                      EXISTS (
-                          SELECT 1 FROM og_compat.product_moderation_decisions pmd
-                          WHERE pmd.product_id = p.product_id
-                            AND pmd.decision = 'APPROVED'
-                            AND pmd.created_at %s ?
+                      a.amount_due = 0
+                      OR EXISTS (
+                          SELECT 1
+                          FROM og_compat.listing_fee_charges c
+                          JOIN og_compat.listing_fee_receipts r ON r.charge_id = c.charge_id
+                          WHERE c.assessment_id = a.assessment_id
+                            AND c.state = 'CONFIRMED'
+                            AND r.confirmed_at %s ?
                       )
-                      OR p.created_at %s ?
                   )
-                """.formatted(op, op), Integer.class, sellerId, Timestamp.from(cutoffAt), Timestamp.from(cutoffAt));
+            )
+        )
+  )
+  AND EXISTS (
+      SELECT 1
+      FROM (
+          SELECT h.new_status, h.new_deleted_at
+          FROM public.product_status_history h
+          WHERE h.product_id = p.product_id
+            AND h.changed_at %s ?
+          ORDER BY h.changed_at DESC, h.history_id DESC
+          LIMIT 1
+      ) status_at_cutoff
+      WHERE status_at_cutoff.new_status IN ('ACTIVE', 'SOLD')
+        AND status_at_cutoff.new_deleted_at IS NULL
+  )
+                """.formatted(op, op, op), Integer.class, sellerId, cutoffTs, cutoffTs, cutoffTs);
         return count != null ? count : 0;
     }
 

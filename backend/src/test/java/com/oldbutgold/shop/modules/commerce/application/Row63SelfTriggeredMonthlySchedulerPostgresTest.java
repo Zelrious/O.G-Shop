@@ -140,12 +140,23 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
                     VALUES (?, 'MANUAL_ID_DOCUMENT', 'VERIFIED', ?, ?, ?)
                     """, sid, Timestamp.from(approved7MonthsAgo.minusSeconds(60)), Timestamp.from(approved7MonthsAgo), ktvId);
 
+            Instant listingTime = approved7MonthsAgo.plusSeconds(3600);
             for (int i = 0; i < 5; i++) {
                 Long pid = jdbcTemplate.queryForObject("""
-                        INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, workflow_model, quantity_total, return_allowed, delivery_options, status, created_at)
-                        VALUES (?, ?, ?, 'Desc', 100000.00, 'GOOD', 'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb, 'ACTIVE', ?) RETURNING product_id
-                        """, Long.class, sid, categoryId, "R63 Sched Product " + i, Timestamp.from(approved7MonthsAgo.plusSeconds(3600)));
+                        INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, workflow_model, quantity_total, return_allowed, delivery_options, status, created_at, updated_at)
+                        VALUES (?, ?, ?, 'Desc', 100000.00, 'GOOD', 'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb, 'PENDING', ?, ?) RETURNING product_id
+                        """, Long.class, sid, categoryId, "R63 Sched Product " + i, Timestamp.from(listingTime), Timestamp.from(listingTime));
                 jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.product_revisions(product_id, revision_no, provenance, state, listed_unit_price, quantity, content_snapshot, created_at)
+                        VALUES (?, 1, 'LEGACY_MIGRATION', 'LEGACY', 100000.00, 10, '{}'::jsonb, ?)
+                        """, pid, Timestamp.from(listingTime));
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.product_moderation_decisions(product_id, reviewer_id, decision, product_version, command_key, created_at, decision_content_revision)
+                        VALUES (?, ?, 'APPROVED', 0, ?, ?, 1)
+                        """, pid, ktvId, "R63_SCHED_MOD_" + UUID.randomUUID(), Timestamp.from(listingTime));
+                jdbcTemplate.update("UPDATE public.products SET status = 'ACTIVE', updated_at = ? WHERE product_id = ?",
+                        Timestamp.from(listingTime), pid);
             }
 
             for (int i = 0; i < 3; i++) {
