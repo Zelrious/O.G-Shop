@@ -6,6 +6,9 @@ import com.oldbutgold.shop.modules.fulfillment.application.GhnWebhookProcessor;
 import com.oldbutgold.shop.modules.fulfillment.application.GhnWebhookService;
 import com.oldbutgold.shop.modules.fulfillment.infrastructure.client.GhnProperties;
 import com.oldbutgold.shop.modules.fulfillment.infrastructure.client.dto.GhnWebhookDtos;
+import com.oldbutgold.shop.modules.trustsafety.application.ReturnCaseDtos;
+import com.oldbutgold.shop.modules.trustsafety.application.ReturnCaseService;
+import com.oldbutgold.shop.modules.trustsafety.infrastructure.persistence.ReturnReasonCode;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -73,6 +76,9 @@ class Row65AutoCompleteDisbursementPostgresTest {
 
     @Autowired
     private TransactionTemplate transactionTemplate;
+
+    @Autowired
+    private ReturnCaseService returnCaseService;
 
     private Long buyerId;
     private Long sellerId;
@@ -302,16 +308,25 @@ class Row65AutoCompleteDisbursementPostgresTest {
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
+        var buyerErr = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var jobErr = new java.util.concurrent.atomic.AtomicReference<Throwable>();
         try {
             Future<?> buyerFuture = pool.submit(() -> {
                 ready.countDown();
                 try {
                     start.await(5, TimeUnit.SECONDS);
-                    jdbcTemplate.update("""
-                            INSERT INTO og_compat.cases(case_type, order_id, created_by, description, state, command_key)
-                            VALUES ('RETURN', ?, ?, 'Concurrent return at deadline', 'OPEN', ?)
-                            """, fixture.orderId(), buyerId, "R65_RACE_CASE_" + UUID.randomUUID());
-                } catch (Exception ignored) {
+                    returnCaseService.createReturnRequest(
+                            buyerId,
+                            fixture.orderId(),
+                            new ReturnCaseDtos.CreateReturnRequest(
+                                    ReturnReasonCode.DAMAGED_OR_DEFECTIVE,
+                                    "Concurrent return at deadline",
+                                    List.of(),
+                                    "R65_RACE_CASE_" + UUID.randomUUID()
+                            )
+                    );
+                } catch (Exception ex) {
+                    buyerErr.set(ex);
                 }
             });
 
@@ -320,7 +335,8 @@ class Row65AutoCompleteDisbursementPostgresTest {
                 try {
                     start.await(5, TimeUnit.SECONDS);
                     orderManagementService.disburseSellerFunds(fixture.orderId());
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    jobErr.set(ex);
                 }
             });
 
@@ -331,6 +347,9 @@ class Row65AutoCompleteDisbursementPostgresTest {
         } finally {
             pool.shutdownNow();
         }
+
+        assertThat(containsDeadlock(buyerErr.get())).as("buyerFuture must not deadlock: %s", buyerErr.get()).isFalse();
+        assertThat(containsDeadlock(jobErr.get())).as("jobFuture must not deadlock: %s", jobErr.get()).isFalse();
 
         Integer openCases = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM og_compat.cases WHERE order_id = ? AND state NOT IN ('CLOSED','REJECTED')",
@@ -487,5 +506,15 @@ class Row65AutoCompleteDisbursementPostgresTest {
                 WHERE ofc.order_id = ? AND so.cause_type = 'COMPLETION'
                 """, Integer.class, fixture.orderId());
         assertThat(completionOps).isZero();
+    }
+
+    private static boolean containsDeadlock(Throwable error) {
+        for (Throwable cur = error; cur != null; cur = cur.getCause()) {
+            String msg = cur.getMessage();
+            if (msg != null && (msg.toLowerCase().contains("deadlock") || msg.contains("40P01"))) {
+                return true;
+            }
+        }
+        return false;
     }
 }

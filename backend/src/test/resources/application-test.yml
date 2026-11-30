@@ -70,6 +70,12 @@ app:
       enabled: false
     return-reconciliation:
       enabled: false
+    overdue-return-pickup:
+      enabled: false
+    overdue-delivery-disbursement:
+      enabled: false
+    seller-kpi-monthly:
+      enabled: false
     ktv-sla-escalation:
       enabled: false
     uc48-reminders:
