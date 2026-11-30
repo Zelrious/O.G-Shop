@@ -3,6 +3,7 @@ package com.oldbutgold.shop.modules.commerce.application;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.VoucherWalletRepository;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -106,6 +107,17 @@ class SellerKpiRewardPostgresTest {
         grantRole(adminId, "ADMIN");
         jdbcTemplate.update("UPDATE og_compat.users SET identity_workflow = 'UC83' WHERE user_id = ?", buyerId);
         categoryId = jdbcTemplate.queryForObject("SELECT min(category_id) FROM og_compat.categories", Long.class);
+    }
+
+    @AfterAll
+    void cleanupOverdueDeliveredTestOrders() {
+        if (buyerId != null) {
+            jdbcTemplate.update("""
+                    UPDATE public.orders
+                    SET status = 'COMPLETED', completed_at = COALESCE(completed_at, valid_delivered_at, CURRENT_TIMESTAMP)
+                    WHERE buyer_id = ? AND status = 'DELIVERED'
+                    """, buyerId);
+        }
     }
 
     private Long createUser(String prefix) {
