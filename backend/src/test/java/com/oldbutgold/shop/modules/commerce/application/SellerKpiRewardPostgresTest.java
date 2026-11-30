@@ -1261,10 +1261,16 @@ class SellerKpiRewardPostgresTest {
         var resLegacy = serviceDec2.evaluateAndPersist(sLegacy.sellerId(), oldCycle, null);
         assertThat(resLegacy.approvedListingsCount()).isEqualTo(4);
         assertThat(resLegacy.eligible()).isFalse();
+        assertThat(resLegacy.status()).isEqualTo("NEEDS_RECONCILIATION");
+        assertThat(resLegacy.evidenceSnapshot().get("listingsThresholdAmbiguous")).isEqualTo(true);
+        assertThat(resLegacy.evidenceSnapshot().get("listingsNeedingReconciliation")).isNotNull();
+        assertThatThrownBy(() -> serviceDec2.approveAndGrant(resLegacy.evaluationId(), ktvId, "Should block reconciliation"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("NEEDS_RECONCILIATION");
 
-        log.info("ROW63_LISTING_CUTOFF_EVIDENCE: s1={} s2={} s3a={} s3bOld={} s3bNext={} s4Old={} s4Next={} sLegacy={}",
+        log.info("ROW63_LISTING_CUTOFF_EVIDENCE: s1={} s2={} s3a={} s3bOld={} s3bNext={} s4Old={} s4Next={} sLegacy={} sLegacyStatus={}",
                 res1Old.approvedListingsCount(), res2Old.approvedListingsCount(),
                 res3aOld.approvedListingsCount(), res3bOld.approvedListingsCount(), res3bNext.approvedListingsCount(),
-                res4Old.approvedListingsCount(), res4Next.approvedListingsCount(), resLegacy.approvedListingsCount());
+                res4Old.approvedListingsCount(), res4Next.approvedListingsCount(), resLegacy.approvedListingsCount(), resLegacy.status());
     }
 }
