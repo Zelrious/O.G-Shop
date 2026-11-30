@@ -246,8 +246,18 @@ class SellerKpiRewardPostgresTest {
                     """, UUID.randomUUID(), returnShipId, buyerId, "R63_HB_" + UUID.randomUUID(),
                          UUID.randomUUID(), returnShipId, sellerId, "R63_HS_" + UUID.randomUUID());
             jdbcTemplate.queryForObject("SELECT og_confirm_direct_handover(?)", Boolean.class, returnShipId);
-            jdbcTemplate.update("UPDATE public.cases SET valid_returned_at = ? WHERE case_id = ?",
-                    Timestamp.from(decidedAt), caseId);
+            jdbcTemplate.update("""
+                    UPDATE public.cases
+                    SET approved_at = LEAST(COALESCE(approved_at, ?), ?),
+                        valid_returned_at = ?,
+                        seller_response_due_at = ?
+                    WHERE case_id = ?
+                    """,
+                    Timestamp.from(decidedAt),
+                    Timestamp.from(decidedAt),
+                    Timestamp.from(decidedAt),
+                    Timestamp.from(decidedAt.plus(Duration.ofDays(2))),
+                    caseId);
 
             Long r2 = jdbcTemplate.queryForObject("""
                     INSERT INTO og_compat.case_rounds(case_id, round_no, stage)
