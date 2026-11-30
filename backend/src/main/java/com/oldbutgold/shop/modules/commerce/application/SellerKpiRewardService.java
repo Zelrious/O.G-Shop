@@ -74,8 +74,7 @@ public class SellerKpiRewardService {
             @Value("${app.rewards.seller-kpi.monthly-reward-coins:10000}") long monthlyRewardCoins,
             @Value("${app.rewards.seller-kpi.grant-enabled:false}") boolean grantEnabled,
             @Value("${app.rewards.seller-kpi.clawback-enabled:false}") boolean clawbackEnabled,
-            ObjectProvider<SellerKpiRewardService> selfProvider
-    ) {
+            ObjectProvider<SellerKpiRewardService> selfProvider) {
         this.jdbcTemplate = jdbcTemplate;
         this.objectMapper = objectMapper;
         this.clock = clock;
@@ -95,23 +94,50 @@ public class SellerKpiRewardService {
             String policyVersion,
             long monthlyRewardCoins,
             boolean grantEnabled,
-            boolean clawbackEnabled
-    ) {
-        this(jdbcTemplate, objectMapper, clock, programCode, policyVersion, monthlyRewardCoins, grantEnabled, clawbackEnabled, null);
+            boolean clawbackEnabled) {
+        this(jdbcTemplate, objectMapper, clock, programCode, policyVersion, monthlyRewardCoins, grantEnabled,
+                clawbackEnabled, null);
     }
 
     /**
-     * Dry-run KPI evaluation (read-only, does not write evaluation or grant coins).
+     * Canonical official end-of-month boundary for a cycle in Asia/Ho_Chi_Minh:
+     * start of next month (00:00:00+07:00), used as an exclusive upper bound [windowStartAt, officialCutoff)
+     * so every microsecond up to the last day 23:59:59.999999+07:00 is included and 00:00:00+07:00 of the
+     * next month is excluded with zero gap or double-counting across months.
+     */
+    public static Instant officialCutoffForCycle(YearMonth cycleMonth) {
+        return cycleMonth.plusMonths(1).atDay(1).atStartOfDay(VN_ZONE).toInstant();
+    }
+
+    /**
+     * Returns true iff the cycle month has officially ended in Asia/Ho_Chi_Minh.
+     */
+    public boolean isCycleClosed(YearMonth cycleMonth) {
+        return !clock.instant().isBefore(officialCutoffForCycle(cycleMonth));
+    }
+
+    /**
+     * Dry-run KPI evaluation (read-only preview).
+     * Allowed for both in-progress and closed cycles. NEVER locks cutoffAt, NEVER writes
+     * seller_kpi_cycle_cutoffs or seller_kpi_evaluations, and NEVER causes the monthly job to skip the seller.
      */
     @Transactional(readOnly = true)
     public EvaluationResult evaluateDryRun(Long sellerId, YearMonth cycleMonth, Instant explicitCutoffAt) {
-        return evaluateInternal(sellerId, cycleMonth, explicitCutoffAt, true, this.policyVersion);
+        if (sellerId == null) {
+            throw new IllegalArgumentException("sellerId không được để trống.");
+        }
+        YearMonth resolvedCycle = cycleMonth != null ? cycleMonth : YearMonth.now(clock.withZone(VN_ZONE));
+        Instant previewCutoff = resolvePreviewCutoff(resolvedCycle, explicitCutoffAt);
+        boolean exclusiveUpper = previewCutoff.equals(officialCutoffForCycle(resolvedCycle));
+        return evaluateInternal(sellerId, resolvedCycle, previewCutoff, exclusiveUpper, true, this.policyVersion);
     }
 
     /**
-     * Evaluates Seller KPI and persists the evaluation + evidence snapshot for KTV/Admin approval.
-     * Reuses the cycle's existing cutoff timestamp when explicitCutoffAt is null so re-evaluation
-     * of the same cycle is reconcilable.
+     * Official KPI evaluation for a CLOSED cycle month.
+     * Enforces backend-determined end-of-month cutoff in Asia/Ho_Chi_Minh, rejects unclosed cycles
+     * and client-altered/future cutoffs, safely supersedes un-granted legacy early evaluations
+     * (preserving history), and flags already-granted early records for reconciliation without
+     * mutating reward_ledger.
      */
     @Transactional
     public EvaluationResult evaluateAndPersist(Long sellerId, YearMonth cycleMonth, Instant explicitCutoffAt) {
@@ -123,18 +149,93 @@ public class SellerKpiRewardService {
             Long sellerId,
             YearMonth cycleMonth,
             Instant explicitCutoffAt,
-            String effectivePolicyVersion
-    ) {
+            String effectivePolicyVersion) {
         if (sellerId == null) {
             throw new IllegalArgumentException("sellerId không được để trống.");
         }
-        YearMonth resolvedCycle = cycleMonth != null ? cycleMonth : YearMonth.now(clock.withZone(VN_ZONE));
-        Instant cutoff = resolveAndLockCutoffForCycle(sellerId, resolvedCycle, explicitCutoffAt);
-        EvaluationResult computed = evaluateInternal(sellerId, resolvedCycle, cutoff, false, effectivePolicyVersion);
+        YearMonth resolvedCycle = cycleMonth != null
+                ? cycleMonth
+                : YearMonth.now(clock.withZone(VN_ZONE)).minusMonths(1);
+        assertCycleClosed(resolvedCycle);
+        Instant officialCutoff = validateOfficialCutoffInput(resolvedCycle, explicitCutoffAt);
+
+        // Serialize per-seller evaluation & legacy cutoff upgrade
+        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class, sellerId);
+
+        // Lock or upgrade canonical cutoff to the official end-of-month boundary
+        lockOrUpgradeOfficialCutoff(sellerId, resolvedCycle, officialCutoff);
+
+        EvaluationResult computed = evaluateInternal(sellerId, resolvedCycle, officialCutoff, true, false, effectivePolicyVersion);
+
+        Optional<GrantResult> existingGrant = findGrantByKey(programCode, sellerId, resolvedCycle.toString());
+        if (existingGrant.isPresent()) {
+            GrantResult grant = existingGrant.get();
+            Instant grantEvalCutoff = findEvaluationCutoff(grant.evaluationId());
+            if (grantEvalCutoff != null && grantEvalCutoff.isBefore(officialCutoff)) {
+                return persistReconciliationForEarlyGrant(computed, grant, grantEvalCutoff, officialCutoff);
+            }
+        }
 
         String status = computed.eligible() ? "PENDING_APPROVAL" : "INELIGIBLE";
-        UUID evaluationId = UUID.randomUUID();
+        UUID evaluationId = insertEvaluationRow(computed, status, computed.evidenceSnapshot());
 
+        // Supersede any legacy early-locked evaluations (cutoff_at < officialCutoff) while preserving history
+        jdbcTemplate.update("""
+                UPDATE public.seller_kpi_evaluations
+                SET status = 'SUPERSEDED',
+                    superseded_by_evaluation_id = ?
+                WHERE program_code = ?
+                  AND seller_id = ?
+                  AND cycle_month = ?
+                  AND cutoff_at < ?
+                  AND status IN ('PENDING_APPROVAL', 'INELIGIBLE')
+                """,
+                evaluationId,
+                programCode,
+                sellerId,
+                resolvedCycle.toString(),
+                Timestamp.from(officialCutoff)
+        );
+
+        return withPersistedIdentity(computed, evaluationId, status, computed.evidenceSnapshot());
+    }
+
+    private EvaluationResult persistReconciliationForEarlyGrant(
+            EvaluationResult computed,
+            GrantResult existingGrant,
+            Instant earlyCutoffAt,
+            Instant officialCutoff
+    ) {
+        Map<String, Object> reconciledEvidence = new LinkedHashMap<>(computed.evidenceSnapshot());
+        reconciledEvidence.put("reconciliationRequired", true);
+        reconciledEvidence.put("earlyGrantId", existingGrant.grantId().toString());
+        reconciledEvidence.put("earlyGrantedAmount", existingGrant.grantedAmount());
+        reconciledEvidence.put("earlyLedgerEntryId", existingGrant.ledgerEntryId().toString());
+        reconciledEvidence.put("earlyCutoffAt", earlyCutoffAt.toString());
+        reconciledEvidence.put("officialCutoffAt", officialCutoff.toString());
+        reconciledEvidence.put("officialEligible", computed.eligible());
+
+        String status = "NEEDS_RECONCILIATION";
+        UUID evaluationId = insertEvaluationRow(computed, status, reconciledEvidence);
+
+        String note = computed.eligible()
+                ? "Hồ sơ đã cấp xu sớm tại " + earlyCutoffAt + "; đối soát chốt cuối tháng " + officialCutoff + " vẫn ĐẠT KPI (giữ nguyên bút toán)."
+                : "Hồ sơ đã cấp xu sớm tại " + earlyCutoffAt + "; đối soát chốt cuối tháng " + officialCutoff
+                + " KHÔNG ĐẠT KPI (" + String.join("; ", computed.failureReasons())
+                + "). Giữ nguyên bút toán gốc và xử lý thu hồi qua quy trình clawbackGrant.";
+
+        jdbcTemplate.update("""
+                UPDATE public.seller_kpi_reward_grants
+                SET reconciliation_required = true,
+                    reconciliation_note = ?
+                WHERE grant_id = ?
+                """, note, existingGrant.grantId());
+
+        return withPersistedIdentity(computed, evaluationId, status, reconciledEvidence);
+    }
+
+    private UUID insertEvaluationRow(EvaluationResult computed, String status, Map<String, Object> evidenceSnapshot) {
+        UUID evaluationId = UUID.randomUUID();
         jdbcTemplate.update("""
                 INSERT INTO public.seller_kpi_evaluations(
                     evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
@@ -169,11 +270,18 @@ public class SellerKpiRewardService {
                 computed.eligible(),
                 computed.rewardCoins(),
                 toJson(computed.failureReasons()),
-                toJson(computed.evidenceSnapshot()),
+                toJson(evidenceSnapshot),
                 status,
-                Timestamp.from(computed.evaluatedAt())
-        );
+                Timestamp.from(computed.evaluatedAt()));
+        return evaluationId;
+    }
 
+    private EvaluationResult withPersistedIdentity(
+            EvaluationResult computed,
+            UUID evaluationId,
+            String status,
+            Map<String, Object> evidenceSnapshot
+    ) {
         return new EvaluationResult(
                 evaluationId,
                 computed.programCode(),
@@ -197,21 +305,23 @@ public class SellerKpiRewardService {
                 computed.walletLabel(),
                 computed.metrics(),
                 computed.failureReasons(),
-                computed.evidenceSnapshot(),
+                evidenceSnapshot,
                 status,
-                computed.evaluatedAt()
-        );
+                computed.evaluatedAt());
     }
 
     /**
-     * KTV/Admin approves an eligible KPI evaluation and grants coins atomically in the same transaction
-     * with reward_ledger. Enforces DB uniqueness on (program_code, seller_id, cycle_month) even across
+     * KTV/Admin approves an eligible KPI evaluation and grants coins atomically in
+     * the same transaction
+     * with reward_ledger. Enforces DB uniqueness on (program_code, seller_id,
+     * cycle_month) even across
      * policy versions, replays, or concurrent workers.
      */
     @Transactional
     public GrantResult approveAndGrant(UUID evaluationId, Long actorId, String approvalNote) {
         if (!grantEnabled) {
-            throw new IllegalStateException("Chế độ cấp xu thưởng KPI người bán đang tắt theo cấu hình (dry-run only).");
+            throw new IllegalStateException(
+                    "Chế độ cấp xu thưởng KPI người bán đang tắt theo cấu hình (dry-run only).");
         }
         assertAuthorizedReviewer(actorId);
 
@@ -221,7 +331,7 @@ public class SellerKpiRewardService {
 
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT evaluation_id, program_code, seller_id, cycle_month, policy_version,
-                       eligible, reward_coins, status
+                       cutoff_at, eligible, reward_coins, status
                 FROM public.seller_kpi_evaluations
                 WHERE evaluation_id = ?
                 FOR UPDATE
@@ -236,8 +346,41 @@ public class SellerKpiRewardService {
         Long sellerId = ((Number) eval.get("seller_id")).longValue();
         String cycleMonth = (String) eval.get("cycle_month");
         String evalPolicyVersion = (String) eval.get("policy_version");
+        Instant evalCutoffAt = ((Timestamp) eval.get("cutoff_at")).toInstant();
+        String evalStatus = (String) eval.get("status");
         boolean eligible = Boolean.TRUE.equals(eval.get("eligible"));
         long rewardCoins = ((Number) eval.get("reward_coins")).longValue();
+
+        YearMonth parsedCycle = YearMonth.parse(cycleMonth);
+        if (!isCycleClosed(parsedCycle)) {
+            throw new IllegalStateException("Kỳ xét " + cycleMonth + " chưa kết thúc theo múi giờ " + TIMEZONE_ID + "; không thể duyệt cấp xu.");
+        }
+        Instant officialCutoff = officialCutoffForCycle(parsedCycle);
+        if (!evalCutoffAt.equals(officialCutoff)) {
+            throw new IllegalStateException(
+                    "Hồ sơ xét KPI #" + evaluationId + " được chốt sớm (" + evalCutoffAt
+                            + ") không khớp mốc cuối tháng chính thức (" + officialCutoff
+                            + "); vui lòng xét lại theo mốc chính thức trước khi duyệt.");
+        }
+
+        // Serialize per-seller grants & wallet operations
+        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class, sellerId);
+
+        if ("APPROVED_GRANTED".equals(evalStatus)) {
+            Optional<GrantResult> existingGrant = findGrantByKey(evalProgram, sellerId, cycleMonth);
+            if (existingGrant.isPresent()) {
+                return withIdempotentReplay(existingGrant.get());
+            }
+        }
+        if ("SUPERSEDED".equals(evalStatus)) {
+            throw new IllegalStateException("Hồ sơ xét KPI #" + evaluationId + " đã bị thay thế bởi kết quả chốt cuối tháng chính thức (SUPERSEDED).");
+        }
+        if ("NEEDS_RECONCILIATION".equals(evalStatus)) {
+            throw new IllegalStateException("Hồ sơ xét KPI #" + evaluationId + " thuộc diện cần đối soát (NEEDS_RECONCILIATION); không thể duyệt cấp xu mới.");
+        }
+        if (!"PENDING_APPROVAL".equals(evalStatus)) {
+            throw new IllegalStateException("Hồ sơ xét KPI #" + evaluationId + " đang ở trạng thái " + evalStatus + ", không thể duyệt cấp xu.");
+        }
 
         if (!eligible || rewardCoins <= 0) {
             throw new IllegalStateException("Hồ sơ xét KPI #" + evaluationId + " không đạt điều kiện để duyệt cấp xu.");
@@ -246,10 +389,8 @@ public class SellerKpiRewardService {
             throw new IllegalStateException("Mức thưởng vượt trần " + MONTHLY_CAP_COINS + " xu/tháng.");
         }
 
-        // Serialize per-seller grants & wallet operations
-        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class, sellerId);
-
-        // Idempotency check across replays & policy versions for the same (program, seller, cycle_month)
+        // Idempotency check across replays & policy versions for the same (program,
+        // seller, cycle_month)
         Optional<GrantResult> existingGrant = findGrantByKey(evalProgram, sellerId, cycleMonth);
         if (existingGrant.isPresent()) {
             return withIdempotentReplay(existingGrant.get());
@@ -262,7 +403,8 @@ public class SellerKpiRewardService {
 
         ensureRewardAccountExists(sellerId);
 
-        // 1. Insert into reward_ledger first (FK on seller_kpi_reward_grants references ledger_entry_id)
+        // 1. Insert into reward_ledger first (FK on seller_kpi_reward_grants references
+        // ledger_entry_id)
         jdbcTemplate.update("""
                 INSERT INTO og_compat.reward_ledger(
                     entry_id, user_id, entry_type, points_delta, actor_id, reason, created_at, command_key
@@ -275,10 +417,10 @@ public class SellerKpiRewardService {
                 actorId,
                 WALLET_LABEL,
                 Timestamp.from(now),
-                ledgerCommandKey
-        );
+                ledgerCommandKey);
 
-        // 2. Insert grant row (DB UNIQUE constraint uq_seller_kpi_grant_program_seller_month prevents duplicates)
+        // 2. Insert grant row (DB UNIQUE constraint
+        // uq_seller_kpi_grant_program_seller_month prevents duplicates)
         try {
             jdbcTemplate.update("""
                     INSERT INTO public.seller_kpi_reward_grants(
@@ -298,10 +440,10 @@ public class SellerKpiRewardService {
                     ledgerEntryId,
                     actorId,
                     approvalNote,
-                    Timestamp.from(now)
-            );
+                    Timestamp.from(now));
         } catch (DataIntegrityViolationException dive) {
-            throw new IllegalStateException("Khoản thưởng cho người bán #" + sellerId + " kỳ " + cycleMonth + " đã được cấp trước đó.", dive);
+            throw new IllegalStateException(
+                    "Khoản thưởng cho người bán #" + sellerId + " kỳ " + cycleMonth + " đã được cấp trước đó.", dive);
         }
 
         // 3. Mark evaluation approved & granted in the same transaction
@@ -330,14 +472,16 @@ public class SellerKpiRewardService {
                 approvalNote,
                 "GRANTED",
                 now,
-                false
-        );
+                false);
     }
 
     /**
-     * KTV/Admin revokes/claws back a granted Seller KPI reward on confirmed fraud or eligibility adjustment.
-     * Inserts an immutable offsetting entry in reward_ledger (never modifies original grant row),
-     * enforces 0-coin floor (never negative wallet, never auto-deducts future balance), and records
+     * KTV/Admin revokes/claws back a granted Seller KPI reward on confirmed fraud
+     * or eligibility adjustment.
+     * Inserts an immutable offsetting entry in reward_ledger (never modifies
+     * original grant row),
+     * enforces 0-coin floor (never negative wallet, never auto-deducts future
+     * balance), and records
      * any unrecovered remainder for authorized follow-up.
      */
     @Transactional
@@ -346,8 +490,7 @@ public class SellerKpiRewardService {
             Long actorId,
             Long requestedAmount,
             String reason,
-            String commandKey
-    ) {
+            String commandKey) {
         if (!clawbackEnabled) {
             throw new IllegalStateException("Chế độ thu hồi xu thưởng KPI người bán đang tắt theo cấu hình.");
         }
@@ -385,7 +528,8 @@ public class SellerKpiRewardService {
         UUID originalLedgerEntryId = (UUID) grant.get("ledger_entry_id");
 
         // Lock seller user row to serialize balance calculation & ledger writes
-        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class, sellerId);
+        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class,
+                sellerId);
 
         // Idempotency check on command_key
         Optional<ClawbackResult> existingClawback = findClawbackByCommandKey(effectiveCommandKey, sellerId);
@@ -395,7 +539,8 @@ public class SellerKpiRewardService {
 
         long remainingClawbackable = grantedAmount - alreadyClawedBack - existingUnrecovered;
         if (remainingClawbackable <= 0) {
-            throw new IllegalStateException("Khoản thưởng KPI #" + grantId + " đã được xử lý thu hồi toàn bộ trước đó.");
+            throw new IllegalStateException(
+                    "Khoản thưởng KPI #" + grantId + " đã được xử lý thu hồi toàn bộ trước đó.");
         }
 
         long targetAmount;
@@ -432,8 +577,7 @@ public class SellerKpiRewardService {
                     actorId,
                     ledgerReason,
                     Timestamp.from(now),
-                    "SELLER_KPI:CLAWBACK_LEDGER:" + clawbackId
-            );
+                    "SELLER_KPI:CLAWBACK_LEDGER:" + clawbackId);
         }
 
         jdbcTemplate.update("""
@@ -453,8 +597,7 @@ public class SellerKpiRewardService {
                 normalizedReason,
                 actorId,
                 effectiveCommandKey,
-                Timestamp.from(now)
-        );
+                Timestamp.from(now));
 
         long newClawedBackTotal = alreadyClawedBack + recoveredAmount;
         long newUnrecoveredTotal = existingUnrecovered + unrecoveredAmount;
@@ -487,20 +630,23 @@ public class SellerKpiRewardService {
                 effectiveCommandKey,
                 newGrantStatus,
                 now,
-                false
-        );
+                false);
     }
 
     /**
      * Monthly batch evaluation job for all approved sellers (Row 63).
-     * ONLY evaluates and persists PENDING_APPROVAL / INELIGIBLE rows into the approval queue.
+     * ONLY evaluates closed cycles using the official end-of-month cutoff in Asia/Ho_Chi_Minh.
+     * Evaluates sellers who only ran previews AND safely re-evaluates/reconciles legacy early-locked rows.
      * NEVER auto-grants coins (KTV/Admin approval is mandatory).
-     * Intentionally non-transactional at batch level so each seller runs in an isolated transaction.
+     * Intentionally non-transactional at batch level so each seller runs in an
+     * isolated transaction.
      */
     public MonthlyBatchEvaluationResult runMonthlyEvaluationBatch(YearMonth cycleMonth, Instant explicitCutoffAt) {
         YearMonth resolvedCycle = cycleMonth != null
                 ? cycleMonth
                 : YearMonth.now(clock.withZone(VN_ZONE)).minusMonths(1);
+        assertCycleClosed(resolvedCycle);
+        Instant officialCutoff = validateOfficialCutoffInput(resolvedCycle, explicitCutoffAt);
 
         List<Long> sellerIds = jdbcTemplate.query("""
                 SELECT DISTINCT s.seller_id FROM (
@@ -518,10 +664,13 @@ public class SellerKpiRewardService {
                     WHERE e.program_code = ?
                       AND e.seller_id = s.seller_id
                       AND e.cycle_month = ?
+                      AND e.cutoff_at = ?
+                      AND e.status IN ('PENDING_APPROVAL', 'INELIGIBLE', 'APPROVED_GRANTED', 'NEEDS_RECONCILIATION')
                 )
                 ORDER BY s.seller_id DESC
                 LIMIT 100
-                """, (rs, rowNum) -> rs.getLong("seller_id"), programCode, resolvedCycle.toString());
+                """, (rs, rowNum) -> rs.getLong("seller_id"),
+                programCode, resolvedCycle.toString(), Timestamp.from(officialCutoff));
 
         int eligiblePending = 0;
         int ineligible = 0;
@@ -537,15 +686,18 @@ public class SellerKpiRewardService {
                 Integer existingCount = jdbcTemplate.queryForObject("""
                         SELECT count(*) FROM public.seller_kpi_evaluations
                         WHERE program_code = ? AND seller_id = ? AND cycle_month = ?
-                          AND status IN ('PENDING_APPROVAL', 'APPROVED_GRANTED')
-                        """, Integer.class, programCode, sellerId, resolvedCycle.toString());
+                          AND cutoff_at = ?
+                          AND status IN ('PENDING_APPROVAL', 'INELIGIBLE', 'APPROVED_GRANTED', 'NEEDS_RECONCILIATION')
+                        """, Integer.class, programCode, sellerId, resolvedCycle.toString(), Timestamp.from(officialCutoff));
                 if (existingCount != null && existingCount > 0) {
                     alreadyEvaluated++;
                     continue;
                 }
-                EvaluationResult res = proxy.evaluateAndPersist(sellerId, resolvedCycle, explicitCutoffAt);
-                if (res.eligible()) {
+                EvaluationResult res = proxy.evaluateAndPersist(sellerId, resolvedCycle, officialCutoff);
+                if ("PENDING_APPROVAL".equals(res.status())) {
                     eligiblePending++;
+                } else if ("NEEDS_RECONCILIATION".equals(res.status())) {
+                    alreadyEvaluated++;
                 } else {
                     ineligible++;
                 }
@@ -562,8 +714,7 @@ public class SellerKpiRewardService {
                 eligiblePending,
                 ineligible,
                 alreadyEvaluated,
-                failed
-        );
+                failed);
     }
 
     @Transactional(readOnly = true)
@@ -646,23 +797,26 @@ public class SellerKpiRewardService {
                 rs.getTimestamp("evaluated_at").toInstant(),
                 approvedByObj != null ? ((Number) approvedByObj).longValue() : null,
                 decisionTs != null ? decisionTs.toInstant() : null,
-                rs.getString("approval_note")
-        );
+                rs.getString("approval_note"));
     }
 
     private List<String> fromJsonList(String json) {
-        if (json == null || json.isBlank()) return List.of();
+        if (json == null || json.isBlank())
+            return List.of();
         try {
-            return objectMapper.readValue(json, new TypeReference<>() {});
+            return objectMapper.readValue(json, new TypeReference<>() {
+            });
         } catch (Exception e) {
             return List.of();
         }
     }
 
     private Map<String, Object> fromJsonMap(String json) {
-        if (json == null || json.isBlank()) return Map.of();
+        if (json == null || json.isBlank())
+            return Map.of();
         try {
-            return objectMapper.readValue(json, new TypeReference<>() {});
+            return objectMapper.readValue(json, new TypeReference<>() {
+            });
         } catch (Exception e) {
             return Map.of();
         }
@@ -694,10 +848,8 @@ public class SellerKpiRewardService {
                         rs.getString("approval_note"),
                         rs.getString("status"),
                         rs.getTimestamp("granted_at").toInstant(),
-                        false
-                ),
-                sellerId
-        );
+                        false),
+                sellerId);
     }
 
     @Transactional(readOnly = true)
@@ -705,89 +857,102 @@ public class SellerKpiRewardService {
         Long balance = jdbcTemplate.queryForObject(
                 "SELECT COALESCE(SUM(points_delta), 0) FROM public.reward_ledger WHERE user_id = ?",
                 Long.class,
-                userId
-        );
+                userId);
         return balance != null ? balance : 0L;
     }
 
     private EvaluationResult evaluateInternal(
             Long sellerId,
-            YearMonth cycleMonth,
-            Instant explicitCutoffAt,
+            YearMonth resolvedCycle,
+            Instant cutoffAt,
+            boolean exclusiveUpperBound,
             boolean dryRun,
-            String effectivePolicyVersion
-    ) {
-        if (sellerId == null) {
-            throw new IllegalArgumentException("sellerId không được để trống.");
-        }
-        YearMonth resolvedCycle = cycleMonth != null ? cycleMonth : YearMonth.now(clock.withZone(VN_ZONE));
-        Instant cutoffAt = resolveCutoffForCycle(sellerId, resolvedCycle, explicitCutoffAt);
-        // 2-month window in Asia/Ho_Chi_Minh: [cutoffAt - 2 calendar months, cutoffAt]
+            String effectivePolicyVersion) {
+        // 2-month window in Asia/Ho_Chi_Minh:
+        // Official closed cycle: [cutoffAt - 2 calendar months, cutoffAt) where cutoffAt = nextMonthStart (00:00:00+07:00)
+        // Mid-month dry-run preview: [cutoffAt - 2 calendar months, cutoffAt]
         ZonedDateTime cutoffVn = cutoffAt.atZone(VN_ZONE);
         Instant windowStartAt = cutoffVn.minusMonths(2).toInstant();
         Instant evaluatedAt = clock.instant();
 
-        // 1. Seller tenure: >= 6 calendar months in Asia/Ho_Chi_Minh since seller approval
-        Instant sellerApprovedAt = querySellerApprovedAt(sellerId, cutoffAt);
+        // 1. Seller tenure: >= 6 calendar months in Asia/Ho_Chi_Minh since seller
+        // approval
+        Instant sellerApprovedAt = querySellerApprovedAt(sellerId, cutoffAt, exclusiveUpperBound);
         boolean tenureMet = sellerApprovedAt != null
                 && !sellerApprovedAt.atZone(VN_ZONE).plusMonths(MIN_TENURE_MONTHS).toInstant().isAfter(cutoffAt);
 
         // 2. Approved listings: >= 5 distinct product_ids (ACTIVE or SOLD)
-        int approvedListingsCount = queryApprovedListingsCount(sellerId, cutoffAt);
+        int approvedListingsCount = queryApprovedListingsCount(sellerId, cutoffAt, exclusiveUpperBound);
         boolean listingsMet = approvedListingsCount >= MIN_APPROVED_LISTINGS;
 
         // 3. Valid completed orders in last 2 months: >= 1
-        int completedOrders2m = queryCompletedOrdersCount(sellerId, windowStartAt, cutoffAt);
+        int completedOrders2m = queryCompletedOrdersCount(sellerId, windowStartAt, cutoffAt, exclusiveUpperBound);
         boolean completedMet = completedOrders2m >= MIN_COMPLETED_ORDERS_2M;
 
-        // 4. Return rate: <= 20% over >= 3 valid delivered orders in last 2 months (count each order_id once)
-        int deliveredOrders2m = queryDeliveredOrdersCount(sellerId, windowStartAt, cutoffAt);
-        int returnedOrders2m = queryReturnedOrRefundedAmongDeliveredCount(sellerId, windowStartAt, cutoffAt);
+        // 4. Return rate: <= 20% over >= 3 valid delivered orders in last 2 months
+        // (count each order_id once)
+        int deliveredOrders2m = queryDeliveredOrdersCount(sellerId, windowStartAt, cutoffAt, exclusiveUpperBound);
+        int returnedOrders2m = queryReturnedOrRefundedAmongDeliveredCount(sellerId, windowStartAt, cutoffAt, exclusiveUpperBound);
         BigDecimal returnRatePercent = deliveredOrders2m > 0
                 ? BigDecimal.valueOf(returnedOrders2m)
-                    .multiply(BigDecimal.valueOf(100))
-                    .divide(BigDecimal.valueOf(deliveredOrders2m), 4, RoundingMode.HALF_UP)
+                        .multiply(BigDecimal.valueOf(100))
+                        .divide(BigDecimal.valueOf(deliveredOrders2m), 4, RoundingMode.HALF_UP)
                 : null;
         boolean returnRateMet = deliveredOrders2m >= MIN_DELIVERED_ORDERS_FOR_RETURN_RATE
                 && (returnedOrders2m * 5L <= deliveredOrders2m);
 
-        // 5. Verified Seller violation reports by KTV in last 2 months: <= 5 (deduplicated)
-        int verifiedReports2m = queryVerifiedReportsCount(sellerId, windowStartAt, cutoffAt);
+        // 5. Verified Seller violation reports by KTV in last 2 months: <= 5
+        // (deduplicated)
+        int verifiedReports2m = queryVerifiedReportsCount(sellerId, windowStartAt, cutoffAt, exclusiveUpperBound);
         boolean reportsMet = verifiedReports2m <= MAX_VERIFIED_REPORTS_2M;
 
         List<MetricCheck> metrics = new ArrayList<>();
         List<String> failureReasons = new ArrayList<>();
 
         String tenureReason = tenureMet ? "Đạt thâm niên >= 6 tháng"
-                : (sellerApprovedAt == null ? "Chưa có mốc duyệt hồ sơ Seller hợp lệ" : "Thâm niên Seller chưa đủ 6 tháng tại mốc chốt");
-        metrics.add(new MetricCheck("TENURE_6M", "Thâm niên Seller >= 6 tháng", sellerApprovedAt, ">= 6 tháng (Asia/Ho_Chi_Minh)", tenureMet, tenureReason));
-        if (!tenureMet) failureReasons.add(tenureReason);
+                : (sellerApprovedAt == null ? "Chưa có mốc duyệt hồ sơ Seller hợp lệ"
+                        : "Thâm niên Seller chưa đủ 6 tháng tại mốc chốt");
+        metrics.add(new MetricCheck("TENURE_6M", "Thâm niên Seller >= 6 tháng", sellerApprovedAt,
+                ">= 6 tháng (Asia/Ho_Chi_Minh)", tenureMet, tenureReason));
+        if (!tenureMet)
+            failureReasons.add(tenureReason);
 
         String listingsReason = listingsMet ? "Đạt tối thiểu 5 bài đăng đã duyệt"
                 : "Số bài đăng đã duyệt (" + approvedListingsCount + ") chưa đạt tối thiểu 5";
-        metrics.add(new MetricCheck("APPROVED_LISTINGS_5", "Bài đăng đã duyệt (ACTIVE + SOLD)", approvedListingsCount, ">= 5 bài (mỗi product_id 1 lần)", listingsMet, listingsReason));
-        if (!listingsMet) failureReasons.add(listingsReason);
+        metrics.add(new MetricCheck("APPROVED_LISTINGS_5", "Bài đăng đã duyệt (ACTIVE + SOLD)", approvedListingsCount,
+                ">= 5 bài (mỗi product_id 1 lần)", listingsMet, listingsReason));
+        if (!listingsMet)
+            failureReasons.add(listingsReason);
 
         String completedReason = completedMet ? "Đạt tối thiểu 1 đơn hoàn tất trong 2 tháng"
                 : "Chưa có đơn hoàn tất hợp lệ trong cửa sổ 2 tháng";
-        metrics.add(new MetricCheck("COMPLETED_ORDERS_1", "Đơn hoàn tất hợp lệ trong 2 tháng", completedOrders2m, ">= 1 đơn", completedMet, completedReason));
-        if (!completedMet) failureReasons.add(completedReason);
+        metrics.add(new MetricCheck("COMPLETED_ORDERS_1", "Đơn hoàn tất hợp lệ trong 2 tháng", completedOrders2m,
+                ">= 1 đơn", completedMet, completedReason));
+        if (!completedMet)
+            failureReasons.add(completedReason);
 
         String returnRateReason;
         if (deliveredOrders2m < MIN_DELIVERED_ORDERS_FOR_RETURN_RATE) {
-            returnRateReason = "Số đơn giao thành công trong 2 tháng (" + deliveredOrders2m + ") chưa đạt tối thiểu 3 đơn để tính tỷ lệ hoàn trả";
+            returnRateReason = "Số đơn giao thành công trong 2 tháng (" + deliveredOrders2m
+                    + ") chưa đạt tối thiểu 3 đơn để tính tỷ lệ hoàn trả";
         } else if (!returnRateMet) {
-            returnRateReason = "Tỷ lệ hoàn trả " + returnRatePercent + "% (" + returnedOrders2m + "/" + deliveredOrders2m + ") vượt ngưỡng 20%";
+            returnRateReason = "Tỷ lệ hoàn trả " + returnRatePercent + "% (" + returnedOrders2m + "/"
+                    + deliveredOrders2m + ") vượt ngưỡng 20%";
         } else {
             returnRateReason = "Đạt tỷ lệ hoàn trả <= 20% (" + returnedOrders2m + "/" + deliveredOrders2m + ")";
         }
-        metrics.add(new MetricCheck("RETURN_RATE_20PCT", "Tỷ lệ hoàn trả <= 20% trên >= 3 đơn giao", returnedOrders2m + "/" + deliveredOrders2m, "<= 20% và >= 3 đơn giao", returnRateMet, returnRateReason));
-        if (!returnRateMet) failureReasons.add(returnRateReason);
+        metrics.add(new MetricCheck("RETURN_RATE_20PCT", "Tỷ lệ hoàn trả <= 20% trên >= 3 đơn giao",
+                returnedOrders2m + "/" + deliveredOrders2m, "<= 20% và >= 3 đơn giao", returnRateMet,
+                returnRateReason));
+        if (!returnRateMet)
+            failureReasons.add(returnRateReason);
 
         String reportsReason = reportsMet ? "Đạt tối đa 5 báo cáo vi phạm đã xác minh"
                 : "Số báo cáo vi phạm đã xác minh (" + verifiedReports2m + ") vượt tối đa 5";
-        metrics.add(new MetricCheck("VERIFIED_REPORTS_5", "Báo cáo vi phạm KTV xác minh trong 2 tháng", verifiedReports2m, "<= 5 báo cáo (không đếm lặp)", reportsMet, reportsReason));
-        if (!reportsMet) failureReasons.add(reportsReason);
+        metrics.add(new MetricCheck("VERIFIED_REPORTS_5", "Báo cáo vi phạm KTV xác minh trong 2 tháng",
+                verifiedReports2m, "<= 5 báo cáo (không đếm lặp)", reportsMet, reportsReason));
+        if (!reportsMet)
+            failureReasons.add(reportsReason);
 
         boolean eligible = tenureMet && listingsMet && completedMet && returnRateMet && reportsMet;
         long rewardCoins = eligible ? monthlyRewardCoins : 0L;
@@ -795,7 +960,9 @@ public class SellerKpiRewardService {
         Map<String, Object> evidence = new LinkedHashMap<>();
         evidence.put("timezone", TIMEZONE_ID);
         evidence.put("cycleMonth", resolvedCycle.toString());
-        evidence.put("windowDefinition", "[cutoffAt - 2 calendar months in Asia/Ho_Chi_Minh, cutoffAt]");
+        evidence.put("windowDefinition", exclusiveUpperBound
+                ? "[cutoffAt - 2 calendar months in Asia/Ho_Chi_Minh, cutoffAt)"
+                : "[cutoffAt - 2 calendar months in Asia/Ho_Chi_Minh, cutoffAt]");
         evidence.put("windowStartAt", windowStartAt.toString());
         evidence.put("cutoffAt", cutoffAt.toString());
         evidence.put("policyVersion", effectivePolicyVersion);
@@ -832,104 +999,99 @@ public class SellerKpiRewardService {
                 failureReasons,
                 evidence,
                 dryRun ? "DRY_RUN" : (eligible ? "PENDING_APPROVAL" : "INELIGIBLE"),
-                evaluatedAt
-        );
+                evaluatedAt);
     }
 
-    private Instant resolveCutoffForCycle(Long sellerId, YearMonth cycleMonth, Instant explicitCutoffAt) {
+    private void assertCycleClosed(YearMonth cycleMonth) {
+        if (!isCycleClosed(cycleMonth)) {
+            throw new IllegalArgumentException(
+                    "Kỳ xét " + cycleMonth + " chưa kết thúc theo múi giờ " + TIMEZONE_ID
+                            + "; chỉ được xem thử (dryRun=true) và không được lưu kết quả chính thức.");
+        }
+    }
+
+    private Instant validateOfficialCutoffInput(YearMonth cycleMonth, Instant explicitCutoffAt) {
+        Instant officialCutoff = officialCutoffForCycle(cycleMonth);
+        Instant now = clock.instant();
         if (explicitCutoffAt != null) {
-            validateCutoffInput(cycleMonth, explicitCutoffAt);
+            if (explicitCutoffAt.isAfter(now)) {
+                throw new IllegalArgumentException("Mốc chốt cutoffAt không được ở tương lai.");
+            }
+            if (!explicitCutoffAt.equals(officialCutoff)) {
+                throw new IllegalArgumentException(
+                        "Mốc chốt chính thức của kỳ " + cycleMonth + " do hệ thống xác định là "
+                                + officialCutoff.atZone(VN_ZONE) + " (" + TIMEZONE_ID
+                                + "); không cho phép thay đổi hoặc khóa mốc giữa tháng.");
+            }
         }
-        // Check canonical immutable cutoff table first
-        Optional<Instant> locked = findLockedCutoff(sellerId, cycleMonth);
-        if (locked.isPresent()) {
-            return locked.get();
+        return officialCutoff;
+    }
+
+    private Instant resolvePreviewCutoff(YearMonth cycleMonth, Instant explicitCutoffAt) {
+        Instant now = clock.instant();
+        Instant officialCutoff = officialCutoffForCycle(cycleMonth);
+        YearMonth currentMonthVn = YearMonth.now(clock.withZone(VN_ZONE));
+        if (cycleMonth.isAfter(currentMonthVn)) {
+            throw new IllegalArgumentException("Không thể xem thử kỳ tương lai " + cycleMonth + ".");
         }
-        // Fallback to any existing persisted evaluation cutoff
-        List<Timestamp> existingCutoffs = jdbcTemplate.query(
-                """
-                SELECT cutoff_at FROM public.seller_kpi_evaluations
-                WHERE program_code = ? AND seller_id = ? AND cycle_month = ?
-                ORDER BY evaluated_at ASC
-                LIMIT 1
-                """,
-                (rs, rowNum) -> rs.getTimestamp("cutoff_at"),
-                programCode, sellerId, cycleMonth.toString()
-        );
-        if (!existingCutoffs.isEmpty() && existingCutoffs.getFirst() != null) {
-            return existingCutoffs.getFirst().toInstant();
+        if (explicitCutoffAt != null) {
+            if (explicitCutoffAt.isAfter(now)) {
+                throw new IllegalArgumentException("Mốc xem thử cutoffAt không được ở tương lai.");
+            }
+            YearMonth cutoffMonthVn = YearMonth.from(explicitCutoffAt.atZone(VN_ZONE));
+            if (!explicitCutoffAt.equals(officialCutoff) && !cutoffMonthVn.equals(cycleMonth)) {
+                throw new IllegalArgumentException(
+                        "Mốc xem thử cutoffAt (" + explicitCutoffAt.atZone(VN_ZONE)
+                                + ") phải thuộc đúng kỳ xét " + cycleMonth + " theo múi giờ " + TIMEZONE_ID + ".");
+            }
+            return explicitCutoffAt;
         }
-        return explicitCutoffAt != null ? explicitCutoffAt : computeDefaultCutoff(cycleMonth);
+        return isCycleClosed(cycleMonth) ? officialCutoff : now;
     }
 
     /**
-     * Atomically fixes and returns the single canonical cutoff_at for (program_code, seller_id, cycle_month)
-     * in Asia/Ho_Chi_Minh. Once set, subsequent or concurrent requests cannot alter it.
+     * Atomically locks the official end-of-month cutoff in seller_kpi_cycle_cutoffs.
+     * If a legacy early mid-month cutoff (< officialCutoff) exists, upgrades it to officialCutoff.
      */
-    private Instant resolveAndLockCutoffForCycle(Long sellerId, YearMonth cycleMonth, Instant explicitCutoffAt) {
-        if (explicitCutoffAt != null) {
-            validateCutoffInput(cycleMonth, explicitCutoffAt);
-        }
-        Instant candidate = explicitCutoffAt != null ? explicitCutoffAt : computeDefaultCutoff(cycleMonth);
-
+    private void lockOrUpgradeOfficialCutoff(Long sellerId, YearMonth cycleMonth, Instant officialCutoff) {
         jdbcTemplate.update("""
                 INSERT INTO public.seller_kpi_cycle_cutoffs(program_code, seller_id, cycle_month, timezone, cutoff_at)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (program_code, seller_id, cycle_month) DO NOTHING
+                ON CONFLICT (program_code, seller_id, cycle_month)
+                DO UPDATE SET cutoff_at = EXCLUDED.cutoff_at
+                WHERE public.seller_kpi_cycle_cutoffs.cutoff_at < EXCLUDED.cutoff_at
                 """,
-                programCode, sellerId, cycleMonth.toString(), TIMEZONE_ID, Timestamp.from(candidate)
+                programCode, sellerId, cycleMonth.toString(), TIMEZONE_ID, Timestamp.from(officialCutoff)
         );
-
-        return findLockedCutoff(sellerId, cycleMonth)
-                .orElseThrow(() -> new IllegalStateException("Không thể cố định mốc chốt cutoff_at cho kỳ " + cycleMonth));
     }
 
-    private Optional<Instant> findLockedCutoff(Long sellerId, YearMonth cycleMonth) {
-        List<Timestamp> locked = jdbcTemplate.query(
-                """
-                SELECT cutoff_at FROM public.seller_kpi_cycle_cutoffs
-                WHERE program_code = ? AND seller_id = ? AND cycle_month = ?
-                """,
+    private Instant findEvaluationCutoff(UUID evaluationId) {
+        List<Timestamp> rows = jdbcTemplate.query(
+                "SELECT cutoff_at FROM public.seller_kpi_evaluations WHERE evaluation_id = ?",
                 (rs, rowNum) -> rs.getTimestamp("cutoff_at"),
-                programCode, sellerId, cycleMonth.toString()
+                evaluationId
         );
-        if (!locked.isEmpty() && locked.getFirst() != null) {
-            return Optional.of(locked.getFirst().toInstant());
-        }
-        return Optional.empty();
+        return (!rows.isEmpty() && rows.getFirst() != null) ? rows.getFirst().toInstant() : null;
     }
 
-    private void validateCutoffInput(YearMonth cycleMonth, Instant explicitCutoffAt) {
-        YearMonth cutoffMonthVn = YearMonth.from(explicitCutoffAt.atZone(VN_ZONE));
-        if (!cutoffMonthVn.equals(cycleMonth)) {
-            throw new IllegalArgumentException(
-                    "Mốc chốt cutoffAt (" + explicitCutoffAt.atZone(VN_ZONE)
-                            + ") phải thuộc đúng kỳ xét " + cycleMonth + " theo múi giờ " + TIMEZONE_ID + ".");
-        }
-    }
-
-    private Instant computeDefaultCutoff(YearMonth cycleMonth) {
-        Instant cycleEnd = cycleMonth.plusMonths(1).atDay(1).atStartOfDay(VN_ZONE).toInstant().minusSeconds(1);
-        Instant now = clock.instant();
-        return now.isBefore(cycleEnd) ? now : cycleEnd;
-    }
-
-    private Instant querySellerApprovedAt(Long sellerId, Instant cutoffAt) {
+    private Instant querySellerApprovedAt(Long sellerId, Instant cutoffAt, boolean exclusiveUpperBound) {
+        String op = exclusiveUpperBound ? "<" : "<=";
         Timestamp ts = jdbcTemplate.queryForObject("""
                 SELECT LEAST(
                     (SELECT MIN(spd.decided_at)
                      FROM og_compat.seller_profile_decisions spd
                      JOIN og_compat.seller_profiles sp ON sp.seller_profile_id = spd.seller_profile_id
-                     WHERE sp.user_id = ? AND spd.outcome = 'APPROVED' AND spd.decided_at <= ?),
+                     WHERE sp.user_id = ? AND spd.outcome = 'APPROVED' AND spd.decided_at %s ?),
                     (SELECT MIN(sv.reviewed_at)
                      FROM og_compat.seller_verifications sv
-                     WHERE sv.user_id = ? AND sv.status = 'VERIFIED' AND sv.reviewed_at IS NOT NULL AND sv.reviewed_at <= ?)
+                     WHERE sv.user_id = ? AND sv.status = 'VERIFIED' AND sv.reviewed_at IS NOT NULL AND sv.reviewed_at %s ?)
                 )
-                """, Timestamp.class, sellerId, Timestamp.from(cutoffAt), sellerId, Timestamp.from(cutoffAt));
+                """.formatted(op, op), Timestamp.class, sellerId, Timestamp.from(cutoffAt), sellerId, Timestamp.from(cutoffAt));
         return ts != null ? ts.toInstant() : null;
     }
 
-    private int queryApprovedListingsCount(Long sellerId, Instant cutoffAt) {
+    private int queryApprovedListingsCount(Long sellerId, Instant cutoffAt, boolean exclusiveUpperBound) {
+        String op = exclusiveUpperBound ? "<" : "<=";
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT p.product_id)
                 FROM og_compat.products p
@@ -940,15 +1102,16 @@ public class SellerKpiRewardService {
                           SELECT 1 FROM og_compat.product_moderation_decisions pmd
                           WHERE pmd.product_id = p.product_id
                             AND pmd.decision = 'APPROVED'
-                            AND pmd.created_at <= ?
+                            AND pmd.created_at %s ?
                       )
-                      OR p.created_at <= ?
+                      OR p.created_at %s ?
                   )
-                """, Integer.class, sellerId, Timestamp.from(cutoffAt), Timestamp.from(cutoffAt));
+                """.formatted(op, op), Integer.class, sellerId, Timestamp.from(cutoffAt), Timestamp.from(cutoffAt));
         return count != null ? count : 0;
     }
 
-    private int queryCompletedOrdersCount(Long sellerId, Instant windowStartAt, Instant cutoffAt) {
+    private int queryCompletedOrdersCount(Long sellerId, Instant windowStartAt, Instant cutoffAt, boolean exclusiveUpperBound) {
+        String op = exclusiveUpperBound ? "<" : "<=";
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT o.order_id)
                 FROM og_compat.orders o
@@ -956,35 +1119,37 @@ public class SellerKpiRewardService {
                   AND o.status = 'COMPLETED'
                   AND o.completed_at IS NOT NULL
                   AND o.completed_at >= ?
-                  AND o.completed_at <= ?
-                """, Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt));
+                  AND o.completed_at %s ?
+                """.formatted(op), Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt));
         return count != null ? count : 0;
     }
 
-    private int queryDeliveredOrdersCount(Long sellerId, Instant windowStartAt, Instant cutoffAt) {
+    private int queryDeliveredOrdersCount(Long sellerId, Instant windowStartAt, Instant cutoffAt, boolean exclusiveUpperBound) {
+        String op = exclusiveUpperBound ? "<" : "<=";
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT o.order_id)
                 FROM og_compat.orders o
                 WHERE o.seller_id = ?
                   AND o.valid_delivered_at IS NOT NULL
                   AND o.valid_delivered_at >= ?
-                  AND o.valid_delivered_at <= ?
-                """, Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt));
+                  AND o.valid_delivered_at %s ?
+                """.formatted(op), Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt));
         return count != null ? count : 0;
     }
 
-    private int queryReturnedOrRefundedAmongDeliveredCount(Long sellerId, Instant windowStartAt, Instant cutoffAt) {
-        // Chỉ tính đơn thuộc đúng tập giao thành công hợp lệ trong 2 tháng VÀ đã trả hàng hợp lệ (valid_returned_at <= cutoffAt)
-        // HOẶC đã có phán quyết hoàn tiền cuối FULL_GOODS_REFUND <= cutoffAt
-        // HOẶC đã có bút toán hoàn tiền người mua được xác nhận (REFUND_BUYER CONFIRMED <= cutoffAt).
+    private int queryReturnedOrRefundedAmongDeliveredCount(Long sellerId, Instant windowStartAt, Instant cutoffAt, boolean exclusiveUpperBound) {
+        // Chỉ tính đơn thuộc đúng tập giao thành công hợp lệ trong 2 tháng VÀ đã trả hàng hợp lệ (valid_returned_at < cutoffAt)
+        // HOẶC đã có phán quyết hoàn tiền cuối FULL_GOODS_REFUND < cutoffAt
+        // HOẶC đã có bút toán hoàn tiền người mua được xác nhận (REFUND_BUYER CONFIRMED < cutoffAt).
         // APPROVE_RETURN ở Vòng 1 chỉ cho phép gửi trả, KHÔNG được tính riêng vào tử số.
+        String op = exclusiveUpperBound ? "<" : "<=";
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT o.order_id)
                 FROM og_compat.orders o
                 WHERE o.seller_id = ?
                   AND o.valid_delivered_at IS NOT NULL
                   AND o.valid_delivered_at >= ?
-                  AND o.valid_delivered_at <= ?
+                  AND o.valid_delivered_at %s ?
                   AND (
                       EXISTS (
                           SELECT 1
@@ -992,7 +1157,7 @@ public class SellerKpiRewardService {
                           WHERE c.order_id = o.order_id
                             AND c.case_type = 'RETURN'
                             AND (
-                                (c.valid_returned_at IS NOT NULL AND c.valid_returned_at <= ?)
+                                (c.valid_returned_at IS NOT NULL AND c.valid_returned_at %s ?)
                                 OR EXISTS (
                                     SELECT 1
                                     FROM og_compat.case_rounds cr
@@ -1000,7 +1165,7 @@ public class SellerKpiRewardService {
                                     WHERE cr.case_id = c.case_id
                                       AND cd.is_final = true
                                       AND cd.outcome = 'FULL_GOODS_REFUND'
-                                      AND cd.decided_at <= ?
+                                      AND cd.decided_at %s ?
                                 )
                             )
                       )
@@ -1011,15 +1176,16 @@ public class SellerKpiRewardService {
                           WHERE ofc.order_id = o.order_id
                             AND so.operation_type = 'REFUND_BUYER'
                             AND so.state = 'CONFIRMED'
-                            AND COALESCE(so.confirmed_at, so.requested_at) <= ?
+                            AND COALESCE(so.confirmed_at, so.requested_at) %s ?
                       )
                   )
-                """, Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt),
+                """.formatted(op, op, op, op), Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt),
                 Timestamp.from(cutoffAt), Timestamp.from(cutoffAt), Timestamp.from(cutoffAt));
         return count != null ? count : 0;
     }
 
-    private int queryVerifiedReportsCount(Long sellerId, Instant windowStartAt, Instant cutoffAt) {
+    private int queryVerifiedReportsCount(Long sellerId, Instant windowStartAt, Instant cutoffAt, boolean exclusiveUpperBound) {
+        String op = exclusiveUpperBound ? "<" : "<=";
         Integer count = jdbcTemplate.queryForObject("""
                 SELECT COUNT(DISTINCT COALESCE(NULLIF(btrim(r.incident_key), ''), 'REPORT:' || r.report_id))
                 FROM og_compat.reports r
@@ -1029,8 +1195,8 @@ public class SellerKpiRewardService {
                   AND og_has_role(r.resolved_by, 'KTV')
                   AND r.resolved_at IS NOT NULL
                   AND r.resolved_at >= ?
-                  AND r.resolved_at <= ?
-                """, Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt));
+                  AND r.resolved_at %s ?
+                """.formatted(op), Integer.class, sellerId, Timestamp.from(windowStartAt), Timestamp.from(cutoffAt));
         return count != null ? count : 0;
     }
 
@@ -1040,8 +1206,7 @@ public class SellerKpiRewardService {
         }
         Boolean authorized = jdbcTemplate.queryForObject(
                 "SELECT (og_has_role(?, 'KTV') OR og_has_role(?, 'ADMIN'))",
-                Boolean.class, actorId, actorId
-        );
+                Boolean.class, actorId, actorId);
         if (!Boolean.TRUE.equals(authorized)) {
             throw new AccessDeniedException("Tài khoản #" + actorId + " không có quyền KTV hoặc Admin.");
         }
@@ -1050,8 +1215,7 @@ public class SellerKpiRewardService {
     private void ensureRewardAccountExists(Long userId) {
         Integer count = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM og_compat.reward_accounts WHERE user_id = ?",
-                Integer.class, userId
-        );
+                Integer.class, userId);
         if (count == null || count == 0) {
             jdbcTemplate.update("INSERT INTO og_compat.reward_accounts(user_id) VALUES (?)", userId);
         }
@@ -1081,10 +1245,8 @@ public class SellerKpiRewardService {
                         rs.getString("approval_note"),
                         rs.getString("status"),
                         rs.getTimestamp("granted_at").toInstant(),
-                        false
-                ),
-                prog, sellerId, cycleMonth
-        );
+                        false),
+                prog, sellerId, cycleMonth);
         return results.stream().findFirst();
     }
 
@@ -1112,10 +1274,8 @@ public class SellerKpiRewardService {
                         rs.getString("command_key"),
                         rs.getString("grant_status"),
                         rs.getTimestamp("created_at").toInstant(),
-                        true
-                ),
-                commandKey
-        );
+                        true),
+                commandKey);
         return results.stream().findFirst();
     }
 
@@ -1123,8 +1283,7 @@ public class SellerKpiRewardService {
         return new GrantResult(
                 g.grantId(), g.evaluationId(), g.programCode(), g.sellerId(), g.cycleMonth(), g.policyVersion(),
                 g.grantedAmount(), g.clawedBackAmount(), g.unrecoveredAmount(), g.walletLabel(),
-                g.ledgerEntryId(), g.approvedBy(), g.approvalNote(), g.status(), g.grantedAt(), true
-        );
+                g.ledgerEntryId(), g.approvedBy(), g.approvalNote(), g.status(), g.grantedAt(), true);
     }
 
     private String toJson(Object value) {

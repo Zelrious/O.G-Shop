@@ -92,8 +92,9 @@ class SellerKpiRewardPostgresTest {
     private Long adminId;
     private Long categoryId;
 
-    private final Instant cutoff = ZonedDateTime.of(2026, 11, 30, 23, 59, 59, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-    private final YearMonth cycleMonth = YearMonth.of(2026, 11);
+    private final YearMonth cycleMonth = YearMonth.now(SellerKpiRewardService.VN_ZONE).minusMonths(1);
+    private final Instant cutoff = SellerKpiRewardService.officialCutoffForCycle(cycleMonth);
+    private final YearMonth currentUnclosedCycle = YearMonth.now(SellerKpiRewardService.VN_ZONE);
 
     @BeforeAll
     void setUpSharedActors() {
@@ -245,6 +246,8 @@ class SellerKpiRewardPostgresTest {
                     """, UUID.randomUUID(), returnShipId, buyerId, "R63_HB_" + UUID.randomUUID(),
                          UUID.randomUUID(), returnShipId, sellerId, "R63_HS_" + UUID.randomUUID());
             jdbcTemplate.queryForObject("SELECT og_confirm_direct_handover(?)", Boolean.class, returnShipId);
+            jdbcTemplate.update("UPDATE public.cases SET valid_returned_at = ? WHERE case_id = ?",
+                    Timestamp.from(decidedAt), caseId);
 
             Long r2 = jdbcTemplate.queryForObject("""
                     INSERT INTO og_compat.case_rounds(case_id, round_no, stage)
@@ -381,10 +384,12 @@ class SellerKpiRewardPostgresTest {
         assertThat(evalReconcile.verifiedReports2m()).isEqualTo(5);
         assertThat(evalReconcile.eligible()).isTrue();
 
-        // Evaluating at a later cutoff (after late-arriving verification) in a fresh cycle month sees the 6th verified report -> FAIL!
-        YearMonth nextCycle = YearMonth.of(2026, 12);
-        Instant nextCycleCutoff = ZonedDateTime.of(2026, 12, 1, 2, 1, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-        var evalLater = service.evaluateDryRun(seller.sellerId(), nextCycle, nextCycleCutoff);
+        // Evaluating at a later cutoff (after late-arriving verification) in the current cycle sees the 6th verified report -> FAIL!
+        Instant nextCycleCutoff = cutoff.plus(Duration.ofHours(3));
+        if (nextCycleCutoff.isAfter(clock.instant())) {
+            nextCycleCutoff = clock.instant();
+        }
+        var evalLater = service.evaluateDryRun(seller.sellerId(), currentUnclosedCycle, nextCycleCutoff);
         assertThat(evalLater.verifiedReports2m()).isEqualTo(6);
         assertThat(evalLater.eligible()).isFalse();
     }
@@ -424,38 +429,161 @@ class SellerKpiRewardPostgresTest {
     }
 
     @Test
-    @DisplayName("6. Fixed cutoffAt per (program, seller, month): rejects out-of-month cutoff, preserves locked cutoff on later requests, and converges on concurrent requests with different cutoffs")
-    void fixedCutoff_validation_immutability_andConcurrentConvergence() throws Exception {
+    @DisplayName("6. Mid-month preview does not lock cutoff; late-month completed order is picked up by Dec 1 monthly job")
+    void previewMidMonth_doesNotLock_lateMonthCompletedOrderIncludedByDec1Job() {
+        YearMonth nov2026 = YearMonth.of(2026, 11);
+        Instant nov15 = ZonedDateTime.of(2026, 11, 15, 10, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant nov25 = ZonedDateTime.of(2026, 11, 25, 15, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant dec01 = ZonedDateTime.of(2026, 12, 1, 0, 5, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant officialNovCutoff = SellerKpiRewardService.officialCutoffForCycle(nov2026);
+
+        Instant approved7mAgo = ZonedDateTime.of(2026, 4, 1, 9, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        SellerFixture seller = createApprovedSellerWithListings(approved7mAgo, 5, 0);
+
+        // On Nov 15: 3 delivered orders, 0 completed orders yet
+        Long orderToCompleteLater = createLegacyDeliveredOrder(seller.sellerId(), nov15.minus(Duration.ofDays(3)), false, null);
+        createLegacyDeliveredOrder(seller.sellerId(), nov15.minus(Duration.ofDays(2)), false, null);
+        createLegacyDeliveredOrder(seller.sellerId(), nov15.minus(Duration.ofDays(1)), false, null);
+
+        SellerKpiRewardService serviceNov15 = new SellerKpiRewardService(
+                jdbcTemplate, objectMapper, Clock.fixed(nov15, SellerKpiRewardService.VN_ZONE),
+                "SELLER_KPI_MONTHLY", "SELLER_KPI_V1", 10_000L, true, true);
+
+        // Preview on Nov 15 -> shows missing completed order, writes ZERO rows!
+        var preview = serviceNov15.evaluateDryRun(seller.sellerId(), nov2026, null);
+        assertThat(preview.dryRun()).isTrue();
+        assertThat(preview.eligible()).isFalse();
+        assertThat(preview.completedOrders2m()).isZero();
+        assertThat(preview.failureReasons()).anyMatch(r -> r.contains("đơn hoàn tất"));
+
+        // Direct official persist on unclosed Nov 15 MUST be rejected
+        assertThatThrownBy(() -> serviceNov15.evaluateAndPersist(seller.sellerId(), nov2026, null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("chưa kết thúc");
+
+        Integer cutoffRowsAfterPreview = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM public.seller_kpi_cycle_cutoffs WHERE seller_id = ? AND cycle_month = '2026-11'",
+                Integer.class, seller.sellerId());
+        Integer evalRowsAfterPreview = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = '2026-11'",
+                Integer.class, seller.sellerId());
+        assertThat(cutoffRowsAfterPreview).isZero();
+        assertThat(evalRowsAfterPreview).isZero();
+
+        // Order completes on Nov 25
+        transactionTemplate.executeWithoutResult(st ->
+                jdbcTemplate.update("UPDATE public.orders SET status = 'COMPLETED', completed_at = ? WHERE order_id = ?",
+                        Timestamp.from(nov25), orderToCompleteLater));
+
+        // On Dec 1: monthly job runs for 2026-11 -> evaluates seller who previously previewed, sees Nov 25 order -> PENDING_APPROVAL!
+        SellerKpiRewardService serviceDec1 = new SellerKpiRewardService(
+                jdbcTemplate, objectMapper, Clock.fixed(dec01, SellerKpiRewardService.VN_ZONE),
+                "SELLER_KPI_MONTHLY", "SELLER_KPI_V1", 10_000L, true, true);
+        serviceDec1.runMonthlyEvaluationBatch(nov2026, null);
+
+        var queued = serviceDec1.listEvaluations("2026-11", "PENDING_APPROVAL", seller.sellerId());
+        assertThat(queued).hasSize(1);
+        assertThat(queued.getFirst().eligible()).isTrue();
+        assertThat(queued.getFirst().completedOrders2m()).isEqualTo(1);
+        assertThat(queued.getFirst().cutoffAt()).isEqualTo(officialNovCutoff);
+        log.info("ROW63_PREVIEW_TO_DEC1_JOB_EVIDENCE: sellerId={} evalId={} cutoffAt={}",
+                seller.sellerId(), queued.getFirst().evaluationId(), queued.getFirst().cutoffAt());
+    }
+
+    @Test
+    @Transactional
+    @DisplayName("7. Late-month return rate (>20%), 6th verified report, and exact month-end boundary (23:59:59+07 vs 00:00:00+07)")
+    void lateMonthReturnAndReport_andExactMonthBoundaryInVnTimezone() {
+        YearMonth nov2026 = YearMonth.of(2026, 11);
+        Instant nov15 = ZonedDateTime.of(2026, 11, 15, 10, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant nov28 = ZonedDateTime.of(2026, 11, 28, 18, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant nov30LastSecond = ZonedDateTime.of(2026, 11, 30, 23, 59, 59, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant dec01Midnight = ZonedDateTime.of(2026, 12, 1, 0, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant dec01Morning = ZonedDateTime.of(2026, 12, 1, 8, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant approved7mAgo = ZonedDateTime.of(2026, 4, 1, 9, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+
+        SellerKpiRewardService serviceNov15 = new SellerKpiRewardService(
+                jdbcTemplate, objectMapper, Clock.fixed(nov15, SellerKpiRewardService.VN_ZONE),
+                "SELLER_KPI_MONTHLY", "SELLER_KPI_V1", 10_000L, true, true);
+        SellerKpiRewardService serviceDec1 = new SellerKpiRewardService(
+                jdbcTemplate, objectMapper, Clock.fixed(dec01Morning, SellerKpiRewardService.VN_ZONE),
+                "SELLER_KPI_MONTHLY", "SELLER_KPI_V1", 10_000L, true, true);
+
+        // (A) Seller passing return rate mid-month (0/3) -> confirmed return/refund on Nov 28 pushes rate to 1/3 (33.33% > 20%) -> FAIL at Dec 1
+        SellerFixture sellerReturn = createApprovedSellerWithListings(approved7mAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerReturn.sellerId(), nov15.minus(Duration.ofDays(5)), true, nov15.minus(Duration.ofDays(4)));
+        createLegacyDeliveredOrder(sellerReturn.sellerId(), nov15.minus(Duration.ofDays(3)), false, null);
+        createLegacyDeliveredOrderWithReturn(sellerReturn.sellerId(), nov15.minus(Duration.ofDays(2)), nov28, true);
+
+        // On Nov 15 preview, the Nov 28 return decision hasn't happened yet -> 0/3 PASS
+        var midPreviewReturn = serviceNov15.evaluateDryRun(sellerReturn.sellerId(), nov2026, null);
+        assertThat(midPreviewReturn.returnedOrders2m()).isZero();
+        assertThat(midPreviewReturn.eligible()).isTrue();
+
+        // On Dec 1 official evaluation -> sees Nov 28 confirmed refund -> 1/3 = 33.33% FAIL
+        var officialReturn = serviceDec1.evaluateAndPersist(sellerReturn.sellerId(), nov2026, null);
+        assertThat(officialReturn.returnedOrders2m()).isEqualTo(1);
+        assertThat(officialReturn.returnRatePercent()).isEqualByComparingTo("33.3333");
+        assertThat(officialReturn.eligible()).isFalse();
+        assertThat(officialReturn.status()).isEqualTo("INELIGIBLE");
+
+        // (B) Seller with 5 reports mid-month + 6th KTV-verified report at 2026-11-30T23:59:59+07:00 -> INCLUDED -> FAIL!
+        SellerFixture sellerReportEnd = createApprovedSellerWithListings(approved7mAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerReportEnd.sellerId(), nov15.minus(Duration.ofDays(5)), true, nov15.minus(Duration.ofDays(4)));
+        createLegacyDeliveredOrder(sellerReportEnd.sellerId(), nov15.minus(Duration.ofDays(3)), false, null);
+        createLegacyDeliveredOrder(sellerReportEnd.sellerId(), nov15.minus(Duration.ofDays(2)), false, null);
+        for (int i = 1; i <= 5; i++) {
+            insertReport(sellerReportEnd.sellerId(), "RESOLVED", ktvId, nov15.minusSeconds(i * 60L), "LM_REP_" + sellerReportEnd.sellerId() + "_" + i);
+        }
+        insertReport(sellerReportEnd.sellerId(), "RESOLVED", ktvId, nov30LastSecond, "LM_REP_" + sellerReportEnd.sellerId() + "_6");
+
+        assertThat(serviceNov15.evaluateDryRun(sellerReportEnd.sellerId(), nov2026, null).eligible()).isTrue();
+        var officialReportEnd = serviceDec1.evaluateAndPersist(sellerReportEnd.sellerId(), nov2026, null);
+        assertThat(officialReportEnd.verifiedReports2m()).isEqualTo(6);
+        assertThat(officialReportEnd.eligible()).isFalse();
+
+        // (C) Seller with 5 reports in Nov + 6th KTV-verified report at exact 2026-12-01T00:00:00+07:00 -> EXCLUDED from Nov -> PASS!
+        SellerFixture sellerReportNextMonth = createApprovedSellerWithListings(approved7mAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerReportNextMonth.sellerId(), nov15.minus(Duration.ofDays(5)), true, nov15.minus(Duration.ofDays(4)));
+        createLegacyDeliveredOrder(sellerReportNextMonth.sellerId(), nov15.minus(Duration.ofDays(3)), false, null);
+        createLegacyDeliveredOrder(sellerReportNextMonth.sellerId(), nov15.minus(Duration.ofDays(2)), false, null);
+        for (int i = 1; i <= 5; i++) {
+            insertReport(sellerReportNextMonth.sellerId(), "RESOLVED", ktvId, nov15.minusSeconds(i * 60L), "NM_REP_" + sellerReportNextMonth.sellerId() + "_" + i);
+        }
+        insertReport(sellerReportNextMonth.sellerId(), "RESOLVED", ktvId, dec01Midnight, "NM_REP_" + sellerReportNextMonth.sellerId() + "_6");
+
+        var officialNextMonth = serviceDec1.evaluateAndPersist(sellerReportNextMonth.sellerId(), nov2026, null);
+        assertThat(officialNextMonth.verifiedReports2m()).isEqualTo(5);
+        assertThat(officialNextMonth.eligible()).isTrue();
+        assertThat(officialNextMonth.status()).isEqualTo("PENDING_APPROVAL");
+    }
+
+    @Test
+    @DisplayName("8. Official cutoff enforcement: rejects mid-month & future cutoffs, concurrent post-close requests converge on official cutoff")
+    void officialCutoff_rejectsInvalidClientOverrides_andConcurrentPostCloseConvergence() throws Exception {
         Instant sevenMonthsAgo = cutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
         Instant inWindow = cutoff.minus(Duration.ofDays(15));
-        SellerFixture sellerSeq = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
-        createLegacyDeliveredOrder(sellerSeq.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
-        createLegacyDeliveredOrder(sellerSeq.sellerId(), inWindow, false, null);
-        createLegacyDeliveredOrder(sellerSeq.sellerId(), inWindow, false, null);
+        SellerFixture seller = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(seller.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(seller.sellerId(), inWindow, false, null);
+        createLegacyDeliveredOrder(seller.sellerId(), inWindow, false, null);
 
-        // (A) Invalid cutoff outside cycleMonth (2026-10-31 for cycle 2026-11) -> rejected
-        Instant outOfMonth = ZonedDateTime.of(2026, 10, 31, 23, 59, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-        assertThatThrownBy(() -> service.evaluateAndPersist(sellerSeq.sellerId(), cycleMonth, outOfMonth))
+        // (A) Mid-month cutoff rejected on closed cycle
+        Instant midCycle = cycleMonth.atDay(15).atTime(12, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
+        assertThatThrownBy(() -> service.evaluateAndPersist(seller.sellerId(), cycleMonth, midCycle))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("2026-11");
+                .hasMessageContaining("không cho phép thay đổi hoặc khóa mốc giữa tháng");
 
-        // (B) Sequential requests with two different cutoffs -> second request CANNOT change locked cutoff
-        Instant cutoffNov28 = ZonedDateTime.of(2026, 11, 28, 12, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-        Instant cutoffNov30 = ZonedDateTime.of(2026, 11, 30, 23, 59, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-        var first = service.evaluateAndPersist(sellerSeq.sellerId(), cycleMonth, cutoffNov28);
-        var second = service.evaluateAndPersist(sellerSeq.sellerId(), cycleMonth, cutoffNov30);
-        assertThat(first.cutoffAt()).isEqualTo(cutoffNov28);
-        assertThat(second.cutoffAt()).isEqualTo(cutoffNov28);
+        // (B) Future cutoff rejected on both preview and persist
+        Instant futureCutoff = clock.instant().plus(Duration.ofDays(2));
+        assertThatThrownBy(() -> service.evaluateDryRun(seller.sellerId(), currentUnclosedCycle, futureCutoff))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tương lai");
+        assertThatThrownBy(() -> service.evaluateAndPersist(seller.sellerId(), cycleMonth, futureCutoff))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("tương lai");
 
-        // (C) Concurrent requests creating the same cycle with two different cutoffs -> BOTH converge to ONE single cutoff!
-        SellerFixture sellerConc = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
-        createLegacyDeliveredOrder(sellerConc.sellerId(), inWindow, true, inWindow.plusSeconds(3600));
-        createLegacyDeliveredOrder(sellerConc.sellerId(), inWindow, false, null);
-        createLegacyDeliveredOrder(sellerConc.sellerId(), inWindow, false, null);
-
-        Instant cutoffA = ZonedDateTime.of(2026, 11, 20, 10, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-        Instant cutoffB = ZonedDateTime.of(2026, 11, 25, 18, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
-
+        // (C) Concurrent post-close official evaluations converge on the exact official end-of-month cutoff
         CountDownLatch ready = new CountDownLatch(2);
         CountDownLatch start = new CountDownLatch(1);
         ExecutorService pool = Executors.newFixedThreadPool(2);
@@ -463,29 +591,175 @@ class SellerKpiRewardPostgresTest {
             Future<SellerKpiRewardDtos.EvaluationResult> f1 = pool.submit(() -> {
                 ready.countDown();
                 start.await(5, TimeUnit.SECONDS);
-                return service.evaluateAndPersist(sellerConc.sellerId(), cycleMonth, cutoffA);
+                return service.evaluateAndPersist(seller.sellerId(), cycleMonth, null);
             });
             Future<SellerKpiRewardDtos.EvaluationResult> f2 = pool.submit(() -> {
                 ready.countDown();
                 start.await(5, TimeUnit.SECONDS);
-                return service.evaluateAndPersist(sellerConc.sellerId(), cycleMonth, cutoffB);
+                return service.evaluateAndPersist(seller.sellerId(), cycleMonth, cutoff);
             });
             assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
             start.countDown();
             var r1 = f1.get(15, TimeUnit.SECONDS);
             var r2 = f2.get(15, TimeUnit.SECONDS);
 
-            assertThat(r1.cutoffAt()).isEqualTo(r2.cutoffAt());
-            assertThat(r1.cutoffAt()).isIn(cutoffA, cutoffB);
+            assertThat(r1.cutoffAt()).isEqualTo(cutoff);
+            assertThat(r2.cutoffAt()).isEqualTo(cutoff);
         } finally {
             pool.shutdownNow();
         }
 
         Integer distinctCutoffs = jdbcTemplate.queryForObject(
                 "SELECT COUNT(DISTINCT cutoff_at) FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = ?",
-                Integer.class, sellerConc.sellerId(), cycleMonth.toString());
+                Integer.class, seller.sellerId(), cycleMonth.toString());
         assertThat(distinctCutoffs).isEqualTo(1);
-        log.info("ROW63_CUTOFF_CONVERGENCE_EVIDENCE: sellerId={} distinctCutoffs={}", sellerConc.sellerId(), distinctCutoffs);
+        log.info("ROW63_CUTOFF_CONVERGENCE_EVIDENCE: sellerId={} officialCutoff={} distinctCutoffs={}",
+                seller.sellerId(), cutoff, distinctCutoffs);
+    }
+
+    @Test
+    @DisplayName("9. Legacy early-locked official records: un-granted is superseded (history preserved, old blocked); already-granted is reconciled without mutating ledger and clawed back cleanly")
+    void legacyEarlyLockedRecords_ungrantedSuperseded_andGrantedReconciledViaClawback() {
+        String cycleStr = cycleMonth.toString();
+        Instant sevenMonthsAgo = cutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant earlyCutoff = cycleMonth.atDay(15).atTime(12, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant earlyWindowStart = earlyCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(2).toInstant();
+        Instant inCycle = cycleMonth.atDay(10).atTime(10, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
+
+        // --- (A) Un-granted legacy early-locked record ---
+        SellerFixture sellerUngranted = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerUngranted.sellerId(), inCycle, true, inCycle.plusSeconds(3600));
+        createLegacyDeliveredOrder(sellerUngranted.sellerId(), inCycle, false, null);
+        createLegacyDeliveredOrder(sellerUngranted.sellerId(), inCycle, false, null);
+
+        UUID legacyEvalId = UUID.randomUUID();
+        transactionTemplate.executeWithoutResult(st -> {
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_cycle_cutoffs(program_code, seller_id, cycle_month, timezone, cutoff_at)
+                    VALUES ('SELLER_KPI_MONTHLY', ?, ?, 'Asia/Ho_Chi_Minh', ?)
+                    """, sellerUngranted.sellerId(), cycleStr, Timestamp.from(earlyCutoff));
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_evaluations(
+                        evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
+                        window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
+                        approved_listings_count, completed_orders_2m, delivered_orders_2m,
+                        returned_orders_2m, return_rate_percent, verified_reports_2m,
+                        eligible, reward_coins, failure_reasons, evidence_snapshot, status, evaluated_at
+                    ) VALUES (
+                        ?, 'SELLER_KPI_MONTHLY', ?, ?, 'SELLER_KPI_V1', 'Asia/Ho_Chi_Minh',
+                        ?, ?, ?, true,
+                        5, 1, 3,
+                        0, 0.0000, 0,
+                        true, 10000, '[]'::jsonb, '{}'::jsonb, 'PENDING_APPROVAL', ?
+                    )
+                    """, legacyEvalId, sellerUngranted.sellerId(), cycleStr,
+                    Timestamp.from(earlyWindowStart), Timestamp.from(earlyCutoff),
+                    Timestamp.from(sevenMonthsAgo), Timestamp.from(earlyCutoff));
+        });
+
+        // Approving the legacy early evaluation MUST be blocked!
+        assertThatThrownBy(() -> service.approveAndGrant(legacyEvalId, ktvId, "Attempt to approve early lock"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("chốt sớm");
+
+        // Re-evaluating at official end-of-month cutoff supersedes old row (preserving history) & produces approvable official row
+        var officialEval = service.evaluateAndPersist(sellerUngranted.sellerId(), cycleMonth, null);
+        assertThat(officialEval.cutoffAt()).isEqualTo(cutoff);
+        assertThat(officialEval.status()).isEqualTo("PENDING_APPROVAL");
+
+        Map<String, Object> oldRow = jdbcTemplate.queryForMap(
+                "SELECT status, superseded_by_evaluation_id FROM public.seller_kpi_evaluations WHERE evaluation_id = ?",
+                legacyEvalId);
+        assertThat(oldRow.get("status")).isEqualTo("SUPERSEDED");
+        assertThat(oldRow.get("superseded_by_evaluation_id")).isEqualTo(officialEval.evaluationId());
+
+        // Old SUPERSEDED row still cannot be approved; new official row CAN be approved!
+        assertThatThrownBy(() -> service.approveAndGrant(legacyEvalId, ktvId, "Attempt superseded"))
+                .isInstanceOf(IllegalStateException.class);
+        var grantOfficial = service.approveAndGrant(officialEval.evaluationId(), ktvId, "Approved official cutoff");
+        assertThat(grantOfficial.grantedAmount()).isEqualTo(10_000L);
+        assertThat(service.getWalletBalance(sellerUngranted.sellerId())).isEqualTo(10_000L);
+
+        // --- (B) Already-granted legacy early-locked record ---
+        SellerFixture sellerGranted = createApprovedSellerWithListings(sevenMonthsAgo, 5, 0);
+        createLegacyDeliveredOrder(sellerGranted.sellerId(), inCycle, true, inCycle.plusSeconds(3600));
+        createLegacyDeliveredOrder(sellerGranted.sellerId(), inCycle, false, null);
+        createLegacyDeliveredOrder(sellerGranted.sellerId(), inCycle, false, null);
+
+        // Late-month 6 verified reports (all resolved on day 28, after earlyCutoff day 15!) -> seller is actually INELIGIBLE at month end!
+        Instant lateCycle = cycleMonth.atDay(28).atTime(14, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
+        for (int i = 1; i <= 6; i++) {
+            insertReport(sellerGranted.sellerId(), "RESOLVED", ktvId, lateCycle.plusSeconds(i * 10L), "LEG_G_REP_" + sellerGranted.sellerId() + "_" + i);
+        }
+
+        UUID earlyGrantedEvalId = UUID.randomUUID();
+        UUID earlyGrantId = UUID.randomUUID();
+        UUID earlyLedgerId = UUID.randomUUID();
+        transactionTemplate.executeWithoutResult(st -> {
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_cycle_cutoffs(program_code, seller_id, cycle_month, timezone, cutoff_at)
+                    VALUES ('SELLER_KPI_MONTHLY', ?, ?, 'Asia/Ho_Chi_Minh', ?)
+                    """, sellerGranted.sellerId(), cycleStr, Timestamp.from(earlyCutoff));
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_evaluations(
+                        evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
+                        window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
+                        approved_listings_count, completed_orders_2m, delivered_orders_2m,
+                        returned_orders_2m, return_rate_percent, verified_reports_2m,
+                        eligible, reward_coins, failure_reasons, evidence_snapshot, status, evaluated_at, approved_by, approved_at
+                    ) VALUES (
+                        ?, 'SELLER_KPI_MONTHLY', ?, ?, 'SELLER_KPI_V1', 'Asia/Ho_Chi_Minh',
+                        ?, ?, ?, true,
+                        5, 1, 3,
+                        0, 0.0000, 0,
+                        true, 10000, '[]'::jsonb, '{}'::jsonb, 'APPROVED_GRANTED', ?, ?, ?
+                    )
+                    """, earlyGrantedEvalId, sellerGranted.sellerId(), cycleStr,
+                    Timestamp.from(earlyWindowStart), Timestamp.from(earlyCutoff),
+                    Timestamp.from(sevenMonthsAgo), Timestamp.from(earlyCutoff), ktvId, Timestamp.from(earlyCutoff));
+            jdbcTemplate.update("INSERT INTO og_compat.reward_accounts(user_id) VALUES (?) ON CONFLICT DO NOTHING", sellerGranted.sellerId());
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.reward_ledger(entry_id, user_id, entry_type, points_delta, actor_id, reason, created_at, command_key)
+                    VALUES (?, ?, 'CREDIT_SELLER_KPI', 10000, ?, 'Thưởng hoạt động người bán', ?, ?)
+                    """, earlyLedgerId, sellerGranted.sellerId(), ktvId, Timestamp.from(earlyCutoff),
+                    "SELLER_KPI:GRANT:LEGACY_EARLY:" + sellerGranted.sellerId() + ":" + cycleStr);
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_reward_grants(
+                        grant_id, evaluation_id, program_code, seller_id, cycle_month, policy_version,
+                        granted_amount, clawed_back_amount, unrecovered_amount, wallet_label,
+                        ledger_entry_id, approved_by, approval_note, status, granted_at
+                    ) VALUES (?, ?, 'SELLER_KPI_MONTHLY', ?, ?, 'SELLER_KPI_V1',
+                              10000, 0, 0, 'Thưởng hoạt động người bán', ?, ?, 'Early legacy grant', 'GRANTED', ?)
+                    """, earlyGrantId, earlyGrantedEvalId, sellerGranted.sellerId(), cycleStr, earlyLedgerId, ktvId, Timestamp.from(earlyCutoff));
+        });
+
+        // Re-evaluation at official cutoff flags NEEDS_RECONCILIATION, keeps reward_ledger untouched, marks grant reconciliation_required=true
+        var reconcileEval = service.evaluateAndPersist(sellerGranted.sellerId(), cycleMonth, null);
+        assertThat(reconcileEval.status()).isEqualTo("NEEDS_RECONCILIATION");
+        assertThat(reconcileEval.eligible()).isFalse();
+        assertThat(reconcileEval.verifiedReports2m()).isEqualTo(6);
+        assertThat(reconcileEval.cutoffAt()).isEqualTo(cutoff);
+
+        // Original ledger entry is UNTOUCHED (still 10,000 coins)
+        assertThat(service.getWalletBalance(sellerGranted.sellerId())).isEqualTo(10_000L);
+        Map<String, Object> grantRow = jdbcTemplate.queryForMap(
+                "SELECT reconciliation_required, reconciliation_note FROM public.seller_kpi_reward_grants WHERE grant_id = ?",
+                earlyGrantId);
+        assertThat(grantRow.get("reconciliation_required")).isEqualTo(true);
+        assertThat((String) grantRow.get("reconciliation_note")).contains("KHÔNG ĐẠT KPI").contains("clawbackGrant");
+
+        // NEEDS_RECONCILIATION evaluation cannot be approved
+        assertThatThrownBy(() -> service.approveAndGrant(reconcileEval.evaluationId(), adminId, "Should block"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("NEEDS_RECONCILIATION");
+
+        // Recovery goes strictly through approved clawbackGrant flow -> offsetting DEBIT_SELLER_KPI, original CREDIT row preserved!
+        var cb = service.clawbackGrant(earlyGrantId, adminId, 10_000L, "Đối soát chốt cuối tháng không đạt KPI (6 báo cáo vi phạm)", "CB_RECON_" + UUID.randomUUID());
+        assertThat(cb.recoveredAmount()).isEqualTo(10_000L);
+        assertThat(cb.sellerWalletBalanceAfter()).isZero();
+        assertThat(cb.grantStatusAfter()).isEqualTo("CLAWED_BACK");
+        log.info("ROW63_LEGACY_RECONCILIATION_EVIDENCE: ungrantedSuperseded={} grantedReconciled={} clawbackId={}",
+                legacyEvalId, earlyGrantId, cb.clawbackId());
     }
 
     @Test

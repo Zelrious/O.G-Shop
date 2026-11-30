@@ -53,6 +53,12 @@ public class SellerKpiMonthlyScheduler {
                     ? YearMonth.parse(configuredCycleMonth.trim())
                     : YearMonth.now(clock.withZone(SellerKpiRewardService.VN_ZONE)).minusMonths(1);
 
+            if (!sellerKpiRewardService.isCycleClosed(targetCycle)) {
+                log.warn("SellerKpiMonthlyScheduler skipped cycle {} because it is not closed yet in {}.",
+                        targetCycle, SellerKpiRewardService.TIMEZONE_ID);
+                return;
+            }
+
             var result = sellerKpiRewardService.runMonthlyEvaluationBatch(targetCycle, null);
             log.info("SellerKpiMonthlyScheduler executed for cycle {}: scanned={}, pendingApproval={}, ineligible={}, skipped={}, failed={}",
                     result.cycleMonth(),

@@ -26,6 +26,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.YearMonth;
 import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -53,7 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "app.scheduling.seller-kpi-monthly.enabled=true",
         "app.scheduling.seller-kpi-monthly.initial-delay-ms=1500",
         "app.scheduling.seller-kpi-monthly.fixed-delay-ms=500",
-        "app.scheduling.seller-kpi-monthly.target-cycle-month=2026-11",
+        "app.scheduling.seller-kpi-monthly.target-cycle-month=",
         "app.rewards.seller-kpi.grant-enabled=true",
         "app.rewards.seller-kpi.clawback-enabled=true"
 })
@@ -120,11 +121,15 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
     }
 
     @Test
-    @DisplayName("Monthly @Scheduled job queues PENDING_APPROVAL without granting coins; HTTP RBAC & idempotent approval verified")
+    @DisplayName("Monthly @Scheduled job queues PENDING_APPROVAL without granting coins; HTTP RBAC, unclosed/future cutoff rejection & idempotent approval verified")
     void liveMonthlySchedulerQueuesPending_httpKtvAdminApprove_sellerDenied_noDoubleCredit() throws Exception {
-        Instant now = Instant.now();
-        Instant approved7MonthsAgo = ZonedDateTime.ofInstant(now, SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
-        Instant deliveredRecent = now.minus(Duration.ofDays(5));
+        YearMonth closedCycle = YearMonth.now(SellerKpiRewardService.VN_ZONE).minusMonths(1);
+        YearMonth unclosedCycle = YearMonth.now(SellerKpiRewardService.VN_ZONE);
+        String closedCycleStr = closedCycle.toString();
+        String unclosedCycleStr = unclosedCycle.toString();
+        Instant officialCutoff = SellerKpiRewardService.officialCutoffForCycle(closedCycle);
+        Instant approved7MonthsAgo = officialCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant deliveredInClosedCycle = closedCycle.atDay(15).atTime(10, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
 
         Long eligibleSellerId = transactionTemplate.execute(status -> {
             Long sid = createUser("r63_sched_seller");
@@ -164,23 +169,21 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
                         """,
                         UUID.randomUUID(), buyerId, sid,
                         completed ? "COMPLETED" : "DELIVERED",
-                        Timestamp.from(deliveredRecent),
-                        completed ? Timestamp.from(deliveredRecent.plusSeconds(3600)) : null
+                        Timestamp.from(deliveredInClosedCycle),
+                        completed ? Timestamp.from(deliveredInClosedCycle.plusSeconds(3600)) : null
                 );
             }
             return sid;
         });
 
         // 1. Wait for Spring's real @Scheduled thread to evaluate eligibleSellerId into PENDING_APPROVAL (NO manual invocation!).
-        // The shared test DB holds many leftover sellers, so the first tick (which started before this fixture committed)
-        // may take ~60s; the second tick picks the newest seller first (ORDER BY seller_id DESC, already-evaluated excluded).
         Instant deadline = Instant.now().plusSeconds(240);
         UUID evaluationId = null;
         while (Instant.now().isBefore(deadline)) {
             List<UUID> ids = jdbcTemplate.query(
-                    "SELECT evaluation_id FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = '2026-11' AND status = 'PENDING_APPROVAL'",
+                    "SELECT evaluation_id FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = ? AND status = 'PENDING_APPROVAL'",
                     (rs, rowNum) -> rs.getObject("evaluation_id", UUID.class),
-                    eligibleSellerId
+                    eligibleSellerId, closedCycleStr
             );
             if (!ids.isEmpty()) {
                 evaluationId = ids.getFirst();
@@ -201,9 +204,48 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
         var adminJwt = jwt().jwt(t -> t.subject(Long.toString(adminId)))
                 .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
 
+        // 2b. HTTP Cutoff Enforcement:
+        // (i) dryRun=false on unclosed current month -> 400 Bad Request, ZERO rows created in cycle_cutoffs / evaluations
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"dryRun\":false}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+
+        // (ii) Future cutoffAt (both dryRun=false and dryRun=true) -> 400 Bad Request
+        Instant futureCutoff = Instant.now().plus(Duration.ofDays(2));
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"cutoffAt\":\"" + futureCutoff + "\",\"dryRun\":false}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"cutoffAt\":\"" + futureCutoff + "\",\"dryRun\":true}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+
+        // (iii) Preview (dryRun=true) on unclosed current month -> 200 OK, returns KPI details, writes ZERO rows!
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluate")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sellerId\":" + eligibleSellerId + ",\"cycleMonth\":\"" + unclosedCycleStr + "\",\"dryRun\":true}")
+                        .with(ktvJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dryRun").value(true))
+                .andExpect(jsonPath("$.status").value("DRY_RUN"));
+
+        Integer unclosedCutoffs = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM public.seller_kpi_cycle_cutoffs WHERE seller_id = ? AND cycle_month = ?",
+                Integer.class, eligibleSellerId, unclosedCycleStr);
+        Integer unclosedEvals = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM public.seller_kpi_evaluations WHERE seller_id = ? AND cycle_month = ?",
+                Integer.class, eligibleSellerId, unclosedCycleStr);
+        assertThat(unclosedCutoffs).isZero();
+        assertThat(unclosedEvals).isZero();
+
         // 3. HTTP RBAC: Seller is DENIED (403) on queue list, detail, and approve
         mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations")
-                        .param("cycleMonth", "2026-11")
+                        .param("cycleMonth", closedCycleStr)
                         .param("status", "PENDING_APPROVAL")
                         .param("sellerId", eligibleSellerId.toString())
                         .with(sellerJwt))
@@ -218,7 +260,7 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
 
         // 4. HTTP Queue inspection: KTV lists pending queue, Admin inspects evaluation evidence
         mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations")
-                        .param("cycleMonth", "2026-11")
+                        .param("cycleMonth", closedCycleStr)
                         .param("status", "PENDING_APPROVAL")
                         .param("sellerId", eligibleSellerId.toString())
                         .with(ktvJwt))
