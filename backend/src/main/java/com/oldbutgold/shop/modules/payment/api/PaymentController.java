@@ -80,6 +80,15 @@ public class PaymentController {
         return ResponseEntity.ok(paymentService.createVnPayUrl(buyerId, request.orderId(), clientIp));
     }
 
+    @GetMapping("/groups/{groupId}")
+    public ResponseEntity<GroupPaymentDtos.GroupPaymentInfoResponse> getGroupPaymentInfo(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable java.util.UUID groupId
+    ) {
+        long buyerId = extractUserId(jwt);
+        return ResponseEntity.ok(groupPaymentService.getGroupPaymentInfo(buyerId, groupId));
+    }
+
     @PostMapping("/group-pay")
     public ResponseEntity<GroupPaymentDtos.GroupPaymentResponse> createGroupPayment(
             @AuthenticationPrincipal Jwt jwt,
@@ -89,6 +98,17 @@ public class PaymentController {
         long buyerId = extractUserId(jwt);
         String clientIp = servletRequest.getRemoteAddr();
         return ResponseEntity.ok(groupPaymentService.createGroupPayment(buyerId, request.groupId(), clientIp));
+    }
+
+    @PostMapping("/group-mock-process")
+    public ResponseEntity<GroupPaymentDtos.GroupMockPaymentResultResponse> processGroupMockPayment(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody GroupPaymentDtos.GroupMockPaymentRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        long buyerId = extractUserId(jwt);
+        String clientIp = servletRequest.getRemoteAddr();
+        return ResponseEntity.ok(groupPaymentService.processGroupMockPayment(buyerId, request, clientIp));
     }
 
     @GetMapping("/vnpay-ipn")
@@ -186,6 +206,10 @@ public class PaymentController {
         String rawQueryString = servletRequest.getQueryString();
 
         VnPayQueryParser.ParseResult parseResult = VnPayQueryParser.parse(rawQueryString);
+        String txnRef = parseResult.cleanParams() != null ? parseResult.cleanParams().get("vnp_TxnRef") : null;
+        if (txnRef != null && txnRef.startsWith("GRP_")) {
+            return ResponseEntity.ok(groupPaymentService.verifyGroupVnPayReturn(buyerId, parseResult));
+        }
         return ResponseEntity.ok(paymentService.verifyVnPayReturn(buyerId, parseResult));
     }
 

@@ -1,5 +1,8 @@
 import { authApi } from '../auth/authApi';
 import {
+  GroupMockPaymentResult,
+  GroupPaymentInfo,
+  GroupPaymentUrlResponse,
   PaymentInfo,
   ProcessMockPaymentPayload,
   PaymentProcessResult,
@@ -58,5 +61,31 @@ export const paymentApi = {
     const formattedQuery = queryString.startsWith('?') ? queryString : `?${queryString}`;
     const res = await authApi.authorizedFetch(`/payments/vnpay-verify${formattedQuery}`);
     return handleResponse<VnPayVerifyResponse>(res);
+  },
+
+  async getGroupPaymentInfo(groupId: string): Promise<GroupPaymentInfo> {
+    const res = await authApi.authorizedFetch(`/payments/groups/${groupId}`);
+    return handleResponse<GroupPaymentInfo>(res);
+  },
+
+  async createGroupPayment(groupId: string): Promise<GroupPaymentUrlResponse> {
+    const res = await authApi.authorizedFetch('/payments/group-pay', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId }),
+    });
+    return handleResponse<GroupPaymentUrlResponse>(res);
+  },
+
+  async processGroupMockPayment(
+    groupId: string,
+    outcome: 'SUCCESS' | 'FAILED' | 'EXPIRED'
+  ): Promise<GroupMockPaymentResult> {
+    const res = await authApi.authorizedFetch('/payments/group-mock-process', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId, outcome }),
+    });
+    return handleResponse<GroupMockPaymentResult>(res);
   },
 };

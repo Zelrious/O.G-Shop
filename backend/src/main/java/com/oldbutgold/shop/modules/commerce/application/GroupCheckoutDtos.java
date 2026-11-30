@@ -110,5 +110,105 @@ public class GroupCheckoutDtos {
             GroupCheckoutResponse response,
             boolean isIdempotentReplay
     ) {}
+
+    public record GroupCheckoutPreviewItemRequest(
+            @NotNull Long productId,
+            @Min(1) int quantity,
+            Long acceptedOfferId,
+            BigDecimal expectedUnitPrice,
+            Boolean expectedReturnAllowed
+    ) {}
+
+    public record GroupCheckoutPreviewRequest(
+            String deliveryMethod,
+            String carrier,
+            String voucherCode,
+            Long coinsRequested,
+            @NotEmpty List<@Valid GroupCheckoutPreviewItemRequest> items
+    ) {}
+
+    public record ItemIssueDto(
+            Long productId,
+            String productTitle,
+            String code,
+            String severity,
+            String message,
+            BigDecimal previousUnitPrice,
+            BigDecimal currentUnitPrice,
+            Integer requestedQuantity,
+            Integer availableQuantity,
+            Boolean previousReturnAllowed,
+            Boolean currentReturnAllowed,
+            Boolean requiresBuyerEkyc,
+            Boolean buyerEkycVerified
+    ) {}
+
+    public record PreviewOrderItemDto(
+            Long productId,
+            String productTitle,
+            Long sellerId,
+            String sellerName,
+            String thumbnailUrl,
+            int quantity,
+            int availableQuantity,
+            BigDecimal listedPrice,
+            BigDecimal agreedPrice,
+            String priceSource,
+            BigDecimal lineSubtotal,
+            BigDecimal voucherAllocation,
+            BigDecimal pointsAllocation,
+            BigDecimal buyerLineTotal,
+            Boolean returnAllowed,
+            Boolean requiresBuyerEkyc,
+            List<String> deliveryOptions
+    ) {}
+
+    public record PreviewOrderDto(
+            Long sellerId,
+            String sellerName,
+            Boolean returnAllowed,
+            String deliveryMethod,
+            String carrier,
+            BigDecimal subtotal,
+            BigDecimal shippingFee,
+            BigDecimal voucherDiscountAmount,
+            BigDecimal shippingDiscountAmount,
+            BigDecimal pointsDiscountAmount,
+            BigDecimal pointsShippingDiscountAmount,
+            BigDecimal totalAmount,
+            List<PreviewOrderItemDto> items
+    ) {}
+
+    public record PaymentGroupPreviewDto(
+            int groupIndex,
+            String deliveryMethod,
+            String carrier,
+            boolean compatibleWithSelectedDelivery,
+            boolean requiresQuickAuth,
+            BigDecimal groupSubtotal,
+            BigDecimal groupShippingFee,
+            BigDecimal groupVoucherDiscount,
+            BigDecimal groupShippingDiscount,
+            BigDecimal groupPointsDiscount,
+            Long coinsUsed,
+            BigDecimal expectedTotal,
+            boolean zeroAmount,
+            List<PreviewOrderDto> orders
+    ) {}
+
+    public record GroupCheckoutPreviewResponse(
+            boolean canCheckout,
+            boolean requiresReconfirmation,
+            boolean buyerEkycVerified,
+            long buyerCoinBalance,
+            long maxRedeemableCoins,
+            boolean coinRedemptionEnabled,
+            boolean coinsAdjusted,
+            String voucherCode,
+            String voucherError,
+            BigDecimal grandTotalPayable,
+            List<ItemIssueDto> issues,
+            List<PaymentGroupPreviewDto> paymentGroups
+    ) {}
 }
 

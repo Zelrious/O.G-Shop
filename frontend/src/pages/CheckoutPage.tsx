@@ -1,10 +1,15 @@
 import { Icon } from '../shared/components/Icon/Icon';
 import React from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { CheckoutView } from '../features/checkout';
+import { CheckoutView, GroupCheckoutView } from '../features/checkout';
 
 export const CheckoutPage: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const mode = searchParams.get('mode');
+  if (mode === 'cart') {
+    return <GroupCheckoutView />;
+  }
+
   const productIdStr = searchParams.get('productId');
   const productId = productIdStr ? Number(productIdStr) : null;
   const offerId = Number(searchParams.get('offerId')) || undefined;

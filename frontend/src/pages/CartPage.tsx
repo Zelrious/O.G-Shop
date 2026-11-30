@@ -11,13 +11,14 @@ const CONDITION_MAP: Record<string, string> = {
   VINTAGE: 'Đồ cổ',
 };
 
+export const CART_CHECKOUT_SELECTION_KEY = 'og_cart_checkout_selection';
+
 export const CartPage: React.FC = () => {
-  const { items, totalCount, removeFromCart, clearCart } = useCart();
+  const { items, totalCount, updateQuantity, removeFromCart, clearCart } = useCart();
   const navigate = useNavigate();
 
   // State: các sản phẩm được chọn (mặc định chọn tất cả)
   const [selectedProductIds, setSelectedProductIds] = useState<Set<number>>(() => new Set(items.map((i) => i.productId)));
-  const [showMultiSellerNotice, setShowMultiSellerNotice] = useState(false);
 
   // Đồng bộ khi số lượng items thay đổi
   useEffect(() => {
@@ -41,7 +42,7 @@ export const CartPage: React.FC = () => {
 
   const selectedCount = selectedItems.length;
   const selectedAmount = useMemo(
-    () => selectedItems.reduce((sum, item) => sum + (item.price || 0), 0),
+    () => selectedItems.reduce((sum, item) => sum + (item.price || 0) * Math.max(1, item.quantity ?? 1), 0),
     [selectedItems]
   );
 
@@ -77,12 +78,23 @@ export const CartPage: React.FC = () => {
 
   const handleCheckoutSelected = () => {
     if (selectedCount === 0) return;
-    if (selectedCount === 1) {
+    if (selectedCount === 1 && Math.max(1, selectedItems[0].quantity ?? 1) === 1) {
       navigate(`/checkout?productId=${selectedItems[0].productId}`);
-    } else {
-      // Khi chọn nhiều món khác nhau, thông báo cho người dùng
-      setShowMultiSellerNotice(true);
+      return;
     }
+    const selectionPayload = selectedItems.map((item) => ({
+      productId: item.productId,
+      quantity: Math.max(1, item.quantity ?? 1),
+      expectedUnitPrice: item.price,
+      expectedReturnAllowed: item.returnAllowed ?? null,
+      title: item.title,
+    }));
+    try {
+      sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(selectionPayload));
+    } catch {
+      // ignore storage errors
+    }
+    navigate('/checkout?mode=cart', { state: { cartSelection: selectionPayload } });
   };
 
   const formatPrice = (price: number) =>
@@ -340,8 +352,38 @@ export const CartPage: React.FC = () => {
                       </div>
                     )}
 
-                    <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
-                      {formatPrice(item.price)}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                      <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
+                        {formatPrice(item.price * Math.max(1, item.quantity ?? 1))}
+                      </div>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', border: '1px solid var(--og-color-border)', borderRadius: '8px', padding: '2px 6px' }}>
+                        <button
+                          type="button"
+                          aria-label={`Giảm số lượng ${item.title}`}
+                          disabled={(item.quantity ?? 1) <= 1}
+                          onClick={() => updateQuantity(item.productId, Math.max(1, (item.quantity ?? 1) - 1))}
+                          style={{ border: 'none', background: 'none', cursor: (item.quantity ?? 1) <= 1 ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: (item.quantity ?? 1) <= 1 ? 0.4 : 1 }}
+                        >
+                          −
+                        </button>
+                        <span data-testid={`cart-qty-${item.productId}`} style={{ fontSize: '0.88rem', fontWeight: 700, minWidth: '20px', textAlign: 'center' }}>
+                          {Math.max(1, item.quantity ?? 1)}
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Tăng số lượng ${item.title}`}
+                          disabled={item.maxQuantity != null && (item.quantity ?? 1) >= item.maxQuantity}
+                          onClick={() => updateQuantity(item.productId, (item.quantity ?? 1) + 1)}
+                          style={{ border: 'none', background: 'none', cursor: item.maxQuantity != null && (item.quantity ?? 1) >= item.maxQuantity ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: item.maxQuantity != null && (item.quantity ?? 1) >= item.maxQuantity ? 0.4 : 1 }}
+                        >
+                          +
+                        </button>
+                      </div>
+                      {item.returnAllowed !== undefined && (
+                        <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', background: item.returnAllowed ? 'rgba(22,163,74,0.12)' : 'rgba(234,88,12,0.12)', color: item.returnAllowed ? '#15803d' : '#c2410c' }}>
+                          {item.returnAllowed ? 'Cho phép trả hàng' : 'Không cho trả hàng'}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -463,7 +505,7 @@ export const CartPage: React.FC = () => {
                 </button>
 
                 <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--og-color-text-muted)', lineHeight: 1.4 }}>
-                   Lưu ý: Do mỗi món đồ cũ thuộc một người bán độc lập, bạn sẽ tiến hành thanh toán từng đơn hàng riêng biệt.
+                   Hệ thống tự động gom các món cùng người bán &amp; cùng chính sách trả thành một đơn, và gom các đơn đủ điều kiện vào cùng nhóm thanh toán.
                 </p>
                 <Link
                   to="/marketplace"
@@ -473,84 +515,6 @@ export const CartPage: React.FC = () => {
                   Mua thêm đồ khác
                 </Link>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Multi-Seller Sequential Checkout Notice Modal */}
-      {showMultiSellerNotice && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 10000,
-            backgroundColor: 'rgba(0,0,0,0.7)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '16px',
-            backdropFilter: 'blur(4px)',
-          }}
-        >
-          <div
-            style={{
-              background: 'var(--og-color-surface)',
-              borderRadius: '16px',
-              maxWidth: '480px',
-              width: '100%',
-              padding: '24px',
-              border: '1px solid var(--og-color-border)',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.3)',
-            }}
-          >
-            <h3 style={{ margin: '0 0 10px', fontSize: '1.2rem', fontWeight: 700, color: 'var(--og-color-text-primary)' }}>
-              Thanh toán {selectedCount} món đồ đã chọn
-            </h3>
-            <p style={{ fontSize: '0.92rem', color: 'var(--og-color-text-secondary)', lineHeight: 1.5, margin: '0 0 16px' }}>
-              Do mỗi món đồ cũ thuộc một người bán độc lập (với địa chỉ kho và phí giao hàng riêng), hệ thống sẽ mở thanh toán tuần tự cho từng món đồ.
-            </p>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '20px', maxHeight: '200px', overflowY: 'auto' }}>
-              {selectedItems.map((item, idx) => (
-                <div
-                  key={item.productId}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '8px 12px',
-                    borderRadius: '8px',
-                    background: 'var(--og-color-surface-subtle)',
-                    fontSize: '0.88rem',
-                  }}
-                >
-                  <span style={{ fontWeight: 600, color: 'var(--og-color-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '280px' }}>
-                    {idx + 1}. {item.title}
-                  </span>
-                  <span style={{ fontWeight: 700, color: 'var(--og-color-primary)', flexShrink: 0 }}>
-                    {formatPrice(item.price)}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
-              <button
-                type="button"
-                className="og-button og-button--outline og-button--sm"
-                onClick={() => setShowMultiSellerNotice(false)}
-              >
-                Đóng
-              </button>
-              <button
-                type="button"
-                className="og-button og-button--primary og-button--sm"
-                onClick={() => {
-                  setShowMultiSellerNotice(false);
-                  navigate(`/checkout?productId=${selectedItems[0].productId}`);
-                }}
-              >
-                Tiến hành mua món 1 →
-              </button>
             </div>
           </div>
         </div>

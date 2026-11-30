@@ -56,6 +56,9 @@ public class GroupCheckoutService {
     private final VoucherService voucherService;
     private final NegotiatedCheckoutFacade negotiatedCheckoutFacade;
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     @Value("${app.reward.canonical-policy-code:}")
     private String configuredCanonicalPolicyCode;
 
@@ -65,6 +68,7 @@ public class GroupCheckoutService {
     // GAP-1 / DEC-10.7A: PO Approval Gate for Coin Redemption Cap.
     // Default is false (PO decision on max_redemption_percentage is currently OPEN).
     // DevOps configuration alone CANNOT open Coin checkout while this gate is closed.
+    @Value("${app.reward.cap-po-approved:false}")
     private boolean capPoApproved = false;
 
     public GroupCheckoutService(ProductRepository productRepository,
@@ -129,6 +133,532 @@ public class GroupCheckoutService {
 
     public GroupCheckoutResponse checkout(long buyerId, GroupCheckoutRequest request) {
         return executeCheckout(buyerId, request).response();
+    }
+
+    @Transactional(readOnly = true)
+    public GroupCheckoutResponse getCheckoutGroup(long buyerId, UUID groupId) {
+        CheckoutGroupEntity group = checkoutGroupRepository.findById(groupId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán: " + groupId));
+        if (!Objects.equals(group.getBuyerId(), buyerId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền xem nhóm thanh toán này.");
+        }
+        return buildResponse(group);
+    }
+
+    @Transactional(readOnly = true)
+    public GroupCheckoutPreviewResponse previewCheckout(long buyerId, GroupCheckoutPreviewRequest request) {
+        if (request == null || request.items() == null || request.items().isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Danh sách sản phẩm không được để trống.");
+        }
+
+        String requestedDelivery = request.deliveryMethod() != null && !request.deliveryMethod().isBlank()
+                ? request.deliveryMethod().trim().toUpperCase(Locale.ROOT)
+                : "CARRIER";
+        if (!Set.of("CARRIER", "SELF_PICKUP", "SELF_DELIVERY").contains(requestedDelivery)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Phương thức giao hàng không hợp lệ: " + requestedDelivery);
+        }
+        String requestedCarrier = "CARRIER".equals(requestedDelivery)
+                ? (request.carrier() != null && !request.carrier().isBlank() ? request.carrier().trim() : "GHN")
+                : null;
+
+        boolean buyerVerified = identityCommerceFacade != null && identityCommerceFacade.isUserVerified(buyerId);
+        long buyerCoinBalance = queryBuyerCoinBalance(buyerId);
+
+        BigDecimal capPct = null;
+        BigDecimal pointValue = BigDecimal.ONE;
+        boolean coinRedemptionEnabled = false;
+        try {
+            capPct = resolveMaxRedemptionPercentage();
+            String canonicalCode = resolveCanonicalRewardPolicyCode();
+            if (canonicalCode != null && !canonicalCode.isBlank()) {
+                Optional<RewardPolicyEntity> policyOpt = rewardPolicyRepository.findByPolicyCode(canonicalCode);
+                if (policyOpt.isPresent()) {
+                    pointValue = policyOpt.get().getPointValue() != null ? policyOpt.get().getPointValue() : BigDecimal.ONE;
+                    coinRedemptionEnabled = true;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            coinRedemptionEnabled = false;
+        }
+
+        record PreviewCandidate(
+                ProductEntity product,
+                ProductRevisionEntity revision,
+                String sellerName,
+                String thumbnailUrl,
+                int effectiveQuantity,
+                BigDecimal listedPrice,
+                BigDecimal agreedPrice,
+                String priceSource,
+                BigDecimal lineSubtotal,
+                List<String> deliveryOptions,
+                String assignedDeliveryMethod,
+                boolean compatibleWithSelectedDelivery
+        ) {}
+
+        List<ItemIssueDto> issues = new ArrayList<>();
+        List<PreviewCandidate> validCandidates = new ArrayList<>();
+        boolean hasBlocking = false;
+
+        for (GroupCheckoutPreviewItemRequest itemReq : request.items()) {
+            Optional<ProductEntity> productOpt = productRepository.findById(itemReq.productId());
+            if (productOpt.isEmpty()) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        itemReq.productId(), "Sản phẩm #" + itemReq.productId(),
+                        "PRODUCT_NOT_FOUND", "BLOCKING",
+                        "Sản phẩm không còn tồn tại trong hệ thống.",
+                        itemReq.expectedUnitPrice(), null, itemReq.quantity(), 0,
+                        itemReq.expectedReturnAllowed(), null, null, buyerVerified
+                ));
+                continue;
+            }
+
+            ProductEntity product = productOpt.get();
+            String title = product.getTitle();
+
+            if (product.getDeletedAt() != null || !ProductEntity.STATUS_ACTIVE.equals(product.getStatus())) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title,
+                        "PRODUCT_UNAVAILABLE", "BLOCKING",
+                        "Sản phẩm \"" + title + "\" đã ngừng bán hoặc không còn khả dụng.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), 0,
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            }
+
+            if (!"UC83".equals(product.getWorkflowModel())) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title,
+                        "PRODUCT_UNAVAILABLE", "BLOCKING",
+                        "Sản phẩm \"" + title + "\" không hỗ trợ đặt hàng theo mô hình nhóm UC83.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), product.getQuantityAvailable(),
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            }
+
+            if (Objects.equals(product.getSellerId(), buyerId)) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title,
+                        "OWN_PRODUCT", "BLOCKING",
+                        "Bạn không thể tự mua sản phẩm \"" + title + "\" của chính mình.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), product.getQuantityAvailable(),
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            }
+
+            boolean itemBlocked = false;
+            if (identityCommerceFacade != null) {
+                try {
+                    identityCommerceFacade.requirePurchaseAllowed(buyerId, product.getSellerId(), product.isRequiresBuyerEkyc());
+                } catch (RuntimeException ex) {
+                    itemBlocked = true;
+                    hasBlocking = true;
+                    String code = product.isRequiresBuyerEkyc() && !buyerVerified ? "EKYC_REQUIRED" : "PURCHASE_RESTRICTED";
+                    issues.add(new ItemIssueDto(
+                            product.getId(), title, code, "BLOCKING",
+                            ex.getMessage() != null ? ex.getMessage() : "Tài khoản chưa đủ điều kiện mua sản phẩm \"" + title + "\".",
+                            itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), product.getQuantityAvailable(),
+                            itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                    ));
+                }
+            }
+            if (!itemBlocked && negotiatedCheckoutFacade != null) {
+                try {
+                    negotiatedCheckoutFacade.requireNotBlocked(buyerId, product.getSellerId());
+                } catch (RuntimeException ex) {
+                    itemBlocked = true;
+                    hasBlocking = true;
+                    issues.add(new ItemIssueDto(
+                            product.getId(), title, "SELLER_BLOCKED", "BLOCKING",
+                            ex.getMessage() != null ? ex.getMessage() : "Không thể mua sản phẩm \"" + title + "\" do đang có quan hệ chặn với người bán.",
+                            itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), product.getQuantityAvailable(),
+                            itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                    ));
+                }
+            }
+
+            if (product.isRequiresBuyerEkyc() && !buyerVerified && !itemBlocked) {
+                itemBlocked = true;
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "EKYC_REQUIRED", "BLOCKING",
+                        "Sản phẩm \"" + title + "\" yêu cầu Người mua hoàn tất xác thực eKYC CCCD trước khi đặt hàng.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), product.getQuantityAvailable(),
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), true, false
+                ));
+            } else if (product.isRequiresBuyerEkyc() && buyerVerified) {
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "QUICK_AUTH_REQUIRED", "INFO",
+                        "Sản phẩm \"" + title + "\" yêu cầu xác thực khuôn mặt nhanh (Quick Face Auth) trước khi xác nhận đơn.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), product.getQuantityAvailable(),
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), true, true
+                ));
+            }
+
+            int availableQty = product.getQuantityAvailable();
+            int effectiveQty = itemReq.quantity();
+            if (availableQty <= 0) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "OUT_OF_STOCK", "BLOCKING",
+                        "Sản phẩm \"" + title + "\" đã hết hàng.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), 0,
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            } else if (availableQty < itemReq.quantity()) {
+                effectiveQty = availableQty;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "QUANTITY_REDUCED", "RECONFIRM_REQUIRED",
+                        "Sản phẩm \"" + title + "\" chỉ còn " + availableQty + " sản phẩm (bạn chọn " + itemReq.quantity() + "). Vui lòng xác nhận lại số lượng.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), availableQty,
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+            }
+
+            if (product.getPublicRevisionId() == null) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "PRODUCT_UNAVAILABLE", "BLOCKING",
+                        "Sản phẩm \"" + title + "\" chưa có phiên bản công khai hợp lệ.",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), availableQty,
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            }
+
+            Optional<ProductRevisionEntity> revOpt = productRevisionRepository.findById(product.getPublicRevisionId());
+            if (revOpt.isEmpty()) {
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "PRODUCT_UNAVAILABLE", "BLOCKING",
+                        "Không tìm thấy phiên bản công khai của sản phẩm \"" + title + "\".",
+                        itemReq.expectedUnitPrice(), product.getListedPrice(), itemReq.quantity(), availableQty,
+                        itemReq.expectedReturnAllowed(), product.getReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            }
+            ProductRevisionEntity revision = revOpt.get();
+
+            BigDecimal listedPrice = revision.getListedUnitPrice();
+            BigDecimal agreedPrice = listedPrice;
+            String priceSource = "LIST_PRICE";
+            if (itemReq.acceptedOfferId() != null && negotiatedCheckoutFacade != null) {
+                try {
+                    var agreement = negotiatedCheckoutFacade.preview(buyerId, product.getId(), itemReq.acceptedOfferId());
+                    if (agreement != null && agreement.price() != null) {
+                        agreedPrice = agreement.price();
+                        priceSource = "NEGOTIATED_OFFER";
+                    }
+                } catch (RuntimeException ignored) {
+                    // Fallback to listed price in preview if offer preview is unavailable
+                }
+            }
+
+            if (itemReq.expectedUnitPrice() != null && itemReq.expectedUnitPrice().compareTo(agreedPrice) != 0) {
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "PRICE_CHANGED", "RECONFIRM_REQUIRED",
+                        "Giá sản phẩm \"" + title + "\" đã thay đổi từ " + itemReq.expectedUnitPrice().stripTrailingZeros().toPlainString()
+                                + "đ sang " + agreedPrice.stripTrailingZeros().toPlainString() + "đ. Vui lòng xác nhận lại trước khi đặt.",
+                        itemReq.expectedUnitPrice(), agreedPrice, effectiveQty, availableQty,
+                        itemReq.expectedReturnAllowed(), revision.isReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+            }
+
+            if (itemReq.expectedReturnAllowed() != null && !Objects.equals(itemReq.expectedReturnAllowed(), revision.isReturnAllowed())) {
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "RETURN_POLICY_CHANGED", "RECONFIRM_REQUIRED",
+                        "Chính sách đổi trả của sản phẩm \"" + title + "\" đã thay đổi. Vui lòng xác nhận lại.",
+                        itemReq.expectedUnitPrice(), agreedPrice, effectiveQty, availableQty,
+                        itemReq.expectedReturnAllowed(), revision.isReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+            }
+
+            if (itemBlocked) {
+                continue;
+            }
+
+            List<String> deliveryOptions = parseDeliveryOptions(revision.getDeliveryOptions());
+            boolean compatible = deliveryOptions.contains(requestedDelivery);
+            String assignedDelivery = compatible ? requestedDelivery : deliveryOptions.getFirst();
+            if (!compatible) {
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "DELIVERY_GROUP_SPLIT", "INFO",
+                        "Sản phẩm \"" + title + "\" không hỗ trợ " + requestedDelivery
+                                + " nên được tách sang nhóm thanh toán riêng (" + assignedDelivery + ").",
+                        itemReq.expectedUnitPrice(), agreedPrice, effectiveQty, availableQty,
+                        itemReq.expectedReturnAllowed(), revision.isReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+            }
+
+            String sellerName = querySellerDisplayName(product.getSellerId());
+            String thumbnailUrl = queryProductThumbnail(product.getId());
+            BigDecimal lineSubtotal = agreedPrice.multiply(BigDecimal.valueOf(effectiveQty));
+
+            validCandidates.add(new PreviewCandidate(
+                    product, revision, sellerName, thumbnailUrl,
+                    effectiveQty, listedPrice, agreedPrice, priceSource,
+                    lineSubtotal, deliveryOptions, assignedDelivery, compatible
+            ));
+        }
+
+        // Partition valid candidates into Payment Groups by assignedDeliveryMethod (requestedDelivery first)
+        Map<String, List<PreviewCandidate>> byDelivery = new LinkedHashMap<>();
+        for (PreviewCandidate c : validCandidates) {
+            if (c.compatibleWithSelectedDelivery()) {
+                byDelivery.computeIfAbsent(c.assignedDeliveryMethod(), k -> new ArrayList<>()).add(c);
+            }
+        }
+        for (PreviewCandidate c : validCandidates) {
+            if (!c.compatibleWithSelectedDelivery()) {
+                byDelivery.computeIfAbsent(c.assignedDeliveryMethod(), k -> new ArrayList<>()).add(c);
+            }
+        }
+
+        List<PaymentGroupPreviewDto> paymentGroups = new ArrayList<>();
+        String voucherCode = request.voucherCode() != null && !request.voucherCode().isBlank() ? request.voucherCode().trim() : null;
+        String voucherError = null;
+        long totalMaxRedeemableCoins = 0L;
+        boolean anyCoinsAdjusted = false;
+        BigDecimal grandTotalPayable = BigDecimal.ZERO;
+
+        int groupIndex = 1;
+        for (Map.Entry<String, List<PreviewCandidate>> groupEntry : byDelivery.entrySet()) {
+            String groupDelivery = groupEntry.getKey();
+            String groupCarrier = "CARRIER".equals(groupDelivery)
+                    ? (requestedCarrier != null ? requestedCarrier : "GHN")
+                    : null;
+            List<PreviewCandidate> groupItems = groupEntry.getValue();
+            boolean compatibleGroup = groupItems.stream().allMatch(PreviewCandidate::compatibleWithSelectedDelivery);
+            boolean groupRequiresQuickAuth = groupItems.stream().anyMatch(c -> c.product().isRequiresBuyerEkyc());
+
+            record PartitionKey(Long sellerId, boolean returnAllowed) {}
+            Map<PartitionKey, List<PreviewCandidate>> partitions = new LinkedHashMap<>();
+            for (PreviewCandidate c : groupItems) {
+                partitions.computeIfAbsent(new PartitionKey(c.product().getSellerId(), c.revision().isReturnAllowed()), k -> new ArrayList<>()).add(c);
+            }
+            List<PartitionKey> partitionKeys = new ArrayList<>(partitions.keySet());
+            Map<PartitionKey, BigDecimal> orderSubtotals = new LinkedHashMap<>();
+            BigDecimal groupSubtotal = BigDecimal.ZERO;
+            for (PartitionKey key : partitionKeys) {
+                BigDecimal sub = partitions.get(key).stream().map(PreviewCandidate::lineSubtotal).reduce(BigDecimal.ZERO, BigDecimal::add);
+                orderSubtotals.put(key, sub);
+                groupSubtotal = groupSubtotal.add(sub);
+            }
+
+            Map<PartitionKey, BigDecimal> partitionShippingFees = new LinkedHashMap<>();
+            if ("CARRIER".equals(groupDelivery)) {
+                Map<Long, List<PartitionKey>> sellerPartitions = new LinkedHashMap<>();
+                for (PartitionKey key : partitionKeys) {
+                    sellerPartitions.computeIfAbsent(key.sellerId(), k -> new ArrayList<>()).add(key);
+                }
+                for (List<PartitionKey> keysForSeller : sellerPartitions.values()) {
+                    PartitionKey primaryKey = keysForSeller.stream().filter(PartitionKey::returnAllowed).findFirst().orElse(keysForSeller.getFirst());
+                    for (PartitionKey key : keysForSeller) {
+                        partitionShippingFees.put(key, key.equals(primaryKey) ? STANDARD_SHIPPING_FEE : BigDecimal.ZERO);
+                    }
+                }
+            } else {
+                for (PartitionKey key : partitionKeys) {
+                    partitionShippingFees.put(key, BigDecimal.ZERO);
+                }
+            }
+            BigDecimal groupShippingFee = partitionShippingFees.values().stream().reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            // Apply voucher & coins to primary group (groupIndex == 1)
+            BigDecimal groupVoucherDiscount = BigDecimal.ZERO;
+            BigDecimal groupShippingDiscount = BigDecimal.ZERO;
+            if (groupIndex == 1 && voucherCode != null && voucherService != null && !groupItems.isEmpty()) {
+                try {
+                    PreviewCandidate primary = groupItems.getFirst();
+                    VoucherDtos.Grant grant = voucherService.resolve(buyerId, voucherCode, primary.product().getId(), groupSubtotal, false);
+                    VoucherDtos.Campaign campaign = grant.campaign();
+                    if ("SHIPPING_DISCOUNT".equalsIgnoreCase(campaign.voucherType())) {
+                        groupShippingDiscount = calculateVoucherDiscount(campaign, groupShippingFee);
+                    } else {
+                        groupVoucherDiscount = calculateVoucherDiscount(campaign, groupSubtotal);
+                    }
+                } catch (RuntimeException ex) {
+                    voucherError = ex.getMessage() != null ? ex.getMessage() : "Mã voucher không hợp lệ hoặc không áp dụng được.";
+                }
+            }
+
+            BigDecimal remainingGoodsAfterVoucher = groupSubtotal.subtract(groupVoucherDiscount).max(BigDecimal.ZERO);
+            BigDecimal remainingShippingAfterVoucher = groupShippingFee.subtract(groupShippingDiscount).max(BigDecimal.ZERO);
+            BigDecimal maxPayableAfterVoucher = remainingGoodsAfterVoucher.add(remainingShippingAfterVoucher);
+
+            BigDecimal groupPointsDiscount = BigDecimal.ZERO;
+            BigDecimal groupPointsGoodsDiscount = BigDecimal.ZERO;
+            BigDecimal groupPointsShippingDiscount = BigDecimal.ZERO;
+            long coinsUsed = 0L;
+
+            if (groupIndex == 1 && coinRedemptionEnabled && capPct != null) {
+                long maxByPolicy = maxPayableAfterVoucher
+                        .multiply(capPct)
+                        .divide(new BigDecimal("100"), 0, RoundingMode.FLOOR)
+                        .divide(pointValue, 0, RoundingMode.FLOOR)
+                        .longValue();
+                long maxAllowed = Math.max(0L, Math.min(buyerCoinBalance, maxByPolicy));
+                totalMaxRedeemableCoins = maxAllowed;
+
+                long requestedCoins = request.coinsRequested() != null ? Math.max(0L, request.coinsRequested()) : 0L;
+                if (requestedCoins > 0) {
+                    coinsUsed = Math.min(requestedCoins, maxAllowed);
+                    if (coinsUsed < requestedCoins) {
+                        anyCoinsAdjusted = true;
+                    }
+                    if (coinsUsed > 0) {
+                        groupPointsDiscount = BigDecimal.valueOf(coinsUsed).multiply(pointValue);
+                        groupPointsGoodsDiscount = groupPointsDiscount.min(remainingGoodsAfterVoucher);
+                        groupPointsShippingDiscount = groupPointsDiscount.subtract(groupPointsGoodsDiscount).min(remainingShippingAfterVoucher);
+                    }
+                }
+            }
+
+            Map<PartitionKey, BigDecimal> orderVoucherDiscounts = allocateLargestRemainder(groupVoucherDiscount, partitionKeys, orderSubtotals, orderSubtotals);
+            Map<PartitionKey, BigDecimal> orderShippingDiscounts = allocateLargestRemainder(groupShippingDiscount, partitionKeys, partitionShippingFees, partitionShippingFees);
+            Map<PartitionKey, BigDecimal> orderGoodsAfterVoucher = new LinkedHashMap<>();
+            Map<PartitionKey, BigDecimal> orderShippingAfterVoucher = new LinkedHashMap<>();
+            for (PartitionKey key : partitionKeys) {
+                orderGoodsAfterVoucher.put(key, orderSubtotals.get(key).subtract(orderVoucherDiscounts.get(key)));
+                orderShippingAfterVoucher.put(key, partitionShippingFees.get(key).subtract(orderShippingDiscounts.get(key)));
+            }
+            Map<PartitionKey, BigDecimal> orderPointsDiscounts = allocateLargestRemainder(groupPointsGoodsDiscount, partitionKeys, orderGoodsAfterVoucher, orderGoodsAfterVoucher);
+            Map<PartitionKey, BigDecimal> orderPointsShippingDiscounts = allocateLargestRemainder(groupPointsShippingDiscount, partitionKeys, orderShippingAfterVoucher, orderShippingAfterVoucher);
+
+            List<PreviewOrderDto> previewOrders = new ArrayList<>();
+            for (PartitionKey key : partitionKeys) {
+                List<PreviewCandidate> partItems = partitions.get(key);
+                BigDecimal oSub = orderSubtotals.get(key);
+                BigDecimal oShip = partitionShippingFees.get(key);
+                BigDecimal oVoucher = orderVoucherDiscounts.get(key);
+                BigDecimal oShipDiscount = orderShippingDiscounts.get(key);
+                BigDecimal oPoints = orderPointsDiscounts.get(key);
+                BigDecimal oPointsShip = orderPointsShippingDiscounts.get(key);
+                BigDecimal oTotal = oSub.add(oShip).subtract(oVoucher).subtract(oShipDiscount).subtract(oPoints).subtract(oPointsShip);
+
+                List<Integer> idxs = new ArrayList<>();
+                Map<Integer, BigDecimal> itemSubs = new LinkedHashMap<>();
+                for (int i = 0; i < partItems.size(); i++) {
+                    idxs.add(i);
+                    itemSubs.put(i, partItems.get(i).lineSubtotal());
+                }
+                Map<Integer, BigDecimal> itemVouchers = allocateLargestRemainder(oVoucher, idxs, itemSubs, itemSubs);
+                Map<Integer, BigDecimal> itemAfterV = new LinkedHashMap<>();
+                for (int i = 0; i < partItems.size(); i++) {
+                    itemAfterV.put(i, itemSubs.get(i).subtract(itemVouchers.get(i)));
+                }
+                Map<Integer, BigDecimal> itemPoints = allocateLargestRemainder(oPoints, idxs, itemAfterV, itemAfterV);
+
+                List<PreviewOrderItemDto> itemDtos = new ArrayList<>();
+                for (int i = 0; i < partItems.size(); i++) {
+                    PreviewCandidate c = partItems.get(i);
+                    BigDecimal vAlloc = itemVouchers.get(i);
+                    BigDecimal pAlloc = itemPoints.get(i);
+                    BigDecimal lineTotal = c.lineSubtotal().subtract(vAlloc).subtract(pAlloc);
+                    itemDtos.add(new PreviewOrderItemDto(
+                            c.product().getId(), c.product().getTitle(), c.product().getSellerId(), c.sellerName(),
+                            c.thumbnailUrl(), c.effectiveQuantity(), c.product().getQuantityAvailable(),
+                            c.listedPrice(), c.agreedPrice(), c.priceSource(), c.lineSubtotal(),
+                            vAlloc, pAlloc, lineTotal, c.revision().isReturnAllowed(),
+                            c.product().isRequiresBuyerEkyc(), c.deliveryOptions()
+                    ));
+                }
+
+                previewOrders.add(new PreviewOrderDto(
+                        key.sellerId(), partItems.getFirst().sellerName(), key.returnAllowed(),
+                        groupDelivery, groupCarrier, oSub, oShip, oVoucher, oShipDiscount,
+                        oPoints, oPointsShip, oTotal, itemDtos
+                ));
+            }
+
+            BigDecimal expectedTotal = groupSubtotal.add(groupShippingFee)
+                    .subtract(groupVoucherDiscount).subtract(groupShippingDiscount).subtract(groupPointsDiscount);
+            grandTotalPayable = grandTotalPayable.add(expectedTotal);
+
+            paymentGroups.add(new PaymentGroupPreviewDto(
+                    groupIndex, groupDelivery, groupCarrier, compatibleGroup, groupRequiresQuickAuth,
+                    groupSubtotal, groupShippingFee, groupVoucherDiscount, groupShippingDiscount,
+                    groupPointsDiscount, coinsUsed, expectedTotal,
+                    expectedTotal.compareTo(BigDecimal.ZERO) == 0, previewOrders
+            ));
+            groupIndex++;
+        }
+
+        boolean requiresReconfirmation = issues.stream().anyMatch(i -> "RECONFIRM_REQUIRED".equals(i.severity()));
+        boolean canCheckout = !hasBlocking && !paymentGroups.isEmpty();
+
+        return new GroupCheckoutPreviewResponse(
+                canCheckout,
+                requiresReconfirmation,
+                buyerVerified,
+                buyerCoinBalance,
+                totalMaxRedeemableCoins,
+                coinRedemptionEnabled,
+                anyCoinsAdjusted,
+                voucherCode,
+                voucherError,
+                grandTotalPayable,
+                issues,
+                paymentGroups
+        );
+    }
+
+    private long queryBuyerCoinBalance(long buyerId) {
+        if (jdbcTemplate == null) return 0L;
+        try {
+            Long b = jdbcTemplate.queryForObject("SELECT balance FROM og_compat.reward_accounts WHERE user_id = ?", Long.class, buyerId);
+            return b != null ? b : 0L;
+        } catch (Exception ex) {
+            try {
+                Long b = jdbcTemplate.queryForObject("SELECT COALESCE(sum(points_delta),0) FROM og_compat.reward_ledger WHERE user_id = ?", Long.class, buyerId);
+                return b != null ? b : 0L;
+            } catch (Exception ignored) {
+                return 0L;
+            }
+        }
+    }
+
+    private String querySellerDisplayName(Long sellerId) {
+        if (jdbcTemplate == null || sellerId == null) return "Người bán #" + sellerId;
+        try {
+            String name = jdbcTemplate.queryForObject("SELECT full_name FROM og_compat.users WHERE user_id = ?", String.class, sellerId);
+            return name != null && !name.isBlank() ? name : "Người bán #" + sellerId;
+        } catch (Exception ex) {
+            return "Người bán #" + sellerId;
+        }
+    }
+
+    private String queryProductThumbnail(Long productId) {
+        if (jdbcTemplate == null || productId == null) return null;
+        try {
+            List<String> urls = jdbcTemplate.queryForList(
+                    "SELECT COALESCE(thumbnail_url, media_url) FROM og_compat.product_media WHERE product_id = ? AND media_type = 'IMAGE' ORDER BY display_order ASC, media_id ASC LIMIT 1",
+                    String.class, productId);
+            return urls.isEmpty() ? null : urls.getFirst();
+        } catch (Exception ex) {
+            return null;
+        }
+    }
+
+    private static List<String> parseDeliveryOptions(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of("CARRIER");
+        }
+        List<String> result = new ArrayList<>();
+        for (String opt : List.of("CARRIER", "SELF_PICKUP", "SELF_DELIVERY")) {
+            if (raw.contains(opt)) {
+                result.add(opt);
+            }
+        }
+        return result.isEmpty() ? List.of("CARRIER") : result;
     }
 
     public GroupCheckoutExecutionResult executeCheckout(long buyerId, GroupCheckoutRequest request) {
@@ -599,20 +1129,20 @@ public class GroupCheckoutService {
         // 8b. Persist Voucher Redemption & Discount Allocations (conserving V53 og_validate_discount_totals)
         BigDecimal totalVoucherAndShippingDiscount = groupVoucherDiscount.add(groupShippingDiscount);
         if (ownedVoucherGrant != null && voucherService != null && !savedOrders.isEmpty()) {
-            voucherService.bindOrder(savedOrders.getFirst().getId(), ownedVoucherGrant);
             if (jdbcTemplate != null && totalVoucherAndShippingDiscount.compareTo(BigDecimal.ZERO) > 0) {
                 UUID redemptionId = UUID.randomUUID();
                 jdbcTemplate.update("""
                         INSERT INTO og_compat.checkout_redemptions(
-                            redemption_id, group_id, voucher_id, discount_amount, redeemed_at, command_key
-                        ) VALUES (?, ?, ?, ?, ?, ?)
+                            redemption_id, group_id, buyer_id, grant_id, policy_snapshot, discount_amount, redeemed_at
+                        ) VALUES (?, ?, ?, ?, ?::jsonb, ?, ?)
                         """,
                         redemptionId,
                         groupId,
-                        ownedVoucherGrant.campaign().id(),
+                        buyerId,
+                        ownedVoucherGrant.id(),
+                        "{\"voucherId\":" + ownedVoucherGrant.campaign().id() + ",\"code\":\"" + ownedVoucherGrant.campaign().code() + "\"}",
                         totalVoucherAndShippingDiscount,
-                        java.sql.Timestamp.from(now),
-                        "VOUCHER_REDEEM:" + groupId
+                        java.sql.Timestamp.from(now)
                 );
 
                 for (OrderEntity order : savedOrders) {
@@ -646,6 +1176,8 @@ public class GroupCheckoutService {
                         );
                     }
                 }
+            } else if (jdbcTemplate == null) {
+                voucherService.bindOrder(savedOrders.getFirst().getId(), ownedVoucherGrant);
             }
         }
 
@@ -780,6 +1312,9 @@ public class GroupCheckoutService {
                             seller_accept_due_at = (SELECT confirmed_at + INTERVAL '2 days' FROM og_compat.zero_checkout_confirmations WHERE confirmation_id = ?)
                         WHERE order_id = ?
                         """, zeroConfirmationId, zeroConfirmationId, order.getId());
+                if (entityManager != null) {
+                    entityManager.refresh(order);
+                }
             }
         }
 

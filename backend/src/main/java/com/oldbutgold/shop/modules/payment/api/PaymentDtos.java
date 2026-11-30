@@ -44,8 +44,14 @@ public final class PaymentDtos {
         String status, // SUCCESS, PENDING_CONFIRMATION, UNDER_REVIEW, RECONCILIATION_PENDING, FAILED, INVALID_SIGNATURE, NOT_FOUND, AMOUNT_MISMATCH
         Long orderId,
         String txnRef,
-        String message
-    ) {}
+        String message,
+        java.util.UUID groupId,
+        java.util.List<Long> orderIds
+    ) {
+        public VnPayVerifyResponse(String status, Long orderId, String txnRef, String message) {
+            this(status, orderId, txnRef, message, null, java.util.List.of());
+        }
+    }
 
     public record AdminReviewDecisionRequest(
         @NotNull(message = "Mã đơn hàng không được để trống.")
