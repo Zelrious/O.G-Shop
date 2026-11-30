@@ -21,11 +21,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -79,6 +83,9 @@ class Row65AutoCompleteDisbursementPostgresTest {
 
     @Autowired
     private ReturnCaseService returnCaseService;
+
+    @MockitoSpyBean
+    private Clock clock;
 
     private Long buyerId;
     private Long sellerId;
@@ -506,6 +513,58 @@ class Row65AutoCompleteDisbursementPostgresTest {
                 WHERE ofc.order_id = ? AND so.cause_type = 'COMPLETION'
                 """, Integer.class, fixture.orderId());
         assertThat(completionOps).isZero();
+    }
+
+    @Test
+    @DisplayName("Buyer opens a valid return before 72h; overdue reconciliation leaves the funds held")
+    void validReturnBefore72Hours_blocksScheduledDisbursementAtDeadlineAndOnReplay() {
+        Instant deliveredAt = Instant.now().truncatedTo(ChronoUnit.SECONDS).minus(Duration.ofDays(1));
+        Instant deadline = deliveredAt.plus(Duration.ofHours(72));
+        var fixture = createOrder(deliveredAt, true, new BigDecimal("250000.00"), BigDecimal.ZERO);
+
+        doReturn(deadline.minusSeconds(1)).when(clock).instant();
+        var returnCase = returnCaseService.createReturnRequest(
+                buyerId,
+                fixture.orderId(),
+                new ReturnCaseDtos.CreateReturnRequest(
+                        ReturnReasonCode.DAMAGED_OR_DEFECTIVE,
+                        "Hàng bị hỏng khi nhận",
+                        List.of(),
+                        "R65_VALID_RETURN_" + UUID.randomUUID()
+                )
+        );
+        assertThat(returnCase.state()).isEqualTo("OPEN");
+        assertThat(jdbcTemplate.queryForObject("SELECT og_order_has_blocking_case(?)", Boolean.class,
+                fixture.orderId())).isTrue();
+
+        doReturn(deadline).when(clock).instant();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            var batch = orderManagementService.reconcileOverdueDeliveries();
+            assertThat(batch.skippedOrderIds()).contains(fixture.orderId());
+            assertThat(batch.processedOrderIds()).doesNotContain(fixture.orderId());
+            assertThat(batch.failedOrderIds()).doesNotContain(fixture.orderId());
+
+            var order = orderRepository.findById(fixture.orderId()).orElseThrow();
+            assertThat(order.getStatus()).isEqualTo(OrderEntity.STATUS_DELIVERED);
+            assertThat(order.getCompletedAt()).isNull();
+            assertThat(jdbcTemplate.queryForObject("SELECT state FROM og_compat.cases WHERE case_id = ?",
+                    String.class, returnCase.caseId())).isEqualTo("OPEN");
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM og_compat.money_holds
+                    WHERE component_id = ? AND closed_at IS NULL
+                    """, Integer.class, fixture.cashComponentId())).isPositive();
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT released_amount FROM og_compat.order_fund_components
+                    WHERE component_id = ?
+                    """, BigDecimal.class, fixture.cashComponentId())).isEqualByComparingTo(BigDecimal.ZERO);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*)
+                    FROM og_compat.settlement_operations so
+                    JOIN og_compat.order_fund_components ofc ON ofc.component_id = so.component_id
+                    WHERE ofc.order_id = ? AND so.operation_type = 'RELEASE_SELLER'
+                      AND so.cause_type = 'COMPLETION'
+                    """, Integer.class, fixture.orderId())).isZero();
+        }
     }
 
     private static boolean containsDeadlock(Throwable error) {
