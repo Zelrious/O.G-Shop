@@ -197,8 +197,51 @@ class Row63PreV68UpgradeReconciliationPostgresTest {
                           10000, 0, 0, 'Thưởng hoạt động người bán', ?, ?, 'Pre-V68 grant', 'GRANTED', ?)
                 """, grantEId, evalEId, sellerE, ledgerEId, ktvId, Timestamp.from(oldCutoff.plusSeconds(120)));
 
+        // --- Seller G (Pre-V68): 4 valid listings + 5th opened Oct 20, HIDDEN Oct 28 (before cutoff), RE-OPENED Nov 2 (after cutoff) ---
+        // Old cycle (2026-10) MUST count 4 (INELIGIBLE); next cycle (2026-11) MUST count 5 (PENDING_APPROVAL)!
+        Long sellerG = createEligibleSellerBase(jdbc, tx, buyerId, ktvId, categoryId, approved7mAgo, inOldWindow, 4);
+        Long fifthG = createManualV27FeePaidListing(jdbc, tx, ktvId, categoryId, sellerG,
+                oldCutoff.minus(Duration.ofDays(12)),
+                oldCutoff.minus(Duration.ofDays(11)),
+                oldCutoff.minus(Duration.ofDays(10))); // Oct 22 ACTIVE
+        Instant hideTimeG = oldCutoff.minus(Duration.ofDays(3)); // Oct 29 HIDDEN (before cutoff!)
+        Instant reopenTimeG = oldCutoff.plus(Duration.ofDays(2)); // Nov 3 ACTIVE (after cutoff!)
+        jdbc.update("UPDATE public.products SET status = 'HIDDEN', updated_at = ? WHERE product_id = ?",
+                Timestamp.from(hideTimeG), fifthG);
+        jdbc.update("""
+                INSERT INTO og_compat.audit_logs(user_id, action, entity_type, entity_id, old_values, new_values, created_at)
+                VALUES (?, 'HIDE_PRODUCT', 'PRODUCT', ?, '{"status":"ACTIVE"}'::jsonb, '{"status":"HIDDEN"}'::jsonb, ?)
+                """, sellerG, fifthG, Timestamp.from(hideTimeG));
+        jdbc.update("UPDATE public.products SET status = 'ACTIVE', updated_at = ? WHERE product_id = ?",
+                Timestamp.from(reopenTimeG), fifthG);
+        jdbc.update("""
+                INSERT INTO og_compat.audit_logs(user_id, action, entity_type, entity_id, old_values, new_values, created_at)
+                VALUES (?, 'REOPEN_PRODUCT', 'PRODUCT', ?, '{"status":"HIDDEN"}'::jsonb, '{"status":"ACTIVE"}'::jsonb, ?)
+                """, sellerG, fifthG, Timestamp.from(reopenTimeG));
+
+        // --- Seller H (Pre-V68): Reverse order — opened Oct 20, HIDDEN Oct 25, RE-OPENED Oct 29 (ALL BEFORE cutoff) -> old cycle counts 5! ---
+        Long sellerH = createEligibleSellerBase(jdbc, tx, buyerId, ktvId, categoryId, approved7mAgo, inOldWindow, 4);
+        Long fifthH = createManualV27FeePaidListing(jdbc, tx, ktvId, categoryId, sellerH,
+                oldCutoff.minus(Duration.ofDays(12)),
+                oldCutoff.minus(Duration.ofDays(11)),
+                oldCutoff.minus(Duration.ofDays(10)));
+        Instant hideTimeH = oldCutoff.minus(Duration.ofDays(6)); // Oct 26 HIDDEN
+        Instant reopenTimeH = oldCutoff.minus(Duration.ofDays(2)); // Oct 30 ACTIVE (before cutoff!)
+        jdbc.update("UPDATE public.products SET status = 'HIDDEN', updated_at = ? WHERE product_id = ?",
+                Timestamp.from(hideTimeH), fifthH);
+        jdbc.update("""
+                INSERT INTO og_compat.audit_logs(user_id, action, entity_type, entity_id, old_values, new_values, created_at)
+                VALUES (?, 'HIDE_PRODUCT', 'PRODUCT', ?, '{"status":"ACTIVE"}'::jsonb, '{"status":"HIDDEN"}'::jsonb, ?)
+                """, sellerH, fifthH, Timestamp.from(hideTimeH));
+        jdbc.update("UPDATE public.products SET status = 'ACTIVE', updated_at = ? WHERE product_id = ?",
+                Timestamp.from(reopenTimeH), fifthH);
+        jdbc.update("""
+                INSERT INTO og_compat.audit_logs(user_id, action, entity_type, entity_id, old_values, new_values, created_at)
+                VALUES (?, 'REOPEN_PRODUCT', 'PRODUCT', ?, '{"status":"HIDDEN"}'::jsonb, '{"status":"ACTIVE"}'::jsonb, ?)
+                """, sellerH, fifthH, Timestamp.from(reopenTimeH));
+
         // =====================================================================
-        // STAGE 2: Upgrade V67 -> V68 (triggers V68 backfill on Seller A..E!)
+        // STAGE 2: Upgrade V67 -> V68 (triggers V68 backfill on Seller A..H!)
         // =====================================================================
         Flyway.configure()
                 .dataSource(ds)
@@ -217,14 +260,20 @@ class Row63PreV68UpgradeReconciliationPostgresTest {
         jdbc.update("UPDATE public.products SET status = 'HIDDEN', updated_at = ? WHERE product_id = ?",
                 Timestamp.from(oldCutoff.plus(Duration.ofDays(4))), fifthF);
 
+        // Create V68 PENDING_APPROVAL rows at EXACT officialCutoff BEFORE V69/V70!
+        // - v68EvalB for Seller B (ambiguous 5th listing -> must become NEEDS_RECONCILIATION, old row blocked & superseded)
+        // - v68EvalF for Seller F (valid 5 listings -> re-eval still eligible, old row blocked & superseded, ONLY new row approvable)
+        UUID v68EvalB = insertLegacyV68PendingEval(jdbc, sellerB, oldCutoff, approved7mAgo);
+        UUID v68EvalF = insertLegacyV68PendingEval(jdbc, sellerF, oldCutoff, approved7mAgo);
+
         // =====================================================================
-        // STAGE 3: Upgrade V68 -> V69 (distinguishes V68_BACKFILL vs TRIGGER_UPDATE)
+        // STAGE 3: Upgrade V68 -> V69 -> V70 (provenance + evaluation_rule_version)
         // =====================================================================
         Flyway.configure()
                 .dataSource(ds)
                 .defaultSchema("public")
                 .locations("classpath:db/migration")
-                .target("69")
+                .target("70")
                 .load()
                 .migrate();
 
@@ -240,47 +289,59 @@ class Row63PreV68UpgradeReconciliationPostgresTest {
         assertThat(fifthFTriggerUpdates).isGreaterThanOrEqualTo(2);
 
         // =====================================================================
-        // STAGE 4: Run SellerKpiRewardService on ALL 6 upgraded sellers
+        // STAGE 4: Run SellerKpiRewardService on ALL upgraded sellers (A..H)
         // =====================================================================
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
         SellerKpiRewardService service = new SellerKpiRewardService(
                 jdbc, mapper, Clock.fixed(dec02, SellerKpiRewardService.VN_ZONE),
                 "SELLER_KPI_MONTHLY", "SELLER_KPI_V1", 10_000L, true, true);
 
-        // Seller A: pre-V68 hidden AFTER cutoff WITH audit_logs proof -> counts 5, PENDING_APPROVAL!
-        var resA = service.evaluateAndPersist(sellerA, oldCycle, null);
-        assertThat(resA.approvedListingsCount()).isEqualTo(5);
-        assertThat(resA.eligible()).isTrue();
-        assertThat(resA.status()).isEqualTo("PENDING_APPROVAL");
+        // BEFORE re-evaluation: BOTH V68 PENDING_APPROVAL rows at exact officialCutoff MUST be BLOCKED immediately!
+        assertThatThrownBy(() -> service.approveAndGrant(v68EvalB, ktvId, "Should block stale V68 eval B"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("LEGACY_PRE_V69");
+        assertThatThrownBy(() -> service.approveAndGrant(v68EvalF, ktvId, "Should block stale V68 eval F"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("LEGACY_PRE_V69");
+        assertThat(service.getWalletBalance(sellerB)).isZero();
+        assertThat(service.getWalletBalance(sellerF)).isZero();
 
-        // Seller B: pre-V68 hidden WITHOUT hide timestamp proof -> counts 4 + NEEDS_RECONCILIATION (NOT INELIGIBLE!), grant blocked!
-        var resB = service.evaluateAndPersist(sellerB, oldCycle, null);
-        assertThat(resB.approvedListingsCount()).isEqualTo(4);
-        assertThat(resB.eligible()).isFalse();
-        assertThat(resB.status()).isEqualTo("NEEDS_RECONCILIATION");
-        assertThat(resB.evidenceSnapshot().get("listingsThresholdAmbiguous")).isEqualTo(true);
-        assertThatThrownBy(() -> service.approveAndGrant(resB.evaluationId(), ktvId, "Blocked"))
+        // Run monthly batch job -> MUST NOT skip Seller B or Seller F despite existing V68 PENDING_APPROVAL at officialCutoff!
+        service.runMonthlyEvaluationBatch(oldCycle, null);
+
+        // Seller A: pre-V68 hidden AFTER cutoff WITH audit_logs proof -> counts 5, PENDING_APPROVAL!
+        var resA = service.listEvaluations("2026-10", "PENDING_APPROVAL", sellerA);
+        assertThat(resA).hasSize(1);
+        assertThat(resA.getFirst().approvedListingsCount()).isEqualTo(5);
+
+        // Seller B: V68 PENDING_APPROVAL superseded by new NEEDS_RECONCILIATION; BOTH old & new blocked from grant!
+        var resBList = service.listEvaluations("2026-10", "NEEDS_RECONCILIATION", sellerB);
+        assertThat(resBList).hasSize(1);
+        assertThat(resBList.getFirst().approvedListingsCount()).isEqualTo(4);
+        Map<String, Object> oldRowB = jdbc.queryForMap(
+                "SELECT status, superseded_by_evaluation_id FROM public.seller_kpi_evaluations WHERE evaluation_id = ?", v68EvalB);
+        assertThat(oldRowB.get("status")).isEqualTo("SUPERSEDED");
+        assertThat(oldRowB.get("superseded_by_evaluation_id")).isEqualTo(resBList.getFirst().evaluationId());
+        assertThatThrownBy(() -> service.approveAndGrant(v68EvalB, ktvId, "Blocked superseded"))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> service.approveAndGrant(resBList.getFirst().evaluationId(), ktvId, "Blocked recon"))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("NEEDS_RECONCILIATION");
+        assertThat(service.getWalletBalance(sellerB)).isZero();
 
         // Seller C: pre-V68 created before cutoff, fee receipt confirmed AFTER cutoff, currently ACTIVE -> counts 4, INELIGIBLE!
-        var resC = service.evaluateAndPersist(sellerC, oldCycle, null);
-        assertThat(resC.approvedListingsCount()).isEqualTo(4);
-        assertThat(resC.eligible()).isFalse();
-        assertThat(resC.status()).isEqualTo("INELIGIBLE");
+        var resCList = service.listEvaluations("2026-10", "INELIGIBLE", sellerC);
+        assertThat(resCList).hasSize(1);
+        assertThat(resCList.getFirst().approvedListingsCount()).isEqualTo(4);
 
         // Seller D: pre-V68 legacy approved before cutoff, V68_BACKFILL ACTIVE without open proof -> counts 4 + NEEDS_RECONCILIATION!
-        var resD = service.evaluateAndPersist(sellerD, oldCycle, null);
-        assertThat(resD.approvedListingsCount()).isEqualTo(4);
-        assertThat(resD.eligible()).isFalse();
-        assertThat(resD.status()).isEqualTo("NEEDS_RECONCILIATION");
-        assertThatThrownBy(() -> service.approveAndGrant(resD.evaluationId(), adminId, "Blocked"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("NEEDS_RECONCILIATION");
+        var resDList = service.listEvaluations("2026-10", "NEEDS_RECONCILIATION", sellerD);
+        assertThat(resDList).hasSize(1);
+        assertThat(resDList.getFirst().approvedListingsCount()).isEqualTo(4);
 
         // Seller E: pre-existing V67 grant -> ledger untouched (balance still 10,000, 1 ledger row), grant flagged reconciliation_required=true, NO auto-clawback!
-        var resE = service.evaluateAndPersist(sellerE, oldCycle, null);
-        assertThat(resE.status()).isEqualTo("NEEDS_RECONCILIATION");
+        var resEList = service.listEvaluations("2026-10", "NEEDS_RECONCILIATION", sellerE);
+        assertThat(resEList).hasSize(1);
         assertThat(service.getWalletBalance(sellerE)).isEqualTo(10_000L);
         Integer ledgerCountE = jdbc.queryForObject(
                 "SELECT count(*) FROM public.reward_ledger WHERE user_id = ?", Integer.class, sellerE);
@@ -290,19 +351,70 @@ class Row63PreV68UpgradeReconciliationPostgresTest {
         assertThat(grantE.get("reconciliation_required")).isEqualTo(true);
         assertThat(grantE.get("status")).isEqualTo("GRANTED");
 
-        // Seller F: post-V68 real TRIGGER_UPDATE transitions preserved across V68 -> V69 -> counts 5, PENDING_APPROVAL!
-        var resF = service.evaluateAndPersist(sellerF, oldCycle, null);
-        assertThat(resF.approvedListingsCount()).isEqualTo(5);
-        assertThat(resF.eligible()).isTrue();
-        assertThat(resF.status()).isEqualTo("PENDING_APPROVAL");
+        // Seller F: V68 PENDING_APPROVAL superseded by new V2_LISTING_TIMELINE PENDING_APPROVAL; old blocked, ONLY new approvable ONCE!
+        var resFList = service.listEvaluations("2026-10", "PENDING_APPROVAL", sellerF);
+        assertThat(resFList).hasSize(1);
+        UUID newEvalF = resFList.getFirst().evaluationId();
+        assertThat(newEvalF).isNotEqualTo(v68EvalF);
+        Map<String, Object> oldRowF = jdbc.queryForMap(
+                "SELECT status, superseded_by_evaluation_id FROM public.seller_kpi_evaluations WHERE evaluation_id = ?", v68EvalF);
+        assertThat(oldRowF.get("status")).isEqualTo("SUPERSEDED");
+        assertThat(oldRowF.get("superseded_by_evaluation_id")).isEqualTo(newEvalF);
+        assertThatThrownBy(() -> service.approveAndGrant(v68EvalF, ktvId, "Old V68 still blocked"))
+                .isInstanceOf(IllegalStateException.class);
+        var grantF = service.approveAndGrant(newEvalF, ktvId, "Approved new V2 eval");
+        assertThat(grantF.grantedAmount()).isEqualTo(10_000L);
+        assertThat(service.getWalletBalance(sellerF)).isEqualTo(10_000L);
 
-        log.info("ROW63_PREV68_UPGRADE_EVIDENCE: A={}/{} B={}/{} C={}/{} D={}/{} E={}/bal={} F={}/{}",
-                resA.approvedListingsCount(), resA.status(),
-                resB.approvedListingsCount(), resB.status(),
-                resC.approvedListingsCount(), resC.status(),
-                resD.approvedListingsCount(), resD.status(),
-                resE.status(), service.getWalletBalance(sellerE),
-                resF.approvedListingsCount(), resF.status());
+        // Seller G (Fix #2): hidden Oct 29 (before cutoff), re-opened Nov 3 (after cutoff) -> Oct counts 4 (INELIGIBLE), Nov counts 5 (PENDING_APPROVAL)!
+        var resGOld = service.listEvaluations("2026-10", "INELIGIBLE", sellerG);
+        assertThat(resGOld).hasSize(1);
+        assertThat(resGOld.getFirst().approvedListingsCount()).isEqualTo(4);
+        var resGNext = service.evaluateAndPersist(sellerG, YearMonth.of(2026, 11), null);
+        assertThat(resGNext.approvedListingsCount()).isEqualTo(5);
+        assertThat(resGNext.eligible()).isTrue();
+        assertThat(resGNext.status()).isEqualTo("PENDING_APPROVAL");
+
+        // Seller H (Fix #2 reverse): hidden Oct 26, re-opened Oct 30 (before cutoff) -> Oct counts 5 (PENDING_APPROVAL)!
+        var resHOld = service.listEvaluations("2026-10", "PENDING_APPROVAL", sellerH);
+        assertThat(resHOld).hasSize(1);
+        assertThat(resHOld.getFirst().approvedListingsCount()).isEqualTo(5);
+
+        log.info("ROW63_PREV68_UPGRADE_EVIDENCE: A=5/PENDING B=4/{} C=4/INELIGIBLE D=4/RECON E=RECON/bal={} F=5/GRANTED(10000) G_oct={}/G_nov={} H_oct={}",
+                resBList.getFirst().status(),
+                service.getWalletBalance(sellerE),
+                resGOld.getFirst().approvedListingsCount(),
+                resGNext.approvedListingsCount(),
+                resHOld.getFirst().approvedListingsCount());
+    }
+
+    private UUID insertLegacyV68PendingEval(JdbcTemplate jdbc, Long sellerId, Instant officialCutoff, Instant approvedAt) {
+        UUID evalId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.seller_kpi_cycle_cutoffs(program_code, seller_id, cycle_month, timezone, cutoff_at)
+                VALUES ('SELLER_KPI_MONTHLY', ?, '2026-10', 'Asia/Ho_Chi_Minh', ?)
+                ON CONFLICT DO NOTHING
+                """, sellerId, Timestamp.from(officialCutoff));
+        jdbc.update("""
+                INSERT INTO public.seller_kpi_evaluations(
+                    evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
+                    window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
+                    approved_listings_count, completed_orders_2m, delivered_orders_2m,
+                    returned_orders_2m, return_rate_percent, verified_reports_2m,
+                    eligible, reward_coins, failure_reasons, evidence_snapshot, status, evaluated_at
+                ) VALUES (
+                    ?, 'SELLER_KPI_MONTHLY', ?, '2026-10', 'SELLER_KPI_V1', 'Asia/Ho_Chi_Minh',
+                    ?, ?, ?, true,
+                    5, 3, 3,
+                    0, 0.0000, 0,
+                    true, 10000, '[]'::jsonb, '{}'::jsonb, 'PENDING_APPROVAL', ?
+                )
+                """, evalId, sellerId,
+                Timestamp.from(officialCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(2).toInstant()),
+                Timestamp.from(officialCutoff),
+                Timestamp.from(approvedAt),
+                Timestamp.from(officialCutoff.plusSeconds(60)));
+        return evalId;
     }
 
     private Long createUser(JdbcTemplate jdbc, String prefix) {

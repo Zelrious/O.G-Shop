@@ -88,6 +88,9 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
     @Autowired
     private VoucherWalletRepository voucherWalletRepository;
 
+    @Autowired
+    private SellerKpiRewardService sellerKpiRewardService;
+
     private Long buyerId;
     private Long ktvId;
     private Long adminId;
@@ -445,5 +448,181 @@ class Row63SelfTriggeredMonthlySchedulerPostgresTest {
         assertThat(voucherWalletRepository.points(sellerNeedsReconId)).isZero();
         log.info("ROW63_HTTP_RECONCILIATION_EVIDENCE: sellerId={} evalId={} walletBalance={}",
                 sellerNeedsReconId, evalId, voucherWalletRepository.points(sellerNeedsReconId));
+    }
+
+    @Test
+    @DisplayName("HTTP Stale V68 PENDING_APPROVAL at exact officialCutoff: blocked before & after job re-evaluation; only new V2 official eval approvable once")
+    void httpStaleV68Evaluation_blockedBeforeAndAfterJobReEval_onlyNewOfficialApprovable() throws Exception {
+        YearMonth closedCycle = YearMonth.now(SellerKpiRewardService.VN_ZONE).minusMonths(1);
+        String closedCycleStr = closedCycle.toString();
+        Instant officialCutoff = SellerKpiRewardService.officialCutoffForCycle(closedCycle);
+        Instant approved7MonthsAgo = officialCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant inClosedCycle = closedCycle.atDay(15).atTime(10, 0).atZone(SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant listingTime = approved7MonthsAgo.plusSeconds(3600);
+
+        // Seller 1: ambiguous 5th listing + stale V68 PENDING_APPROVAL row at exact officialCutoff
+        Long sellerAmbiguousId = createSellerWithOrdersAndListings(approved7MonthsAgo, inClosedCycle, listingTime, 4, true);
+        UUID staleAmbiguousEvalId = insertStaleLegacyPreV69PendingEval(sellerAmbiguousId, closedCycleStr, officialCutoff, approved7MonthsAgo);
+
+        // Seller 2: 5 valid listings + stale V68 PENDING_APPROVAL row at exact officialCutoff
+        Long sellerValidId = createSellerWithOrdersAndListings(approved7MonthsAgo, inClosedCycle, listingTime, 5, false);
+        UUID staleValidEvalId = insertStaleLegacyPreV69PendingEval(sellerValidId, closedCycleStr, officialCutoff, approved7MonthsAgo);
+
+        var ktvJwt = jwt().jwt(t -> t.subject(Long.toString(ktvId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_KTV"));
+        var adminJwt = jwt().jwt(t -> t.subject(Long.toString(adminId)))
+                .authorities(new SimpleGrantedAuthority("ROLE_ADMIN"));
+
+        // 1. BEFORE re-evaluation: HTTP approve on BOTH stale V68 rows MUST be rejected (400) and wallet stays 0!
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + staleAmbiguousEvalId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Attempt stale V68 ambiguous\"}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + staleValidEvalId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Attempt stale V68 valid\"}")
+                        .with(adminJwt))
+                .andExpect(status().isBadRequest());
+        assertThat(voucherWalletRepository.points(sellerAmbiguousId)).isZero();
+        assertThat(voucherWalletRepository.points(sellerValidId)).isZero();
+
+        // 2. Monthly job re-evaluates BOTH sellers (does NOT skip them despite same officialCutoff!)
+        sellerKpiRewardService.runMonthlyEvaluationBatch(closedCycle, null);
+
+        // 3. Ambiguous seller: old V68 row SUPERSEDED, new row NEEDS_RECONCILIATION visible via HTTP, approve blocked, wallet = 0
+        mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations")
+                        .param("cycleMonth", closedCycleStr)
+                        .param("status", "NEEDS_RECONCILIATION")
+                        .param("sellerId", sellerAmbiguousId.toString())
+                        .with(ktvJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("NEEDS_RECONCILIATION"))
+                .andExpect(jsonPath("$[0].failureReasons[0]").isNotEmpty());
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + staleAmbiguousEvalId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Still blocked after re-eval\"}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+        assertThat(voucherWalletRepository.points(sellerAmbiguousId)).isZero();
+
+        // 4. Valid seller: old V68 row SUPERSEDED (still blocked 400), new V2 PENDING_APPROVAL approvable ONCE (10,000 coins)
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + staleValidEvalId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Old V68 still blocked\"}")
+                        .with(ktvJwt))
+                .andExpect(status().isBadRequest());
+
+        String validQueueJson = mockMvc.perform(get("/api/v1/commerce/seller-kpi-rewards/evaluations")
+                        .param("cycleMonth", closedCycleStr)
+                        .param("status", "PENDING_APPROVAL")
+                        .param("sellerId", sellerValidId.toString())
+                        .with(ktvJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("PENDING_APPROVAL"))
+                .andReturn().getResponse().getContentAsString();
+        String newValidEvalId = com.fasterxml.jackson.databind.json.JsonMapper.builder().build()
+                .readTree(validQueueJson).get(0).get("evaluationId").asText();
+        assertThat(newValidEvalId).isNotEqualTo(staleValidEvalId.toString());
+
+        mockMvc.perform(post("/api/v1/commerce/seller-kpi-rewards/evaluations/" + newValidEvalId + "/approve")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approvalNote\":\"Approved new V2 eval\"}")
+                        .with(adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.grantedAmount").value(10000))
+                .andExpect(jsonPath("$.idempotentReplay").value(false));
+        assertThat(voucherWalletRepository.points(sellerValidId)).isEqualTo(10_000L);
+        log.info("ROW63_HTTP_STALE_V68_EVIDENCE: ambiguousSeller={} bal={} validSeller={} oldEval={} newEval={} bal={}",
+                sellerAmbiguousId, voucherWalletRepository.points(sellerAmbiguousId),
+                sellerValidId, staleValidEvalId, newValidEvalId, voucherWalletRepository.points(sellerValidId));
+    }
+
+    private Long createSellerWithOrdersAndListings(
+            Instant approvedAt, Instant inCycle, Instant listingTime, int validListings, boolean addUnverifiedFifth
+    ) {
+        return transactionTemplate.execute(status -> {
+            Long sid = createUser("r63_stale_v68_seller");
+            grantRole(sid, "BUYER");
+            grantRole(sid, "SELLER");
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.seller_verifications(user_id, verification_method, status, submitted_at, reviewed_at, verified_by)
+                    VALUES (?, 'MANUAL_ID_DOCUMENT', 'VERIFIED', ?, ?, ?)
+                    """, sid, Timestamp.from(approvedAt.minusSeconds(60)), Timestamp.from(approvedAt), ktvId);
+
+            for (int i = 0; i < validListings; i++) {
+                Long pid = jdbcTemplate.queryForObject("""
+                        INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, workflow_model, quantity_total, return_allowed, delivery_options, status, created_at, updated_at)
+                        VALUES (?, ?, ?, 'Desc', 100000.00, 'GOOD', 'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb, 'PENDING', ?, ?) RETURNING product_id
+                        """, Long.class, sid, categoryId, "R63 V68 Valid " + i, Timestamp.from(listingTime), Timestamp.from(listingTime));
+                jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.product_revisions(product_id, revision_no, provenance, state, listed_unit_price, quantity, content_snapshot, created_at)
+                        VALUES (?, 1, 'LEGACY_MIGRATION', 'LEGACY', 100000.00, 10, '{}'::jsonb, ?)
+                        """, pid, Timestamp.from(listingTime));
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.product_moderation_decisions(product_id, reviewer_id, decision, product_version, command_key, created_at, decision_content_revision)
+                        VALUES (?, ?, 'APPROVED', 0, ?, ?, 1)
+                        """, pid, ktvId, "R63_STALE_MOD_" + UUID.randomUUID(), Timestamp.from(listingTime));
+                jdbcTemplate.update("UPDATE public.products SET status = 'ACTIVE', updated_at = ? WHERE product_id = ?",
+                        Timestamp.from(listingTime), pid);
+            }
+            if (addUnverifiedFifth) {
+                Long pid = jdbcTemplate.queryForObject("""
+                        INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, workflow_model, quantity_total, return_allowed, delivery_options, status, created_at, updated_at)
+                        VALUES (?, ?, 'Unverified 5th', 'Desc', 100000.00, 'GOOD', 'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb, 'ACTIVE', ?, ?) RETURNING product_id
+                        """, Long.class, sid, categoryId, Timestamp.from(listingTime), Timestamp.from(listingTime));
+                jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+            }
+            for (int i = 0; i < 3; i++) {
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.orders(
+                            checkout_group_id, buyer_id, seller_id, shipping_recipient_name, shipping_phone_number,
+                            shipping_province, shipping_district, shipping_ward, shipping_detail_address,
+                            subtotal, shipping_fee, total_amount, seller_proceeds,
+                            voucher_discount_amount, buyer_system_fee, seller_system_fee,
+                            payment_due_at, status, workflow_model, valid_delivered_at, completed_at,
+                            version, created_at, updated_at
+                        ) VALUES (
+                            ?, ?, ?, 'Buyer', '0912345678',
+                            'HN', 'BD', 'Ward', 'Detail',
+                            100000, 0, 100000, 100000,
+                            0, 0, 0,
+                            CURRENT_TIMESTAMP + INTERVAL '1 hour', 'COMPLETED', 'LEGACY_V14', ?, ?,
+                            0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                        )
+                        """, UUID.randomUUID(), buyerId, sid, Timestamp.from(inCycle), Timestamp.from(inCycle.plusSeconds(3600)));
+            }
+            return sid;
+        });
+    }
+
+    private UUID insertStaleLegacyPreV69PendingEval(Long sellerId, String cycleStr, Instant officialCutoff, Instant approvedAt) {
+        UUID evalId = UUID.randomUUID();
+        transactionTemplate.executeWithoutResult(st -> {
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_cycle_cutoffs(program_code, seller_id, cycle_month, timezone, cutoff_at)
+                    VALUES ('SELLER_KPI_MONTHLY', ?, ?, 'Asia/Ho_Chi_Minh', ?)
+                    ON CONFLICT DO NOTHING
+                    """, sellerId, cycleStr, Timestamp.from(officialCutoff));
+            jdbcTemplate.update("""
+                    INSERT INTO public.seller_kpi_evaluations(
+                        evaluation_id, program_code, seller_id, cycle_month, policy_version, evaluation_rule_version, timezone,
+                        window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
+                        approved_listings_count, completed_orders_2m, delivered_orders_2m,
+                        returned_orders_2m, return_rate_percent, verified_reports_2m,
+                        eligible, reward_coins, failure_reasons, evidence_snapshot, status, evaluated_at
+                    ) VALUES (
+                        ?, 'SELLER_KPI_MONTHLY', ?, ?, 'SELLER_KPI_V1', 'LEGACY_PRE_V69', 'Asia/Ho_Chi_Minh',
+                        ?, ?, ?, true,
+                        5, 3, 3,
+                        0, 0.0000, 0,
+                        true, 10000, '[]'::jsonb, '{}'::jsonb, 'PENDING_APPROVAL', ?
+                    )
+                    """, evalId, sellerId, cycleStr,
+                    Timestamp.from(officialCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(2).toInstant()),
+                    Timestamp.from(officialCutoff), Timestamp.from(approvedAt), Timestamp.from(officialCutoff.plusSeconds(60)));
+        });
+        return evalId;
     }
 }

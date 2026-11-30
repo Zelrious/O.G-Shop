@@ -51,6 +51,7 @@ public class SellerKpiRewardService {
     public static final BigDecimal MAX_RETURN_RATE_PERCENT = new BigDecimal("20.00");
     public static final int MAX_VERIFIED_REPORTS_2M = 5;
     public static final long MONTHLY_CAP_COINS = 10_000L;
+    public static final String CURRENT_EVALUATION_RULE_VERSION = "V2_LISTING_TIMELINE";
 
     private static final Logger log = LoggerFactory.getLogger(SellerKpiRewardService.class);
 
@@ -188,7 +189,7 @@ public class SellerKpiRewardService {
                 : (computed.eligible() ? "PENDING_APPROVAL" : "INELIGIBLE");
         UUID evaluationId = insertEvaluationRow(computed, status, computed.evidenceSnapshot());
 
-        // Supersede any legacy early-locked evaluations (cutoff_at < officialCutoff) while preserving history
+        // Supersede any prior un-granted evaluations (early cutoff OR legacy pre-V69 rule version at same cutoff) while preserving history
         jdbcTemplate.update("""
                 UPDATE public.seller_kpi_evaluations
                 SET status = 'SUPERSEDED',
@@ -196,14 +197,17 @@ public class SellerKpiRewardService {
                 WHERE program_code = ?
                   AND seller_id = ?
                   AND cycle_month = ?
-                  AND cutoff_at < ?
+                  AND evaluation_id <> ?
                   AND status IN ('PENDING_APPROVAL', 'INELIGIBLE')
+                  AND (cutoff_at < ? OR evaluation_rule_version <> ?)
                 """,
                 evaluationId,
                 programCode,
                 sellerId,
                 resolvedCycle.toString(),
-                Timestamp.from(officialCutoff)
+                evaluationId,
+                Timestamp.from(officialCutoff),
+                CURRENT_EVALUATION_RULE_VERSION
         );
 
         return withPersistedIdentity(computed, evaluationId, status, computed.evidenceSnapshot());
@@ -247,13 +251,13 @@ public class SellerKpiRewardService {
         UUID evaluationId = UUID.randomUUID();
         jdbcTemplate.update("""
                 INSERT INTO public.seller_kpi_evaluations(
-                    evaluation_id, program_code, seller_id, cycle_month, policy_version, timezone,
+                    evaluation_id, program_code, seller_id, cycle_month, policy_version, evaluation_rule_version, timezone,
                     window_start_at, cutoff_at, seller_approved_at, tenure_months_met,
                     approved_listings_count, completed_orders_2m, delivered_orders_2m,
                     returned_orders_2m, return_rate_percent, verified_reports_2m,
                     eligible, reward_coins, failure_reasons, evidence_snapshot, status, evaluated_at
                 ) VALUES (
-                    ?, ?, ?, ?, ?, ?,
+                    ?, ?, ?, ?, ?, ?, ?,
                     ?, ?, ?, ?,
                     ?, ?, ?,
                     ?, ?, ?,
@@ -265,6 +269,7 @@ public class SellerKpiRewardService {
                 computed.sellerId(),
                 computed.cycleMonth(),
                 computed.policyVersion(),
+                CURRENT_EVALUATION_RULE_VERSION,
                 computed.timezone(),
                 Timestamp.from(computed.windowStartAt()),
                 Timestamp.from(computed.cutoffAt()),
@@ -338,9 +343,22 @@ public class SellerKpiRewardService {
             throw new IllegalArgumentException("evaluationId không được để trống.");
         }
 
+        // Lookup seller_id first and acquire locks in the same order as evaluateAndPersistWithPolicy
+        // (users FOR UPDATE -> seller_kpi_evaluations FOR UPDATE) to serialize concurrent re-evaluation vs approval without deadlocks.
+        List<Long> sellerIds = jdbcTemplate.query(
+                "SELECT seller_id FROM public.seller_kpi_evaluations WHERE evaluation_id = ?",
+                (rs, rowNum) -> rs.getLong("seller_id"),
+                evaluationId
+        );
+        if (sellerIds.isEmpty()) {
+            throw new NoSuchElementException("Không tìm thấy kết quả xét KPI #" + evaluationId);
+        }
+        Long sellerId = sellerIds.getFirst();
+        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class, sellerId);
+
         List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
                 SELECT evaluation_id, program_code, seller_id, cycle_month, policy_version,
-                       cutoff_at, eligible, reward_coins, status
+                       evaluation_rule_version, cutoff_at, eligible, reward_coins, status
                 FROM public.seller_kpi_evaluations
                 WHERE evaluation_id = ?
                 FOR UPDATE
@@ -352,9 +370,9 @@ public class SellerKpiRewardService {
 
         Map<String, Object> eval = rows.getFirst();
         String evalProgram = (String) eval.get("program_code");
-        Long sellerId = ((Number) eval.get("seller_id")).longValue();
         String cycleMonth = (String) eval.get("cycle_month");
         String evalPolicyVersion = (String) eval.get("policy_version");
+        String evalRuleVersion = (String) eval.get("evaluation_rule_version");
         Instant evalCutoffAt = ((Timestamp) eval.get("cutoff_at")).toInstant();
         String evalStatus = (String) eval.get("status");
         boolean eligible = Boolean.TRUE.equals(eval.get("eligible"));
@@ -372,9 +390,6 @@ public class SellerKpiRewardService {
                             + "); vui lòng xét lại theo mốc chính thức trước khi duyệt.");
         }
 
-        // Serialize per-seller grants & wallet operations
-        jdbcTemplate.queryForObject("SELECT user_id FROM public.users WHERE user_id = ? FOR UPDATE", Long.class, sellerId);
-
         if ("APPROVED_GRANTED".equals(evalStatus)) {
             Optional<GrantResult> existingGrant = findGrantByKey(evalProgram, sellerId, cycleMonth);
             if (existingGrant.isPresent()) {
@@ -386,6 +401,12 @@ public class SellerKpiRewardService {
         }
         if ("NEEDS_RECONCILIATION".equals(evalStatus)) {
             throw new IllegalStateException("Hồ sơ xét KPI #" + evaluationId + " thuộc diện cần đối soát (NEEDS_RECONCILIATION); không thể duyệt cấp xu mới.");
+        }
+        if (!CURRENT_EVALUATION_RULE_VERSION.equals(evalRuleVersion)) {
+            throw new IllegalStateException(
+                    "Hồ sơ xét KPI #" + evaluationId + " được tạo theo quy tắc cũ (" + evalRuleVersion
+                            + ") và không còn hiệu lực duyệt; vui lòng xét lại theo quy tắc hiện hành ("
+                            + CURRENT_EVALUATION_RULE_VERSION + ").");
         }
         if (!"PENDING_APPROVAL".equals(evalStatus)) {
             throw new IllegalStateException("Hồ sơ xét KPI #" + evaluationId + " đang ở trạng thái " + evalStatus + ", không thể duyệt cấp xu.");
@@ -674,12 +695,13 @@ public class SellerKpiRewardService {
                       AND e.seller_id = s.seller_id
                       AND e.cycle_month = ?
                       AND e.cutoff_at = ?
+                      AND e.evaluation_rule_version = ?
                       AND e.status IN ('PENDING_APPROVAL', 'INELIGIBLE', 'APPROVED_GRANTED', 'NEEDS_RECONCILIATION')
                 )
                 ORDER BY s.seller_id DESC
                 LIMIT 100
                 """, (rs, rowNum) -> rs.getLong("seller_id"),
-                programCode, resolvedCycle.toString(), Timestamp.from(officialCutoff));
+                programCode, resolvedCycle.toString(), Timestamp.from(officialCutoff), CURRENT_EVALUATION_RULE_VERSION);
 
         int eligiblePending = 0;
         int ineligible = 0;
@@ -696,8 +718,10 @@ public class SellerKpiRewardService {
                         SELECT count(*) FROM public.seller_kpi_evaluations
                         WHERE program_code = ? AND seller_id = ? AND cycle_month = ?
                           AND cutoff_at = ?
+                          AND evaluation_rule_version = ?
                           AND status IN ('PENDING_APPROVAL', 'INELIGIBLE', 'APPROVED_GRANTED', 'NEEDS_RECONCILIATION')
-                        """, Integer.class, programCode, sellerId, resolvedCycle.toString(), Timestamp.from(officialCutoff));
+                        """, Integer.class, programCode, sellerId, resolvedCycle.toString(),
+                        Timestamp.from(officialCutoff), CURRENT_EVALUATION_RULE_VERSION);
                 if (existingCount != null && existingCount > 0) {
                     alreadyEvaluated++;
                     continue;
@@ -1141,15 +1165,26 @@ public class SellerKpiRewardService {
 
     private record ApprovedListingsAssessment(int verifiedCount, List<ListingReconciliationItem> needsReconciliation) {}
 
+    private record ListingTimelineEvent(Instant eventTime, int eventRank, long sourceId, String status, String eventSource) {}
+
     /**
      * Reconstructs approved & published (ACTIVE/SOLD, not deleted) listings as of cutoffAt using
-     * trustworthy historical evidence only (product_moderation_decisions, listing_fee_assessments/charges/receipts,
-     * audit_logs, order_items, and real trigger transitions in product_status_history where
-     * source IN ('TRIGGER_INSERT', 'TRIGGER_UPDATE')).
+     * a unified chronological timeline of trustworthy historical events per product_id:
+     *   - Real trigger transitions (product_status_history WHERE source IN ('TRIGGER_INSERT','TRIGGER_UPDATE'))
+     *   - Product audit_logs status transitions (entity_type='PRODUCT' with new_values->>'status')
+     *   - Confirmed listing fee receipts (listing_fee_receipts.confirmed_at)
+     *   - Zero-fee assessment approvals (product_moderation_decisions.created_at where amount_due = 0)
+     *   - Orders placed on the listing (orders.created_at via order_items)
+     *   - Soft-delete timestamp (products.deleted_at)
+     *
+     * Events are ordered deterministically by (eventTime ASC, eventRank ASC, sourceId ASC):
+     *   TRIGGER_INSERT (10) < ZERO_FEE_OPEN (11) < FEE_RECEIPT_OPEN (12) < ORDER_ACTIVE (13)
+     *   < AUDIT_STATUS (15) < TRIGGER_UPDATE (20) < SOFT_DELETE (25).
      *
      * Never infers eligibility from p.created_at, current p.status, or V68_BACKFILL rows alone.
-     * Any legacy listing with insufficient historical proof is returned in needsReconciliation
-     * with an explicit Vietnamese reason instead of guessing.
+     * Pre-V68 listings hidden before cutoff and re-opened after cutoff resolve to HIDDEN at cutoff
+     * (excluded from old cycle, eligible in next cycle). Missing or contradictory history at the
+     * 5-listing threshold is flagged for reconciliation.
      */
     private ApprovedListingsAssessment assessApprovedListingsAtCutoff(
             Long sellerId,
@@ -1157,10 +1192,9 @@ public class SellerKpiRewardService {
             boolean exclusiveUpperBound
     ) {
         String opBefore = exclusiveUpperBound ? "<" : "<=";
-        String opAtOrAfter = exclusiveUpperBound ? ">=" : ">";
         Timestamp cutoffTs = Timestamp.from(cutoffAt);
 
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList("""
+        List<Map<String, Object>> productRows = jdbcTemplate.queryForList("""
                 SELECT
                     p.product_id,
                     p.status AS current_status,
@@ -1211,119 +1245,154 @@ public class SellerKpiRewardService {
                         FROM public.product_status_history h
                         WHERE h.product_id = p.product_id
                           AND h.source IN ('TRIGGER_INSERT', 'TRIGGER_UPDATE')
-                          AND h.new_status IN ('ACTIVE', 'SOLD')
                           AND h.changed_at %1$s ?
-                    ) AS trigger_opened_before_cutoff,
-                    EXISTS (
-                        SELECT 1
-                        FROM public.product_status_history h
-                        WHERE h.product_id = p.product_id
-                          AND h.source IN ('TRIGGER_INSERT', 'TRIGGER_UPDATE')
-                          AND h.new_status IN ('ACTIVE', 'SOLD')
-                          AND h.changed_at %2$s ?
-                    ) AS trigger_opened_at_or_after_cutoff,
+                    ) AS has_trigger_before_cutoff,
                     EXISTS (
                         SELECT 1
                         FROM public.product_status_history h
                         WHERE h.product_id = p.product_id
                           AND h.source = 'TRIGGER_UPDATE'
                           AND h.old_status IN ('ACTIVE', 'SOLD')
-                          AND h.changed_at %2$s ?
-                    ) AS trigger_left_active_at_or_after_cutoff,
-                    EXISTS (
-                        SELECT 1
-                        FROM og_compat.audit_logs al
-                        WHERE al.entity_type = 'PRODUCT'
-                          AND al.entity_id = p.product_id
-                          AND (al.new_values->>'status') IN ('ACTIVE', 'SOLD')
-                          AND al.created_at %1$s ?
-                    ) AS audit_opened_before_cutoff,
-                    EXISTS (
-                        SELECT 1
-                        FROM og_compat.audit_logs al
-                        WHERE al.entity_type = 'PRODUCT'
-                          AND al.entity_id = p.product_id
-                          AND (al.new_values->>'status') IN ('HIDDEN', 'REJECTED', 'DRAFT')
-                          AND al.created_at %1$s ?
-                    ) AS audit_hidden_before_cutoff,
-                    EXISTS (
-                        SELECT 1
-                        FROM og_compat.audit_logs al
-                        WHERE al.entity_type = 'PRODUCT'
-                          AND al.entity_id = p.product_id
-                          AND (al.new_values->>'status') IN ('HIDDEN', 'REJECTED')
-                          AND al.created_at %2$s ?
-                    ) AS audit_hidden_at_or_after_cutoff,
-                    EXISTS (
-                        SELECT 1
-                        FROM og_compat.order_items oi
-                        JOIN og_compat.orders o ON o.order_id = oi.order_id
-                        WHERE oi.product_id = p.product_id
-                          AND o.created_at %1$s ?
-                    ) AS order_placed_before_cutoff,
-                    (
-                        SELECT h.new_status
-                        FROM public.product_status_history h
-                        WHERE h.product_id = p.product_id
-                          AND h.source IN ('TRIGGER_INSERT', 'TRIGGER_UPDATE')
-                          AND h.changed_at %1$s ?
-                        ORDER BY h.changed_at DESC, h.history_id DESC
-                        LIMIT 1
-                    ) AS trigger_status_at_cutoff,
-                    (
-                        SELECT h.new_deleted_at
-                        FROM public.product_status_history h
-                        WHERE h.product_id = p.product_id
-                          AND h.source IN ('TRIGGER_INSERT', 'TRIGGER_UPDATE')
-                          AND h.changed_at %1$s ?
-                        ORDER BY h.changed_at DESC, h.history_id DESC
-                        LIMIT 1
-                    ) AS trigger_deleted_at_cutoff
+                          AND h.changed_at >= ?
+                    ) AS trigger_left_active_at_or_after_cutoff
                 FROM og_compat.products p
                 WHERE p.seller_id = ?
                 ORDER BY p.product_id ASC
-                """.formatted(opBefore, opAtOrAfter),
-                cutoffTs, cutoffTs, cutoffTs, cutoffTs,
-                cutoffTs, cutoffTs, cutoffTs, cutoffTs,
-                cutoffTs, cutoffTs, cutoffTs, cutoffTs,
-                cutoffTs, sellerId);
+                """.formatted(opBefore),
+                cutoffTs, cutoffTs, cutoffTs, cutoffTs, cutoffTs, cutoffTs, sellerId);
+
+        if (productRows.isEmpty()) {
+            return new ApprovedListingsAssessment(0, List.of());
+        }
+
+        // Load all trustworthy chronological status events for this seller's products in one query
+        List<Map<String, Object>> eventRows = jdbcTemplate.queryForList("""
+                SELECT product_id, event_time, event_rank, source_id, status, event_source FROM (
+                    -- 1. Real trigger transitions in product_status_history (never V68_BACKFILL!)
+                    SELECT h.product_id,
+                           h.changed_at AS event_time,
+                           CASE WHEN h.source = 'TRIGGER_INSERT' THEN 10 ELSE 20 END AS event_rank,
+                           h.history_id AS source_id,
+                           CASE WHEN h.new_deleted_at IS NOT NULL THEN 'DELETED' ELSE UPPER(h.new_status) END AS status,
+                           h.source AS event_source
+                    FROM public.product_status_history h
+                    JOIN og_compat.products p ON p.product_id = h.product_id
+                    WHERE p.seller_id = ?
+                      AND h.source IN ('TRIGGER_INSERT', 'TRIGGER_UPDATE')
+
+                    UNION ALL
+
+                    -- 2. Zero-fee assessment publication (immediate open at approval)
+                    SELECT d.product_id,
+                           d.created_at AS event_time,
+                           11 AS event_rank,
+                           a.assessment_id AS source_id,
+                           'ACTIVE' AS status,
+                           'ZERO_FEE_OPEN' AS event_source
+                    FROM og_compat.product_moderation_decisions d
+                    JOIN og_compat.listing_fee_assessments a ON a.decision_id = d.decision_id
+                    JOIN og_compat.products p ON p.product_id = d.product_id
+                    WHERE p.seller_id = ?
+                      AND d.decision = 'APPROVED'
+                      AND a.amount_due = 0
+
+                    UNION ALL
+
+                    -- 3. Confirmed listing fee receipt publication
+                    SELECT a.product_id,
+                           r.confirmed_at AS event_time,
+                           12 AS event_rank,
+                           a.assessment_id AS source_id,
+                           'ACTIVE' AS status,
+                           'FEE_RECEIPT_OPEN' AS event_source
+                    FROM og_compat.listing_fee_assessments a
+                    JOIN og_compat.listing_fee_charges c ON c.assessment_id = a.assessment_id AND c.state = 'CONFIRMED'
+                    JOIN og_compat.listing_fee_receipts r ON r.charge_id = c.charge_id
+                    JOIN og_compat.products p ON p.product_id = a.product_id
+                    WHERE p.seller_id = ?
+
+                    UNION ALL
+
+                    -- 4. Order placed on product (proves listing was open at order creation)
+                    SELECT oi.product_id,
+                           o.created_at AS event_time,
+                           13 AS event_rank,
+                           o.order_id AS source_id,
+                           'ACTIVE' AS status,
+                           'ORDER_ACTIVE' AS event_source
+                    FROM og_compat.order_items oi
+                    JOIN og_compat.orders o ON o.order_id = oi.order_id
+                    JOIN og_compat.products p ON p.product_id = oi.product_id
+                    WHERE p.seller_id = ?
+
+                    UNION ALL
+
+                    -- 5. Product audit_logs status transitions (e.g. PAY_LISTING_FEE_MOCK, HIDE_PRODUCT, REOPEN_PRODUCT)
+                    SELECT al.entity_id AS product_id,
+                           al.created_at AS event_time,
+                           15 AS event_rank,
+                           al.log_id AS source_id,
+                           UPPER(al.new_values->>'status') AS status,
+                           'AUDIT_LOG' AS event_source
+                    FROM og_compat.audit_logs al
+                    JOIN og_compat.products p ON p.product_id = al.entity_id
+                    WHERE p.seller_id = ?
+                      AND al.entity_type = 'PRODUCT'
+                      AND al.new_values IS NOT NULL
+                      AND NULLIF(btrim(al.new_values->>'status'), '') IS NOT NULL
+
+                    UNION ALL
+
+                    -- 6. Soft-delete timestamp
+                    SELECT p.product_id,
+                           p.deleted_at AS event_time,
+                           25 AS event_rank,
+                           p.product_id AS source_id,
+                           'DELETED' AS status,
+                           'SOFT_DELETE' AS event_source
+                    FROM og_compat.products p
+                    WHERE p.seller_id = ?
+                      AND p.deleted_at IS NOT NULL
+                ) ev
+                ORDER BY product_id ASC, event_time ASC, event_rank ASC, source_id ASC
+                """, sellerId, sellerId, sellerId, sellerId, sellerId, sellerId);
+
+        Map<Long, List<ListingTimelineEvent>> eventsByProduct = new LinkedHashMap<>();
+        for (Map<String, Object> er : eventRows) {
+            long pid = ((Number) er.get("product_id")).longValue();
+            Timestamp ts = (Timestamp) er.get("event_time");
+            if (ts == null) continue;
+            eventsByProduct.computeIfAbsent(pid, k -> new ArrayList<>()).add(new ListingTimelineEvent(
+                    ts.toInstant(),
+                    ((Number) er.get("event_rank")).intValue(),
+                    ((Number) er.get("source_id")).longValue(),
+                    (String) er.get("status"),
+                    (String) er.get("event_source")
+            ));
+        }
 
         int verifiedCount = 0;
         List<ListingReconciliationItem> needsReconciliation = new ArrayList<>();
 
-        for (Map<String, Object> row : rows) {
+        for (Map<String, Object> row : productRows) {
             long productId = ((Number) row.get("product_id")).longValue();
             String currentStatus = (String) row.get("current_status");
             Timestamp createdTs = (Timestamp) row.get("created_at");
             Instant createdAt = createdTs != null ? createdTs.toInstant() : null;
-            Timestamp deletedTs = (Timestamp) row.get("deleted_at");
-            Instant deletedAt = deletedTs != null ? deletedTs.toInstant() : null;
 
             boolean approvedBeforeCutoff = Boolean.TRUE.equals(row.get("approved_before_cutoff"));
             boolean approvedAny = Boolean.TRUE.equals(row.get("approved_any"));
             boolean hasFeeAssessmentBeforeCutoff = Boolean.TRUE.equals(row.get("has_fee_assessment_before_cutoff"));
             boolean feePaidOrZeroBeforeCutoff = Boolean.TRUE.equals(row.get("fee_paid_or_zero_before_cutoff"));
-            boolean triggerOpenedBeforeCutoff = Boolean.TRUE.equals(row.get("trigger_opened_before_cutoff"));
-            boolean triggerOpenedAtOrAfterCutoff = Boolean.TRUE.equals(row.get("trigger_opened_at_or_after_cutoff"));
+            boolean hasTriggerBeforeCutoff = Boolean.TRUE.equals(row.get("has_trigger_before_cutoff"));
             boolean triggerLeftActiveAtOrAfterCutoff = Boolean.TRUE.equals(row.get("trigger_left_active_at_or_after_cutoff"));
-            boolean auditOpenedBeforeCutoff = Boolean.TRUE.equals(row.get("audit_opened_before_cutoff"));
-            boolean auditHiddenBeforeCutoff = Boolean.TRUE.equals(row.get("audit_hidden_before_cutoff"));
-            boolean auditHiddenAtOrAfterCutoff = Boolean.TRUE.equals(row.get("audit_hidden_at_or_after_cutoff"));
-            boolean orderPlacedBeforeCutoff = Boolean.TRUE.equals(row.get("order_placed_before_cutoff"));
-            String triggerStatusAtCutoff = (String) row.get("trigger_status_at_cutoff");
-            Timestamp triggerDeletedTs = (Timestamp) row.get("trigger_deleted_at_cutoff");
 
-            boolean createdBeforeCutoff = createdAt != null && (exclusiveUpperBound
-                    ? createdAt.isBefore(cutoffAt)
-                    : !createdAt.isAfter(cutoffAt));
-            boolean deletedBeforeCutoff = deletedAt != null && (exclusiveUpperBound
-                    ? deletedAt.isBefore(cutoffAt)
-                    : !deletedAt.isAfter(cutoffAt));
+            boolean createdBeforeCutoff = createdAt != null && isBeforeCutoff(createdAt, cutoffAt, exclusiveUpperBound);
 
-            // 1. Approval check
+            // 1. Approval proof before cutoff
             if (!approvedBeforeCutoff) {
                 if (approvedAny) {
-                    // Definitively approved at/after cutoff -> NOT eligible for old cycle
+                    // Definitively approved at/after cutoff -> excluded from old cycle
                     continue;
                 }
                 if (createdBeforeCutoff && ("ACTIVE".equals(currentStatus) || "SOLD".equals(currentStatus) || "HIDDEN".equals(currentStatus))) {
@@ -1336,62 +1405,78 @@ public class SellerKpiRewardService {
                 continue;
             }
 
-            // 2. Publication / fee payment proof before cutoff
-            boolean provenPublishedBeforeCutoff;
-            if (hasFeeAssessmentBeforeCutoff) {
-                if (!feePaidOrZeroBeforeCutoff) {
-                    // Fee required and not confirmed before cutoff -> definitively NOT published before cutoff
-                    continue;
-                }
-                provenPublishedBeforeCutoff = true;
-            } else {
-                provenPublishedBeforeCutoff = triggerOpenedBeforeCutoff || auditOpenedBeforeCutoff || orderPlacedBeforeCutoff;
-                if (!provenPublishedBeforeCutoff) {
-                    if (triggerOpenedAtOrAfterCutoff
-                            || "DRAFT".equals(currentStatus)
-                            || "PENDING".equals(currentStatus)
-                            || "APPROVED_AWAITING_FEE".equals(currentStatus)) {
-                        // Proven opened at/after cutoff or never opened -> NOT eligible
-                        continue;
-                    }
-                    needsReconciliation.add(new ListingReconciliationItem(
-                            productId,
-                            currentStatus,
-                            "Bài đã duyệt trước mốc chốt nhưng chỉ có trạng thái hiện tại/backfill V68, thiếu căn cứ lịch sử mở bán thực tế trước mốc chốt."
-                    ));
-                    continue;
-                }
-            }
-
-            // 3. Status AT cutoff (must be ACTIVE or SOLD and not deleted at cutoff)
-            if (triggerStatusAtCutoff != null) {
-                // Real trigger-captured status transition history exists before cutoff
-                if (("ACTIVE".equals(triggerStatusAtCutoff) || "SOLD".equals(triggerStatusAtCutoff))
-                        && triggerDeletedTs == null) {
-                    verifiedCount++;
-                }
+            // 2. Fee payment proof before cutoff (for fee-assessed listings)
+            if (hasFeeAssessmentBeforeCutoff && !feePaidOrZeroBeforeCutoff) {
+                // Fee required and not confirmed before cutoff -> definitively NOT published before cutoff
                 continue;
             }
 
-            // No real trigger row before cutoff (pre-V68 legacy listing that WAS proven approved & published before cutoff)
-            if (deletedBeforeCutoff) {
+            // 3. Reconstruct point-in-time status at cutoff from the unified chronological timeline
+            List<ListingTimelineEvent> timeline = eventsByProduct.getOrDefault(productId, List.of());
+            List<ListingTimelineEvent> beforeEvents = new ArrayList<>();
+            List<ListingTimelineEvent> atOrAfterEvents = new ArrayList<>();
+            for (ListingTimelineEvent ev : timeline) {
+                if (isBeforeCutoff(ev.eventTime(), cutoffAt, exclusiveUpperBound)) {
+                    beforeEvents.add(ev);
+                } else {
+                    atOrAfterEvents.add(ev);
+                }
+            }
+
+            if (beforeEvents.isEmpty()) {
+                // No trustworthy open/status event before cutoff
+                boolean openedAtOrAfter = atOrAfterEvents.stream()
+                        .anyMatch(e -> "ACTIVE".equals(e.status()) || "SOLD".equals(e.status()));
+                if (openedAtOrAfter
+                        || "DRAFT".equals(currentStatus)
+                        || "PENDING".equals(currentStatus)
+                        || "APPROVED_AWAITING_FEE".equals(currentStatus)) {
+                    // Proven opened at/after cutoff or never opened
+                    continue;
+                }
+                needsReconciliation.add(new ListingReconciliationItem(
+                        productId,
+                        currentStatus,
+                        "Bài đã duyệt trước mốc chốt nhưng chỉ có trạng thái hiện tại/backfill V68, thiếu căn cứ lịch sử mở bán thực tế trước mốc chốt."
+                ));
                 continue;
             }
-            if (auditHiddenBeforeCutoff && !auditOpenedBeforeCutoff) {
+
+            ListingTimelineEvent latestBeforeCutoff = beforeEvents.getLast();
+            boolean activeOrSoldAtCutoff = "ACTIVE".equals(latestBeforeCutoff.status())
+                    || "SOLD".equals(latestBeforeCutoff.status());
+
+            if (!activeOrSoldAtCutoff) {
+                // Latest trustworthy event before cutoff was HIDDEN / DELETED / REJECTED / PENDING / etc.
+                // Even if re-opened after cutoff (currentStatus == ACTIVE), it was NOT open at cutoff!
                 continue;
             }
+
+            // Latest trustworthy event before cutoff IS ACTIVE or SOLD.
+            // If real trigger history covers the listing before cutoff, latestBeforeCutoff is authoritative.
+            if (hasTriggerBeforeCutoff) {
+                verifiedCount++;
+                continue;
+            }
+
+            // Pre-V68 listing (no trigger row before cutoff): cross-check against current status to detect
+            // untracked pre-V68 hides/removals whose transition timestamp is unknown.
             if ("ACTIVE".equals(currentStatus) || "SOLD".equals(currentStatus)) {
-                // Proven approved + published before cutoff (fee receipt / zero-fee / audit / order) and still ACTIVE/SOLD
-                verifiedCount++;
-                continue;
-            }
-            if ((auditHiddenAtOrAfterCutoff && !auditHiddenBeforeCutoff) || triggerLeftActiveAtOrAfterCutoff) {
-                // Reliable evidence proves transition out of ACTIVE/SOLD happened at/after cutoff -> was ACTIVE/SOLD at cutoff
                 verifiedCount++;
                 continue;
             }
 
-            // Proven approved & published before cutoff, but currently HIDDEN/REJECTED before V68 without reliable hide timestamp
+            // Currently HIDDEN/REJECTED/etc. (pre-V68): only count if a trustworthy event at/after cutoff
+            // explains leaving ACTIVE/SOLD (e.g., audit_logs HIDE_PRODUCT >= cutoff or TRIGGER_UPDATE from ACTIVE >= cutoff).
+            boolean explainedAfterCutoff = triggerLeftActiveAtOrAfterCutoff
+                    || atOrAfterEvents.stream().anyMatch(e ->
+                            currentStatus.equals(e.status()) || "HIDDEN".equals(e.status())
+                                    || "REJECTED".equals(e.status()) || "DELETED".equals(e.status()));
+            if (explainedAfterCutoff) {
+                verifiedCount++;
+                continue;
+            }
+
             needsReconciliation.add(new ListingReconciliationItem(
                     productId,
                     currentStatus,
@@ -1401,6 +1486,10 @@ public class SellerKpiRewardService {
         }
 
         return new ApprovedListingsAssessment(verifiedCount, needsReconciliation);
+    }
+
+    private static boolean isBeforeCutoff(Instant ts, Instant cutoffAt, boolean exclusiveUpperBound) {
+        return exclusiveUpperBound ? ts.isBefore(cutoffAt) : !ts.isAfter(cutoffAt);
     }
 
     private int queryCompletedOrdersCount(Long sellerId, Instant windowStartAt, Instant cutoffAt, boolean exclusiveUpperBound) {
