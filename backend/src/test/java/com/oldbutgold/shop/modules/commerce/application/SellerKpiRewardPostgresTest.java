@@ -142,19 +142,58 @@ class SellerKpiRewardPostgresTest {
             Long primaryPid = null;
             Long primaryRid = null;
             int total = activeListings + soldListings;
+            Instant listingTime = approvedAt.plusSeconds(3600);
             for (int i = 0; i < total; i++) {
                 String targetStatus = i < activeListings ? "ACTIVE" : "SOLD";
-                Long pid = jdbcTemplate.queryForObject("""
-                        INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, workflow_model, quantity_total, return_allowed, delivery_options, status, created_at)
-                        VALUES (?, ?, ?, 'Desc', 100000.00, 'GOOD', 'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb, ?, ?) RETURNING product_id
-                        """, Long.class, sellerId, categoryId, "R63 Product " + i, targetStatus, Timestamp.from(approvedAt.plusSeconds(3600)));
-                jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+                Long pid = createApprovedPublishedListing(sellerId, targetStatus, listingTime, listingTime, listingTime);
                 if (primaryPid == null) {
                     primaryPid = pid;
                 }
             }
             return new SellerFixture(sellerId, primaryPid, primaryRid);
         });
+    }
+
+    /**
+     * Creates a listing with real moderation approval proof and status transition timestamps so
+     * product_status_history records the exact point-in-time publication timestamp.
+     */
+    private Long createApprovedPublishedListing(
+            Long sellerId,
+            String finalStatus,
+            Instant createdAt,
+            Instant approvedAt,
+            Instant publishedAt
+    ) {
+        Long pid = jdbcTemplate.queryForObject("""
+                INSERT INTO og_compat.products(
+                    seller_id, category_id, title, description, listed_price, condition,
+                    workflow_model, quantity_total, return_allowed, delivery_options,
+                    status, created_at, updated_at
+                ) VALUES (
+                    ?, ?, ?, 'Desc', 100000.00, 'GOOD',
+                    'LEGACY_V14', 10, true, '["SELF_PICKUP"]'::jsonb,
+                    'PENDING', ?, ?
+                ) RETURNING product_id
+                """, Long.class, sellerId, categoryId, "R63 Product " + UUID.randomUUID(),
+                Timestamp.from(createdAt), Timestamp.from(createdAt));
+        jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+        jdbcTemplate.update("""
+                INSERT INTO og_compat.product_revisions(
+                    product_id, revision_no, provenance, state, listed_unit_price, quantity, content_snapshot, created_at
+                ) VALUES (?, 1, 'LEGACY_MIGRATION', 'LEGACY', 100000.00, 10, '{}'::jsonb, ?)
+                """, pid, Timestamp.from(createdAt));
+        jdbcTemplate.update("""
+                INSERT INTO og_compat.product_moderation_decisions(
+                    product_id, reviewer_id, decision, product_version, command_key, created_at, decision_content_revision
+                ) VALUES (?, ?, 'APPROVED', 0, ?, ?, 1)
+                """, pid, ktvId, "R63_MOD_" + UUID.randomUUID(), Timestamp.from(approvedAt));
+        jdbcTemplate.update("""
+                UPDATE public.products
+                SET status = ?, updated_at = ?
+                WHERE product_id = ?
+                """, finalStatus, Timestamp.from(publishedAt), pid);
+        return pid;
     }
 
     private Long createLegacyDeliveredOrder(Long sellerId, Instant validDeliveredAt, boolean completed, Instant completedAt) {
@@ -977,5 +1016,242 @@ class SellerKpiRewardPostgresTest {
                 String.class, evalRb.evaluationId());
         assertThat(rbGrants).isZero();
         assertThat(rbEvalStatus).isEqualTo("PENDING_APPROVAL");
+    }
+
+    /**
+     * Helper creating a real MANUAL_V27 fee-assessed listing (with paid listing_fee_charges + listing_fee_receipts)
+     * so approval timestamp and fee-paid publication timestamp can be placed independently relative to cutoff.
+     */
+    private Long createManualV27FeePaidListing(
+            Long sellerId,
+            Instant createdAt,
+            Instant approvedAt,
+            Instant publishedAt
+    ) {
+        return transactionTemplate.execute(st -> {
+            Long pid = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.products(
+                        seller_id, category_id, title, description, listed_price, condition,
+                        workflow_model, quantity_total, return_allowed, delivery_options,
+                        status, manual_listing_fee_required, created_at, updated_at
+                    ) VALUES (
+                        ?, ?, ?, 'Desc', 100000.00, 'GOOD',
+                        'LEGACY_V14', 1, true, '["SELF_PICKUP"]'::jsonb,
+                        'PENDING', true, ?, ?
+                    ) RETURNING product_id
+                    """, Long.class, sellerId, categoryId, "R63 V27 Listing " + UUID.randomUUID(),
+                    Timestamp.from(createdAt), Timestamp.from(createdAt));
+            jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+
+            Long revId = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.product_revisions(
+                        product_id, revision_no, provenance, state, listed_unit_price, quantity,
+                        content_snapshot, created_at, submitted_at
+                    ) VALUES (
+                        ?, 1, 'MANUAL_V27', 'SUBMITTED', 100000.00, 1,
+                        '{"contentRevision":1,"version":0,"title":"V27","description":"Desc","media":[]}'::jsonb,
+                        ?, ?
+                    ) RETURNING revision_id
+                    """, Long.class, pid, Timestamp.from(createdAt), Timestamp.from(createdAt));
+            jdbcTemplate.update("UPDATE public.products SET current_revision_id = ? WHERE product_id = ?", revId, pid);
+
+            Long policyId = jdbcTemplate.queryForObject("""
+                    SELECT policy_id FROM og_compat.listing_fee_policies
+                    WHERE effective_from <= CURRENT_TIMESTAMP
+                      AND (effective_until IS NULL OR effective_until > CURRENT_TIMESTAMP)
+                    LIMIT 1
+                    """, Long.class);
+
+            Long decisionId = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.product_moderation_decisions(
+                        product_id, reviewer_id, decision, product_version, command_key,
+                        created_at, decision_content_revision, revision_id
+                    ) VALUES (?, ?, 'APPROVED', 0, ?, ?, 1, ?) RETURNING decision_id
+                    """, Long.class, pid, ktvId, "R63_V27_DEC_" + UUID.randomUUID(), Timestamp.from(approvedAt), revId);
+
+            Long assessmentId = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.listing_fee_assessments(
+                        product_id, revision_id, decision_id, policy_id,
+                        listed_total, computed_fee, cumulative_before, amount_due, assessed_at, command_key
+                    ) VALUES (?, ?, ?, ?, 100000.00, 0, 0, 0, ?, ?) RETURNING assessment_id
+                    """, Long.class, pid, revId, decisionId, policyId, Timestamp.from(approvedAt), "R63_V27_ASSESS_" + UUID.randomUUID());
+
+            BigDecimal amountDue = jdbcTemplate.queryForObject(
+                    "SELECT amount_due FROM og_compat.listing_fee_assessments WHERE assessment_id = ?",
+                    BigDecimal.class, assessmentId);
+
+            if (amountDue != null && amountDue.signum() > 0) {
+                jdbcTemplate.update("UPDATE public.products SET status = 'APPROVED_AWAITING_FEE', updated_at = ? WHERE product_id = ?",
+                        Timestamp.from(approvedAt), pid);
+                UUID chargeId = UUID.randomUUID();
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.listing_fee_charges(charge_id, assessment_id, amount, state, created_at, command_key)
+                        VALUES (?, ?, ?, 'PENDING', ?, ?)
+                        """, chargeId, assessmentId, amountDue, Timestamp.from(approvedAt), "R63_V27_CHG_" + UUID.randomUUID());
+                jdbcTemplate.update("""
+                        INSERT INTO og_compat.listing_fee_receipts(receipt_id, charge_id, provider, provider_transaction_id, amount, confirmed_at)
+                        VALUES (?, ?, 'MOCK_GATEWAY', ?, ?, ?)
+                        """, UUID.randomUUID(), chargeId, "TXN_" + UUID.randomUUID(), amountDue, Timestamp.from(publishedAt));
+                jdbcTemplate.update("UPDATE og_compat.listing_fee_charges SET state = 'CONFIRMED' WHERE charge_id = ?", chargeId);
+            }
+
+            jdbcTemplate.update("""
+                    UPDATE public.products
+                    SET status = 'ACTIVE', public_revision_id = ?, updated_at = ?
+                    WHERE product_id = ?
+                    """, revId, Timestamp.from(publishedAt), pid);
+            return pid;
+        });
+    }
+
+    @Test
+    @DisplayName("10. Approved listings KPI at cutoff: 4 mandatory boundary scenarios + multi-revision dedup + legacy fail-closed")
+    void approvedListingsPointInTime_allFourCutoffScenarios_multiRevisionDedup_andLegacyFailClosed() {
+        YearMonth oldCycle = YearMonth.of(2026, 10);
+        YearMonth nextCycle = YearMonth.of(2026, 11);
+        Instant oldCutoff = SellerKpiRewardService.officialCutoffForCycle(oldCycle); // 2026-11-01T00:00:00+07:00
+        Instant dec02 = ZonedDateTime.of(2026, 12, 2, 9, 0, 0, 0, SellerKpiRewardService.VN_ZONE).toInstant();
+        Instant approved7mAgo = oldCutoff.atZone(SellerKpiRewardService.VN_ZONE).minusMonths(7).toInstant();
+        Instant inOldWindow = oldCutoff.minus(Duration.ofDays(10));
+
+        SellerKpiRewardService serviceDec2 = new SellerKpiRewardService(
+                jdbcTemplate, objectMapper, Clock.fixed(dec02, SellerKpiRewardService.VN_ZONE),
+                "SELLER_KPI_MONTHLY", "SELLER_KPI_V1", 10_000L, true, true);
+
+        // --- Scenario 1: 4 valid listings before cutoff + 5th created BEFORE cutoff, approved & published AFTER cutoff -> old cycle counts 4 ---
+        SellerFixture s1 = createApprovedSellerWithListings(approved7mAgo, 4, 0);
+        createLegacyDeliveredOrder(s1.sellerId(), inOldWindow, true, inOldWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(s1.sellerId(), inOldWindow, false, null);
+        createLegacyDeliveredOrder(s1.sellerId(), inOldWindow, false, null);
+        createManualV27FeePaidListing(
+                s1.sellerId(),
+                oldCutoff.minus(Duration.ofDays(2)),  // created before cutoff
+                oldCutoff.plus(Duration.ofHours(2)),  // approved AFTER cutoff
+                oldCutoff.plus(Duration.ofHours(3))   // published AFTER cutoff
+        );
+
+        var res1Old = serviceDec2.evaluateAndPersist(s1.sellerId(), oldCycle, null);
+        assertThat(res1Old.approvedListingsCount()).isEqualTo(4);
+        assertThat(res1Old.eligible()).isFalse();
+
+        // --- Scenario 2: 4 valid listings before cutoff + 5th approved BEFORE cutoff, published AFTER cutoff -> old cycle counts 4 ---
+        SellerFixture s2 = createApprovedSellerWithListings(approved7mAgo, 4, 0);
+        createLegacyDeliveredOrder(s2.sellerId(), inOldWindow, true, inOldWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(s2.sellerId(), inOldWindow, false, null);
+        createLegacyDeliveredOrder(s2.sellerId(), inOldWindow, false, null);
+        createManualV27FeePaidListing(
+                s2.sellerId(),
+                oldCutoff.minus(Duration.ofDays(3)),   // created before cutoff
+                oldCutoff.minus(Duration.ofHours(2)),  // approved BEFORE cutoff
+                oldCutoff.plus(Duration.ofHours(1))    // fee paid & published AFTER cutoff
+        );
+
+        var res2Old = serviceDec2.evaluateAndPersist(s2.sellerId(), oldCycle, null);
+        assertThat(res2Old.approvedListingsCount()).isEqualTo(4);
+        assertThat(res2Old.eligible()).isFalse();
+
+        // --- Scenario 3a: 4 valid listings + 5th approved & published 1s BEFORE cutoff -> old cycle counts 5 ---
+        SellerFixture s3a = createApprovedSellerWithListings(approved7mAgo, 4, 0);
+        createLegacyDeliveredOrder(s3a.sellerId(), inOldWindow, true, inOldWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(s3a.sellerId(), inOldWindow, false, null);
+        createLegacyDeliveredOrder(s3a.sellerId(), inOldWindow, false, null);
+        createManualV27FeePaidListing(
+                s3a.sellerId(),
+                oldCutoff.minus(Duration.ofDays(2)),
+                oldCutoff.minusSeconds(10),
+                oldCutoff.minusSeconds(1) // 2026-10-31T23:59:59+07:00
+        );
+
+        var res3aOld = serviceDec2.evaluateAndPersist(s3a.sellerId(), oldCycle, null);
+        assertThat(res3aOld.approvedListingsCount()).isEqualTo(5);
+        assertThat(res3aOld.eligible()).isTrue();
+
+        // --- Scenario 3b: 4 valid listings + 5th published AT EXACT cutoff (00:00:00+07:00) -> old cycle counts 4, next cycle counts 5 ---
+        SellerFixture s3b = createApprovedSellerWithListings(approved7mAgo, 4, 0);
+        createLegacyDeliveredOrder(s3b.sellerId(), inOldWindow, true, inOldWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(s3b.sellerId(), inOldWindow, false, null);
+        createLegacyDeliveredOrder(s3b.sellerId(), inOldWindow, false, null);
+        createManualV27FeePaidListing(
+                s3b.sellerId(),
+                oldCutoff.minus(Duration.ofDays(2)),
+                oldCutoff.minusSeconds(10),
+                oldCutoff // exact 2026-11-01T00:00:00+07:00 -> excluded from Oct, included in Nov!
+        );
+
+        var res3bOld = serviceDec2.evaluateAndPersist(s3b.sellerId(), oldCycle, null);
+        assertThat(res3bOld.approvedListingsCount()).isEqualTo(4);
+        assertThat(res3bOld.eligible()).isFalse();
+
+        var res3bNext = serviceDec2.evaluateAndPersist(s3b.sellerId(), nextCycle, null);
+        assertThat(res3bNext.approvedListingsCount()).isEqualTo(5);
+        assertThat(res3bNext.eligible()).isTrue();
+
+        // --- Scenario 4: 5th listing eligible before cutoff, then HIDDEN & soft-deleted AFTER cutoff; plus multiple revisions of same product_id -> old cycle STILL counts 5 ---
+        SellerFixture s4 = createApprovedSellerWithListings(approved7mAgo, 4, 0);
+        createLegacyDeliveredOrder(s4.sellerId(), inOldWindow, true, inOldWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(s4.sellerId(), inOldWindow, false, null);
+        createLegacyDeliveredOrder(s4.sellerId(), inOldWindow, false, null);
+        Long fifthListingId = createManualV27FeePaidListing(
+                s4.sellerId(),
+                oldCutoff.minus(Duration.ofDays(5)),
+                oldCutoff.minus(Duration.ofDays(4)),
+                oldCutoff.minus(Duration.ofDays(3))
+        );
+        // Add a 2nd approved revision on the same product_id -> must NOT double-count!
+        transactionTemplate.executeWithoutResult(st -> {
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.product_revisions(
+                        product_id, revision_no, provenance, state, listed_unit_price, quantity, content_snapshot, created_at
+                    ) VALUES (?, 2, 'LEGACY_MIGRATION', 'LEGACY', 100000.00, 1, '{}'::jsonb, ?)
+                    """, fifthListingId, Timestamp.from(oldCutoff.minus(Duration.ofDays(2))));
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.product_moderation_decisions(
+                        product_id, reviewer_id, decision, product_version, command_key, created_at, decision_content_revision
+                    ) VALUES (?, ?, 'APPROVED', 0, ?, ?, 2)
+                    """, fifthListingId, ktvId, "R63_REV2_DEC_" + UUID.randomUUID(), Timestamp.from(oldCutoff.minus(Duration.ofDays(2))));
+            // Change status to HIDDEN and soft-delete AFTER cutoff
+            jdbcTemplate.update("""
+                    UPDATE public.products
+                    SET status = 'HIDDEN', deleted_at = ?, updated_at = ?
+                    WHERE product_id = ?
+                    """, Timestamp.from(oldCutoff.plus(Duration.ofDays(5))), Timestamp.from(oldCutoff.plus(Duration.ofDays(5))), fifthListingId);
+        });
+
+        var res4Old = serviceDec2.evaluateAndPersist(s4.sellerId(), oldCycle, null);
+        assertThat(res4Old.approvedListingsCount()).isEqualTo(5);
+        assertThat(res4Old.eligible()).isTrue();
+        // And in nextCycle (after it was hidden/deleted on Nov 6), it is NO LONGER active/sold at Dec 1 cutoff -> counts 4!
+        var res4Next = serviceDec2.evaluateAndPersist(s4.sellerId(), nextCycle, null);
+        assertThat(res4Next.approvedListingsCount()).isEqualTo(4);
+        assertThat(res4Next.eligible()).isFalse();
+
+        // --- Fail-closed Legacy check: 4 valid listings + 5th legacy product with ONLY created_at < cutoff and status='ACTIVE' (NO approval decision) -> counts 4 ---
+        SellerFixture sLegacy = createApprovedSellerWithListings(approved7mAgo, 4, 0);
+        createLegacyDeliveredOrder(sLegacy.sellerId(), inOldWindow, true, inOldWindow.plusSeconds(3600));
+        createLegacyDeliveredOrder(sLegacy.sellerId(), inOldWindow, false, null);
+        createLegacyDeliveredOrder(sLegacy.sellerId(), inOldWindow, false, null);
+        transactionTemplate.executeWithoutResult(st -> {
+            Long unverifiedPid = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.products(
+                        seller_id, category_id, title, description, listed_price, condition,
+                        workflow_model, quantity_total, return_allowed, delivery_options,
+                        status, created_at, updated_at
+                    ) VALUES (
+                        ?, ?, 'Unverified Legacy Listing', 'Desc', 100000.00, 'GOOD',
+                        'LEGACY_V14', 1, true, '["SELF_PICKUP"]'::jsonb,
+                        'ACTIVE', ?, ?
+                    ) RETURNING product_id
+                    """, Long.class, sLegacy.sellerId(), categoryId, Timestamp.from(inOldWindow), Timestamp.from(inOldWindow));
+            jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", unverifiedPid, categoryId);
+        });
+
+        var resLegacy = serviceDec2.evaluateAndPersist(sLegacy.sellerId(), oldCycle, null);
+        assertThat(resLegacy.approvedListingsCount()).isEqualTo(4);
+        assertThat(resLegacy.eligible()).isFalse();
+
+        log.info("ROW63_LISTING_CUTOFF_EVIDENCE: s1={} s2={} s3a={} s3bOld={} s3bNext={} s4Old={} s4Next={} sLegacy={}",
+                res1Old.approvedListingsCount(), res2Old.approvedListingsCount(),
+                res3aOld.approvedListingsCount(), res3bOld.approvedListingsCount(), res3bNext.approvedListingsCount(),
+                res4Old.approvedListingsCount(), res4Next.approvedListingsCount(), resLegacy.approvedListingsCount());
     }
 }
