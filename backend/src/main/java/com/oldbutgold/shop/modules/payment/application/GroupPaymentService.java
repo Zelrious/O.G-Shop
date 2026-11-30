@@ -7,6 +7,7 @@ import jakarta.persistence.EntityManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -87,6 +88,10 @@ public class GroupPaymentService {
     }
 
     public GroupPaymentResponse createGroupPayment(long buyerId, UUID groupId, String clientIp) {
+        return openGroupAttempt(buyerId, groupId, clientIp, true);
+    }
+
+    private GroupPaymentResponse openGroupAttempt(long buyerId, UUID groupId, String clientIp, boolean viaVnPayGateway) {
         CheckoutGroupEntity group = checkoutGroupRepository.findById(groupId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán: " + groupId));
 
@@ -103,6 +108,9 @@ public class GroupPaymentService {
         }
         if (group.getPaymentDueAt() != null && !group.getPaymentDueAt().isAfter(now)) {
             throw new ResponseStatusException(HttpStatus.GONE, "Nhóm thanh toán đã hết hạn.");
+        }
+        if (viaVnPayGateway && !"VNPAY".equals(group.getPaymentMethod())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nhóm thanh toán này không dùng VNPay: " + group.getPaymentMethod());
         }
 
         // 1. Get or create PaymentIntentEntity
@@ -133,6 +141,8 @@ public class GroupPaymentService {
                             intent.getExpectedAmount(),
                             now
                     );
+                    // The database requires attempt and confirmation provider to equal the intent's method.
+                    newAttempt.setProvider(intent.getPaymentMethod());
                     return paymentAttemptRepository.saveAndFlush(newAttempt);
                 });
 
@@ -167,10 +177,16 @@ public class GroupPaymentService {
         return buildGroupPaymentInfo(group);
     }
 
+    @Value("${app.payment.mock-enabled:false}")
+    private boolean mockPaymentEnabled;
+
     public GroupMockPaymentResultResponse processGroupMockPayment(long buyerId, GroupMockPaymentRequest request, String clientIp) {
+        if (!mockPaymentEnabled) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Thanh toán mô phỏng đang tắt trong môi trường này.");
+        }
         UUID groupId = request.groupId();
         String outcome = request.outcome() != null ? request.outcome().trim().toUpperCase(Locale.ROOT) : "";
-        if (!Set.of("SUCCESS", "FAILED", "EXPIRED").contains(outcome)) {
+        if (!Set.of("SUCCESS", "FAILED").contains(outcome)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Kết quả thanh toán mô phỏng không hợp lệ: " + request.outcome());
         }
 
@@ -178,6 +194,9 @@ public class GroupPaymentService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán: " + groupId));
         if (!Objects.equals(group.getBuyerId(), buyerId)) {
             throw new AccessDeniedException("Không có quyền thanh toán nhóm đơn hàng này.");
+        }
+        if ("VNPAY".equals(group.getPaymentMethod())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Giao dịch VNPAY phải được xác nhận bởi nhà cung cấp.");
         }
 
         if (CheckoutGroupEntity.STATE_PAID.equals(group.getState())) {
@@ -194,58 +213,8 @@ public class GroupPaymentService {
             );
         }
 
-        if ("EXPIRED".equals(outcome)) {
-            Instant now = clock.instant().truncatedTo(ChronoUnit.MICROS);
-            if (!CheckoutGroupEntity.STATE_EXPIRED.equals(group.getState())) {
-                group.setState(CheckoutGroupEntity.STATE_EXPIRED);
-                checkoutGroupRepository.saveAndFlush(group);
-
-                paymentIntentRepository.findByGroupId(groupId).ifPresent(intent -> {
-                    for (PaymentAttemptEntity att : paymentAttemptRepository.findByIntentId(intent.getIntentId())) {
-                        if (PaymentAttemptEntity.STATUS_PENDING.equals(att.getStatus())) {
-                            att.markFailed("Nhóm thanh toán đã hết hạn.", now);
-                            paymentAttemptRepository.saveAndFlush(att);
-                        }
-                    }
-                });
-
-                List<OrderEntity> orders = orderRepository.findByCheckoutGroupId(groupId);
-                for (OrderEntity order : orders) {
-                    if (OrderEntity.STATUS_PAYMENT_PENDING.equals(order.getStatus())) {
-                        jdbcTemplate.update(
-                                "UPDATE og_compat.orders SET status = 'CANCELLED', cancelled_at = ?, cancellation_reason = ? WHERE order_id = ?",
-                                java.sql.Timestamp.from(now),
-                                "Hết hạn thanh toán nhóm đơn hàng",
-                                order.getId()
-                        );
-                        entityManager.refresh(order);
-                    }
-                    for (OrderItemEntity item : orderItemRepository.findByOrderId(order.getId())) {
-                        for (InventoryReservationEntity res : inventoryReservationRepository.findByOrderItemId(item.getId())) {
-                            if (InventoryReservationEntity.STATE_HELD.equals(res.getState())) {
-                                res.setState(InventoryReservationEntity.STATE_RELEASED);
-                                res.setChangedAt(now);
-                                inventoryReservationRepository.saveAndFlush(res);
-                            }
-                        }
-                    }
-                }
-            }
-            GroupPaymentInfoResponse info = buildGroupPaymentInfo(group);
-            return new GroupMockPaymentResultResponse(
-                    groupId,
-                    group.getState(),
-                    PaymentAttemptEntity.STATUS_FAILED,
-                    info.latestTxnRef(),
-                    group.getExpectedTotal(),
-                    false,
-                    "Nhóm thanh toán đã hết hạn. Các đơn đã hủy và tồn kho đã được giải phóng.",
-                    info.orders()
-            );
-        }
-
-        // SUCCESS or FAILED: reuse exact GroupPaymentService VNPay IPN pipeline (zero duplicated settlement logic)
-        GroupPaymentResponse created = createGroupPayment(buyerId, groupId, clientIp);
+        // Reuse the IPN settlement pipeline for mock methods (no duplicated settlement logic).
+        GroupPaymentResponse created = openGroupAttempt(buyerId, groupId, clientIp, false);
         Map<String, String> params = new TreeMap<>();
         params.put("vnp_TmnCode", vnPayService.merchantCode());
         params.put("vnp_Amount", Long.toString(VnPayService.scaledAmount(created.amount())));
@@ -534,7 +503,7 @@ public class GroupPaymentService {
                     attempt.getIntentId(),
                     attempt.getId(),
                     ipnEvent.getId(),
-                    "VNPAY",
+                    attempt.getProvider(),
                     transactionNo,
                     attempt.getAmount(),
                     PaymentConfirmationEntity.DISPOSITION_RECONCILIATION,
@@ -661,7 +630,7 @@ public class GroupPaymentService {
                     intent.getIntentId(),
                     attempt.getId(),
                     ipnEvent.getId(),
-                    "VNPAY",
+                    attempt.getProvider(),
                     transactionNo,
                     attempt.getAmount(),
                     PaymentConfirmationEntity.DISPOSITION_RECONCILIATION,
@@ -699,7 +668,7 @@ public class GroupPaymentService {
                 intent.getIntentId(),
                 attempt.getId(),
                 ipnEvent.getId(),
-                "VNPAY",
+                attempt.getProvider(),
                 transactionNo,
                 attempt.getAmount(),
                 PaymentConfirmationEntity.DISPOSITION_ALLOCATABLE,

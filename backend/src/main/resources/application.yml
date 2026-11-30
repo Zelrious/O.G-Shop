@@ -71,6 +71,9 @@ app:
     url: ${CLOUDINARY_URL:}
   seller-verification:
     mode: ${SELLER_VERIFICATION_MODE:MVP_BYPASS}
+  payment:
+    # Simulated group payments (no money moves); keep false outside local/test environments.
+    mock-enabled: ${PAYMENT_MOCK_ENABLED:false}
   vnpay:
     pay-url: ${VNPAY_PAY_URL:https://sandbox.vnpayment.vn/paymentv2/vpcpay.html}
     tmn-code: ${VNPAY_TMN_CODE}

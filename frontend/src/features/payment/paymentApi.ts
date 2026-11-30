@@ -79,7 +79,7 @@ export const paymentApi = {
 
   async processGroupMockPayment(
     groupId: string,
-    outcome: 'SUCCESS' | 'FAILED' | 'EXPIRED'
+    outcome: 'SUCCESS' | 'FAILED'
   ): Promise<GroupMockPaymentResult> {
     const res = await authApi.authorizedFetch('/payments/group-mock-process', {
       method: 'POST',

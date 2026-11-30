@@ -80,6 +80,30 @@ public class VoucherService {
         String reason=checkEligibilityReason(user,code,product,subtotal);
         throw new IllegalArgumentException(reason.isEmpty()?"Voucher chưa có trong ví hoặc không đủ điều kiện cho đơn này.":reason);
     }
+    /** Group checkout: the voucher scope picks the eligible lines; the minimum is checked on their subtotal. */
+    // A refused voucher is reported to the Buyer by preview; it must not doom the caller's transaction.
+    @Transactional(noRollbackFor=IllegalArgumentException.class)
+    public Grant resolve(long user,String code,Map<Long,BigDecimal> lines,boolean lock){
+        var candidates=repo.owned(user).stream().filter(g->g.campaign().code().equalsIgnoreCase(code.trim())).toList();
+        for(Grant candidate:candidates){
+            Grant g=lock?repo.grant(candidate.id(),true).orElseThrow():candidate;
+            var product=lines.keySet().stream().filter(p->covers(g.campaign(),p)).findFirst();
+            if(product.isPresent()&&usable(g,product.get(),eligibleSubtotal(g.campaign(),lines)))return g;
+        }
+        if(!candidates.isEmpty()){
+            Campaign c=candidates.getFirst().campaign();
+            var product=lines.keySet().stream().filter(p->covers(c,p)).findFirst();
+            if(product.isEmpty())throw new IllegalArgumentException("Voucher này không áp dụng cho sản phẩm nào trong đơn.");
+            String reason=checkEligibilityReason(user,code,product.get(),eligibleSubtotal(c,lines));
+            if(!reason.isEmpty())throw new IllegalArgumentException(reason);
+        }
+        String reason=checkEligibilityReason(user,code,lines.keySet().iterator().next(),BigDecimal.ZERO);
+        throw new IllegalArgumentException(reason.isEmpty()?"Voucher chưa có trong ví hoặc không đủ điều kiện cho đơn này.":reason);
+    }
+    public static boolean covers(Campaign c,long product){return !"PRODUCTS".equals(c.scope())||c.productIds().contains(product);}
+    public static BigDecimal eligibleSubtotal(Campaign c,Map<Long,BigDecimal> lines){
+        return lines.entrySet().stream().filter(e->covers(c,e.getKey())).map(Map.Entry::getValue).reduce(BigDecimal.ZERO,BigDecimal::add);
+    }
     public void bindOrder(long order,Grant grant){repo.bindOrder(order,grant.id());}
     public void lockCheckout(long buyer,long seller){identity.lockCustomers(new TreeSet<>(List.of(buyer,seller)));}
     private void notice(String key,long user,Destination target,long campaign,String type,String title,String content){notices.enqueue(key,campaign,List.of(new Notice(user,type,title,content,target,campaign,0)));}

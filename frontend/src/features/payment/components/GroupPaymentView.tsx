@@ -17,6 +17,7 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
   const [error, setError] = useState<string | null>(null);
   const [processing, setProcessing] = useState(false);
   const [mockResult, setMockResult] = useState<GroupMockPaymentResult | null>(null);
+  const [pastDue, setPastDue] = useState(false);
 
   const loadInfo = useCallback(async () => {
     setLoading(true);
@@ -24,6 +25,7 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
     try {
       const res = await paymentApi.getGroupPaymentInfo(groupId);
       setInfo(res);
+      setPastDue(Date.parse(res.paymentDueAt) <= Date.now());
     } catch (err) {
       setError((err as Error).message || 'Không thể tải thông tin thanh toán nhóm.');
     } finally {
@@ -47,7 +49,7 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
     }
   };
 
-  const handleMockOutcome = async (outcome: 'SUCCESS' | 'FAILED' | 'EXPIRED') => {
+  const handleMockOutcome = async (outcome: 'SUCCESS' | 'FAILED') => {
     setProcessing(true);
     setError(null);
     try {
@@ -84,7 +86,14 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
   if (!info) return null;
 
   const isPaid = info.state === 'PAID';
-  const isExpired = info.state === 'EXPIRED' || info.state === 'CANCELLED';
+  // The expiry job cancels the orders but leaves the group READY, so check the orders and deadline too.
+  const isExpired =
+    !isPaid &&
+    (info.state === 'EXPIRED' ||
+      info.state === 'CANCELLED' ||
+      (info.orders.length > 0 && info.orders.every((o) => o.status === 'CANCELLED')) ||
+      pastDue);
+  const viaVnPay = info.paymentMethod === 'VNPAY';
 
   return (
     <div style={{ maxWidth: 820, margin: '32px auto 64px', padding: '0 16px' }}>
@@ -110,6 +119,11 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
             <div style={{ fontSize: '0.86rem', color: 'var(--og-color-text-secondary)' }}>
               Mã nhóm: <code>{info.groupId}</code> · Trạng thái: <strong data-testid="group-payment-state">{info.state}</strong>
             </div>
+            {!isPaid && (
+              <div style={{ fontSize: '0.86rem', color: 'var(--og-color-text-secondary)' }}>
+                Hạn thanh toán: <strong>{new Date(info.paymentDueAt).toLocaleString('vi-VN')}</strong>
+              </div>
+            )}
           </div>
           <div style={{ textAlign: 'right' }}>
             <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>Số tiền cần thanh toán</div>
@@ -196,33 +210,38 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
 
         {!isPaid && !isExpired && (
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-            <button
-              type="button"
-              className="og-button og-button--primary"
-              disabled={processing}
-              onClick={() => handleMockOutcome('SUCCESS')}
-              data-testid="group-pay-mock-success"
-            >
-              {processing ? 'Đang xử lý...' : `Xác nhận thanh toán mô phỏng (${formatVnd(info.expectedTotal)})`}
-            </button>
-            <button
-              type="button"
-              className="og-button og-button--outline"
-              disabled={processing}
-              onClick={handlePayViaVnPay}
-              data-testid="group-pay-vnpay"
-            >
-              Thanh toán qua cổng VNPay
-            </button>
-            <button
-              type="button"
-              className="og-button og-button--ghost"
-              disabled={processing}
-              onClick={() => handleMockOutcome('FAILED')}
-              data-testid="group-pay-mock-failed"
-            >
-              Mô phỏng lỗi thanh toán
-            </button>
+            {viaVnPay ? (
+              <button
+                type="button"
+                className="og-button og-button--primary"
+                disabled={processing}
+                onClick={handlePayViaVnPay}
+                data-testid="group-pay-vnpay"
+              >
+                Thanh toán qua cổng VNPay ({formatVnd(info.expectedTotal)})
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="og-button og-button--primary"
+                  disabled={processing}
+                  onClick={() => handleMockOutcome('SUCCESS')}
+                  data-testid="group-pay-mock-success"
+                >
+                  {processing ? 'Đang xử lý...' : `Xác nhận thanh toán mô phỏng (${formatVnd(info.expectedTotal)})`}
+                </button>
+                <button
+                  type="button"
+                  className="og-button og-button--ghost"
+                  disabled={processing}
+                  onClick={() => handleMockOutcome('FAILED')}
+                  data-testid="group-pay-mock-failed"
+                >
+                  Mô phỏng lỗi thanh toán
+                </button>
+              </>
+            )}
           </div>
         )}
 

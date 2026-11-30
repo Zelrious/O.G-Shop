@@ -57,6 +57,8 @@ export interface ProductDetail {
   createdAt: string;
   agreedPrice?: number | null;
   acceptedOfferId?: number | null;
+  returnAllowed?: boolean | null;
+  quantityAvailable?: number | null;
 }
 
 export interface PageResponse<T> {

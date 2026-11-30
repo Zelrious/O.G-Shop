@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCart } from '../../../shared/context';
 import { CART_CHECKOUT_SELECTION_KEY } from '../../../pages/CartPage';
@@ -12,6 +12,8 @@ import {
   PaymentGroupPreview,
 } from '../checkoutApi';
 import { QuickFaceAuthModal } from '../../verification/components/QuickFaceAuthModal';
+import { profileApi } from '../../profile/profileApi';
+import { AuthContext } from '../../auth/context';
 
 export interface CartSelectionItem {
   productId: number;
@@ -30,41 +32,49 @@ const DELIVERY_LABELS: Record<string, string> = {
 const formatVnd = (value: number) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value || 0);
 
+const COMMAND_KEYS_STORAGE_KEY = 'og_cart_checkout_command_keys';
+
+// The stored selection is newer than the history state, which survives reloads unchanged.
 function loadInitialSelection(stateSelection?: CartSelectionItem[]): CartSelectionItem[] {
-  if (stateSelection && stateSelection.length > 0) {
-    return stateSelection;
-  }
   try {
-    const raw = sessionStorage.getItem(CART_CHECKOUT_SELECTION_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as CartSelectionItem[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
+    const parsed = JSON.parse(sessionStorage.getItem(CART_CHECKOUT_SELECTION_KEY) ?? 'null') as unknown;
+    if (Array.isArray(parsed)) {
+      return parsed as CartSelectionItem[];
     }
   } catch {
     // ignore
   }
-  return [];
+  return stateSelection ?? [];
+}
+
+// Command keys survive a reload so that a repeated confirmation replays the same order.
+function loadCommandKeys(): Record<string, string> {
+  try {
+    return JSON.parse(sessionStorage.getItem(COMMAND_KEYS_STORAGE_KEY) ?? '{}') as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+
+function saveCommandKeys(keys: Record<string, string>) {
+  try {
+    sessionStorage.setItem(COMMAND_KEYS_STORAGE_KEY, JSON.stringify(keys));
+  } catch {
+    // ignore
+  }
 }
 
 export const GroupCheckoutView: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { items: cartItems, removeItems } = useCart();
+  const accountId = useContext(AuthContext)?.user?.userId ?? 'guest';
 
   const routeState = (location.state as { cartSelection?: CartSelectionItem[] } | null) ?? null;
-  const [selectedItems, setSelectedItems] = useState<CartSelectionItem[]>(() => {
-    const initial = loadInitialSelection(routeState?.cartSelection);
-    if (initial.length > 0) return initial;
-    return cartItems.map((i) => ({
-      productId: i.productId,
-      quantity: Math.max(1, i.quantity ?? 1),
-      expectedUnitPrice: i.price,
-      expectedReturnAllowed: i.returnAllowed ?? null,
-      title: i.title,
-    }));
-  });
+  // Only items still in the cart: ordered ones were removed from it and must not come back.
+  const [selectedItems, setSelectedItems] = useState<CartSelectionItem[]>(() =>
+    loadInitialSelection(routeState?.cartSelection).filter((s) => cartItems.some((c) => c.productId === s.productId))
+  );
 
   const [deliveryMethod, setDeliveryMethod] = useState<'CARRIER' | 'SELF_PICKUP' | 'SELF_DELIVERY'>('CARRIER');
   const [paymentMethod, setPaymentMethod] = useState<'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK'>('VNPAY');
@@ -72,12 +82,12 @@ export const GroupCheckoutView: React.FC = () => {
   const [appliedVoucherCode, setAppliedVoucherCode] = useState<string>('');
   const [coinsRequested, setCoinsRequested] = useState<number>(0);
 
-  const [recipientName, setRecipientName] = useState('Nguyễn Văn Mua');
-  const [phoneNumber, setPhoneNumber] = useState('0901234567');
-  const [province, setProvince] = useState('TP. Hồ Chí Minh');
-  const [district, setDistrict] = useState('Quận 1');
-  const [ward, setWard] = useState('Phường Bến Nghé');
-  const [detailAddress, setDetailAddress] = useState('123 Lê Lợi');
+  const [recipientName, setRecipientName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [province, setProvince] = useState('');
+  const [district, setDistrict] = useState('');
+  const [ward, setWard] = useState('');
+  const [detailAddress, setDetailAddress] = useState('');
 
   const [preview, setPreview] = useState<GroupCheckoutPreviewResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -89,7 +99,24 @@ export const GroupCheckoutView: React.FC = () => {
   const [quickAuthModalOpen, setQuickAuthModalOpen] = useState(false);
   const [quickAuthResultId, setQuickAuthResultId] = useState<string | null>(null);
 
-  const commandKeysRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    profileApi
+      .getAddresses()
+      .then((addresses) => {
+        const saved = addresses.find((a) => a.isDefault) ?? addresses[0];
+        if (!saved) return;
+        // Never overwrite what the Buyer already typed.
+        setRecipientName((v) => v || saved.recipientName);
+        setPhoneNumber((v) => v || saved.phoneNumber);
+        setProvince((v) => v || saved.province);
+        setDistrict((v) => v || saved.district);
+        setWard((v) => v || saved.ward);
+        setDetailAddress((v) => v || saved.detailAddress);
+      })
+      .catch(() => {
+        // The Buyer can still type the address.
+      });
+  }, []);
 
   const fetchPreview = useCallback(async () => {
     if (selectedItems.length === 0) {
@@ -195,40 +222,58 @@ export const GroupCheckoutView: React.FC = () => {
       o.items.map((item) => ({
         productId: item.productId,
         quantity: item.quantity,
+        expectedReturnAllowed: item.returnAllowed,
+        expectedUnitPrice: item.agreedPrice,
       }))
     );
     if (groupItems.length === 0) return;
 
-    const fingerprint = `${group.groupIndex}:${group.deliveryMethod}:${groupItems
-      .map((i) => `${i.productId}x${i.quantity}`)
-      .join(',')}:${appliedVoucherCode}:${group.coinsUsed}`;
-    let commandKey = commandKeysRef.current.get(fingerprint);
-    if (!commandKey) {
-      commandKey = createBuyNowCommandKey(groupItems[0].productId);
-      commandKeysRef.current.set(fingerprint, commandKey);
+    const shippingAddress = {
+      recipientName: recipientName.trim(),
+      phoneNumber: phoneNumber.trim(),
+      province: province.trim(),
+      district: district.trim(),
+      ward: ward.trim(),
+      detailAddress: detailAddress.trim(),
+    };
+    if (Object.values(shippingAddress).some((v) => !v)) {
+      setError('Vui lòng nhập đầy đủ địa chỉ nhận hàng.');
+      return;
     }
+
+    const voucherCode = group.groupIndex === 1 && appliedVoucherCode && !preview?.voucherError ? appliedVoucherCode : null;
+    const coins = group.groupIndex === 1 ? group.coinsUsed : 0;
+    // One key per account and per confirmed content: a lost response is retried with the same key,
+    // while a re-confirmed (changed) checkout gets a new one.
+    const fingerprint = JSON.stringify([accountId, group.deliveryMethod, paymentMethod, shippingAddress, groupItems, voucherCode, coins, group.expectedTotal]);
+    const commandKeys = loadCommandKeys();
+    const commandKey = commandKeys[fingerprint] ?? createBuyNowCommandKey(groupItems[0].productId);
+    saveCommandKeys({ ...commandKeys, [fingerprint]: commandKey });
 
     setSubmittingGroupIndex(group.groupIndex);
     setError(null);
     try {
       const response = await checkoutApi.groupCheckout({
         commandKey,
-        shippingAddress: {
-          recipientName: recipientName.trim(),
-          phoneNumber: phoneNumber.trim(),
-          province: province.trim(),
-          district: district.trim(),
-          ward: ward.trim(),
-          detailAddress: detailAddress.trim(),
-        },
+        shippingAddress,
         deliveryMethod: group.deliveryMethod,
         carrier: group.deliveryMethod === 'CARRIER' ? group.carrier || 'GHN' : null,
         paymentMethod,
-        voucherCode: group.groupIndex === 1 && appliedVoucherCode ? appliedVoucherCode : null,
-        coinsRequested: group.groupIndex === 1 ? group.coinsUsed : 0,
+        voucherCode,
+        expectedTotal: group.expectedTotal,
+        coinsRequested: coins,
         items: groupItems,
         quickAuthResultId: group.requiresQuickAuth ? quickAuthResultId : null,
       });
+
+      const usedKeys = loadCommandKeys();
+      delete usedKeys[fingerprint];
+      saveCommandKeys(usedKeys);
+      // A voucher, coin choice and face check belong to the group just created.
+      setVoucherInput('');
+      setAppliedVoucherCode('');
+      setCoinsRequested(0);
+      setQuickAuthResultId(null);
 
       // Only remove products that were actually created in orders
       const orderedProductIds = response.orders.flatMap((o) =>
@@ -248,21 +293,20 @@ export const GroupCheckoutView: React.FC = () => {
       if (response.expectedTotal === 0 || response.state === 'PAID') {
         setCompletedGroups((prev) => [...prev, response]);
       } else {
-        navigate(`/payment?groupId=${response.groupId}`, {
+        navigate(`/checkout/payment?groupId=${response.groupId}`, {
           state: { groupCheckout: response },
         });
       }
     } catch (err) {
+      // Show the current price, stock and offers so the Buyer can confirm again.
+      await fetchPreview();
       setError((err as Error).message || 'Không thể tạo nhóm đơn hàng. Vui lòng kiểm tra lại.');
     } finally {
       setSubmittingGroupIndex(null);
     }
   };
 
-  if (completedGroups.length > 0 && selectedItems.length === 0) {
-    return (
-      <div style={{ maxWidth: 820, margin: '36px auto', padding: '0 16px 60px' }}>
-        {completedGroups.map((grp) => (
+  const completedCards = completedGroups.map((grp) => (
           <div
             key={grp.groupId}
             data-testid="zero-amount-group-success"
@@ -336,9 +380,10 @@ export const GroupCheckoutView: React.FC = () => {
               </Link>
             </div>
           </div>
-        ))}
-      </div>
-    );
+  ));
+
+  if (completedGroups.length > 0 && selectedItems.length === 0) {
+    return <div style={{ maxWidth: 820, margin: '36px auto', padding: '0 16px 60px' }}>{completedCards}</div>;
   }
 
   if (selectedItems.length === 0) {
@@ -368,6 +413,8 @@ export const GroupCheckoutView: React.FC = () => {
           ← Quay lại giỏ hàng
         </Link>
       </div>
+
+      {completedCards}
 
       {error && (
         <div role="alert" style={{ padding: '12px 16px', marginBottom: 16, borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b' }}>

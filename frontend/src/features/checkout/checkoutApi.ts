@@ -46,8 +46,9 @@ export interface GroupCheckoutInput {
   paymentMethod: string;
   voucherCode?: string | null;
   coinsRequested?: number;
-  items: Array<{ productId: number; quantity: number; acceptedOfferId?: number | null }>;
+  items: Array<{ productId: number; quantity: number; acceptedOfferId?: number | null; expectedReturnAllowed?: boolean; expectedUnitPrice?: number }>;
   quickAuthResultId?: string | null;
+  expectedTotal?: number;
 }
 
 export interface GroupCheckoutPreviewItemInput {

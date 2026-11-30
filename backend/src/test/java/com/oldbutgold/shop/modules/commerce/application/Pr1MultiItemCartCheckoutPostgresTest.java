@@ -12,21 +12,34 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 @ActiveProfiles("test")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 @EnabledIfEnvironmentVariable(named = "OGSHOP_TEST_DB_URL", matches = ".+")
@@ -52,6 +65,12 @@ class Pr1MultiItemCartCheckoutPostgresTest {
 
     @Autowired
     private CheckoutService checkoutService;
+
+    @Autowired
+    private OrderManagementService orderManagementService;
+
+    @Autowired
+    private MockMvc mockMvc;
 
     @Autowired
     private VoucherService voucherService;
@@ -113,16 +132,11 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         ensureCanonicalRewardPolicy();
     }
 
+    /** The class must also pass on an empty database, not only after another suite provisioned the policy. */
     private void ensureCanonicalRewardPolicy() {
-        Integer count = jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM og_compat.reward_policies WHERE policy_code = 'REWARD_CHECKOUT_STANDARD'",
-                Integer.class);
-        if (count == null || count == 0) {
-            jdbcTemplate.update("""
-                    INSERT INTO og_compat.reward_policies(policy_code, name, point_value, is_active)
-                    VALUES ('REWARD_CHECKOUT_STANDARD', 'Standard Checkout Coin Policy', 1, true)
-                    """);
-        }
+        Long adminId = Row65PostgresFixtureHelper.createTestUser(jdbcTemplate, "pr1_policy_admin");
+        Row65PostgresFixtureHelper.grantRole(jdbcTemplate, adminId, "ADMIN");
+        jdbcTemplate.queryForObject("SELECT public.og_provision_canonical_reward_policy(?)", Long.class, adminId);
     }
 
     private Long createActiveUc83Product(Long sellerId, String title, BigDecimal price, int qty,
@@ -137,13 +151,21 @@ class Pr1MultiItemCartCheckoutPostgresTest {
                     RETURNING product_id
                     """, Long.class, sellerId, categoryId, title, price, qty, returnAllowed, requiresBuyerEkyc, deliveryJson);
             jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
+            publishRevision(pid, price, qty, returnAllowed, requiresBuyerEkyc, deliveryJson);
+            return pid;
+        });
+    }
+
+    /** Publishes a new approved revision, e.g. a Seller changing price or return policy after the Buyer previewed. */
+    private void publishRevision(Long pid, BigDecimal price, int qty, boolean returnAllowed, boolean requiresBuyerEkyc, String deliveryJson) {
+        transactionTemplate.executeWithoutResult(st -> {
 
             Long rid = jdbcTemplate.queryForObject("""
                     INSERT INTO og_compat.product_revisions(
                         product_id, revision_no, provenance, listed_unit_price, quantity, return_allowed, delivery_options, content_snapshot
-                    ) VALUES (?, 1, 'UC83', ?, ?, ?, ?::jsonb, '{}'::jsonb)
+                    ) VALUES (?, (SELECT coalesce(max(revision_no), 0) + 1 FROM og_compat.product_revisions WHERE product_id = ?), 'UC83', ?, ?, ?, ?::jsonb, '{}'::jsonb)
                     RETURNING revision_id
-                    """, Long.class, pid, price, qty, returnAllowed, deliveryJson);
+                    """, Long.class, pid, pid, price, qty, returnAllowed, deliveryJson);
 
             jdbcTemplate.update("INSERT INTO og_compat.revision_media(revision_id, media_type, object_key, content_digest, file_size_bytes, duration_seconds, display_order) VALUES (?, 'IMAGE', 't/img', repeat('a', 64), 100, 10, 0)", rid);
             jdbcTemplate.update("INSERT INTO og_compat.revision_media(revision_id, media_type, object_key, content_digest, file_size_bytes, duration_seconds, display_order) VALUES (?, 'VIDEO', 't/vid', repeat('a', 64), 100, 10, 1)", rid);
@@ -152,8 +174,8 @@ class Pr1MultiItemCartCheckoutPostgresTest {
             jdbcTemplate.update("UPDATE og_compat.products SET status = 'PENDING', current_revision_id = ? WHERE product_id = ?", rid, pid);
 
             Long decId = jdbcTemplate.queryForObject(
-                    "INSERT INTO og_compat.product_moderation_decisions(product_id, revision_id, reviewer_id, decision, product_version, command_key) VALUES (?, ?, ?, 'APPROVED', 0, ?) RETURNING decision_id",
-                    Long.class, pid, rid, ktvId, "PR1_MD_" + UUID.randomUUID());
+                    "INSERT INTO og_compat.product_moderation_decisions(product_id, revision_id, reviewer_id, decision, product_version, command_key) VALUES (?, ?, ?, 'APPROVED', (SELECT version FROM og_compat.products WHERE product_id = ?), ?) RETURNING decision_id",
+                    Long.class, pid, rid, ktvId, pid, "PR1_MD_" + UUID.randomUUID());
 
             Long assessId = jdbcTemplate.queryForObject("""
                     INSERT INTO og_compat.listing_fee_assessments(product_id, revision_id, decision_id, policy_id, listed_total, computed_fee, cumulative_before, amount_due, command_key)
@@ -169,11 +191,10 @@ class Pr1MultiItemCartCheckoutPostgresTest {
 
             jdbcTemplate.update("""
                     UPDATE og_compat.products
-                    SET status = 'ACTIVE', public_revision_id = ?, listed_price = ?, quantity_total = ?, quantity_available = ?,
+                    SET status = 'ACTIVE', public_revision_id = ?, listed_price = ?, quantity_total = quantity_sold + quantity_held + ?, quantity_available = ?,
                         return_allowed = ?, requires_buyer_ekyc = ?, delivery_options = ?::jsonb
                     WHERE product_id = ?
                     """, rid, price, qty, qty, returnAllowed, requiresBuyerEkyc, deliveryJson, pid);
-            return pid;
         });
     }
 
@@ -195,6 +216,11 @@ class Pr1MultiItemCartCheckoutPostgresTest {
     }
 
     private String createOwnedFixedVoucher(Long userId, BigDecimal discountAmount, String voucherType) {
+        return createOwnedFixedVoucher(userId, discountAmount, voucherType, "CHECKOUT", List.of(), BigDecimal.ZERO);
+    }
+
+    private String createOwnedFixedVoucher(Long userId, BigDecimal discountAmount, String voucherType,
+                                           String scope, List<Long> productIds, BigDecimal minOrder) {
         Long adminId = Row65PostgresFixtureHelper.createTestUser(jdbcTemplate, "pr1_admin");
         Row65PostgresFixtureHelper.grantRole(jdbcTemplate, adminId, "ADMIN");
         java.time.Instant now = java.time.Instant.now();
@@ -212,9 +238,9 @@ class Pr1MultiItemCartCheckoutPostgresTest {
                         "FIXED_AMOUNT",
                         discountAmount,
                         discountAmount,
-                        BigDecimal.ZERO,
-                        "CHECKOUT",
-                        List.of(),
+                        minOrder,
+                        scope,
+                        productIds,
                         10,
                         now.minusSeconds(600),
                         now.plusSeconds(3600),
@@ -293,6 +319,28 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         assertThat(g2.orders()).hasSize(1);
         assertThat(g2.groupSubtotal()).isEqualByComparingTo("90000");
         assertThat(g2.groupShippingFee()).isEqualByComparingTo("0");
+
+        // Each payment group is confirmed on its own and produces exactly the previewed orders and total
+        var carrier = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-SPLIT-C-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK", null, 0L,
+                List.of(new GroupCheckoutItemRequest(pA_ret, 1, null, true, new BigDecimal("100000")),
+                        new GroupCheckoutItemRequest(pA_noRet, 1, null, false, new BigDecimal("120000")),
+                        new GroupCheckoutItemRequest(pB_carrier, 1, null, true, new BigDecimal("200000"))),
+                null, g1.expectedTotal()));
+        var pickup = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-SPLIT-P-" + UUID.randomUUID(), DEFAULT_ADDRESS, "SELF_PICKUP", null, "E_WALLET_MOCK", null, 0L,
+                List.of(new GroupCheckoutItemRequest(pB_pickup, 1, null, true, new BigDecimal("90000"))),
+                null, g2.expectedTotal()));
+
+        assertThat(carrier.response().groupId()).isNotEqualTo(pickup.response().groupId());
+        assertThat(carrier.response().orders()).hasSize(3);
+        assertThat(carrier.response().expectedTotal()).isEqualByComparingTo("480000");
+        assertThat(pickup.response().orders()).hasSize(1);
+        assertThat(pickup.response().expectedTotal()).isEqualByComparingTo("90000");
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT delivery_method FROM og_compat.orders WHERE group_id = ?", String.class, pickup.response().groupId()))
+                .containsExactly("SELF_PICKUP");
+        assertThat(stock(pB_pickup)).containsEntry("quantity_held", 1);
     }
 
     @Test
@@ -335,6 +383,121 @@ class Pr1MultiItemCartCheckoutPostgresTest {
     }
 
     @Test
+    @DisplayName("3b. Seller changes price and return policy after the preview -> old confirmation refused, new one creates the order")
+    void changedAfterPreview_oldConfirmationRefused_newConfirmationCreatesOrder() {
+        Long pPrice = createActiveUc83Product(sellerA, "PR1 Reprice", new BigDecimal("100000"), 2, true, false, "SELF_PICKUP");
+        Long pPolicy = createActiveUc83Product(sellerA, "PR1 Repolicy", new BigDecimal("50000"), 2, true, false, "SELF_PICKUP");
+        List<GroupCheckoutPreviewItemRequest> seen = List.of(
+                new GroupCheckoutPreviewItemRequest(pPrice, 1, null, new BigDecimal("100000"), true),
+                new GroupCheckoutPreviewItemRequest(pPolicy, 1, null, new BigDecimal("50000"), true));
+        var before = groupCheckoutService.previewCheckout(buyerId, new GroupCheckoutPreviewRequest("SELF_PICKUP", null, null, 0L, seen));
+        assertThat(before.grandTotalPayable()).isEqualByComparingTo("150000");
+        long coinsBefore = coinBalance(buyerId);
+
+        publishRevision(pPrice, new BigDecimal("120000"), 2, true, false, "[\"SELF_PICKUP\"]");
+        publishRevision(pPolicy, new BigDecimal("50000"), 2, false, false, "[\"SELF_PICKUP\"]");
+
+        String oldKey = "PR1-STALE-" + UUID.randomUUID();
+        for (GroupCheckoutRequest stale : List.of(
+                staleRequest(oldKey, pPrice, new BigDecimal("100000"), true, pPolicy, new BigDecimal("50000"), false, "150000"),
+                staleRequest(oldKey, pPrice, new BigDecimal("120000"), true, pPolicy, new BigDecimal("50000"), true, "170000"))) {
+            assertThatThrownBy(() -> groupCheckoutService.executeCheckout(buyerId, stale))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasMessageContaining("xác nhận lại");
+        }
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM og_compat.checkout_groups WHERE command_key = ?", Integer.class, oldKey)).isZero();
+        assertThat(stock(pPrice)).containsEntry("quantity_held", 0);
+        assertThat(stock(pPolicy)).containsEntry("quantity_held", 0);
+        assertThat(coinBalance(buyerId)).isEqualTo(coinsBefore);
+
+        // The new preview names each changed item; confirming it creates the order on the new terms
+        var after = groupCheckoutService.previewCheckout(buyerId, new GroupCheckoutPreviewRequest("SELF_PICKUP", null, null, 0L, seen));
+        assertThat(after.requiresReconfirmation()).isTrue();
+        assertThat(after.issues()).extracting(ItemIssueDto::productId, ItemIssueDto::code)
+                .contains(org.assertj.core.groups.Tuple.tuple(pPrice, "PRICE_CHANGED"),
+                        org.assertj.core.groups.Tuple.tuple(pPolicy, "RETURN_POLICY_CHANGED"));
+        var created = groupCheckoutService.executeCheckout(buyerId, staleRequest("PR1-RECONF-" + UUID.randomUUID(),
+                pPrice, new BigDecimal("120000"), true, pPolicy, new BigDecimal("50000"), false,
+                after.grandTotalPayable().toPlainString()));
+        assertThat(created.response().expectedTotal()).isEqualByComparingTo("170000");
+        assertThat(created.response().orders()).hasSize(2)
+                .anySatisfy(o -> assertThat(o.returnAllowed()).isFalse());
+    }
+
+    private GroupCheckoutRequest staleRequest(String key, Long p1, BigDecimal price1, boolean ret1,
+                                              Long p2, BigDecimal price2, boolean ret2, String total) {
+        return new GroupCheckoutRequest(key, DEFAULT_ADDRESS, "SELF_PICKUP", null, "E_WALLET_MOCK", null, 0L,
+                List.of(new GroupCheckoutItemRequest(p1, 1, null, ret1, price1),
+                        new GroupCheckoutItemRequest(p2, 1, null, ret2, price2)),
+                null, new BigDecimal(total));
+    }
+
+    private long coinBalance(Long userId) {
+        return jdbcTemplate.queryForObject(
+                "SELECT coalesce(sum(points_delta), 0) FROM og_compat.reward_ledger WHERE user_id = ?", Long.class, userId);
+    }
+
+    @Test
+    @DisplayName("3c. Product-scoped voucher only discounts eligible lines, in any item order, and checks its minimum on them")
+    void productScopedVoucher_appliesToEligibleLinesOnly() {
+        Long eligible = createActiveUc83Product(sellerA, "PR1 Scoped Eligible", new BigDecimal("100000"), 2, true, false, "SELF_PICKUP");
+        Long other = createActiveUc83Product(sellerB, "PR1 Scoped Other", new BigDecimal("60000"), 2, true, false, "SELF_PICKUP");
+        String code = createOwnedFixedVoucher(buyerId, new BigDecimal("30000"), "ORDER_DISCOUNT",
+                "PRODUCTS", List.of(eligible), new BigDecimal("80000"));
+
+        for (List<Long> order : List.of(List.of(eligible, other), List.of(other, eligible))) {
+            var preview = groupCheckoutService.previewCheckout(buyerId, new GroupCheckoutPreviewRequest("SELF_PICKUP", null, code, 0L,
+                    order.stream().map(p -> new GroupCheckoutPreviewItemRequest(p, 1, null, null, null)).toList()));
+            assertThat(preview.voucherError()).isNull();
+            var group = preview.paymentGroups().getFirst();
+            assertThat(group.groupVoucherDiscount()).isEqualByComparingTo("30000");
+            assertThat(group.expectedTotal()).isEqualByComparingTo("130000");
+            assertThat(group.orders()).flatExtracting(PreviewOrderDto::items).allSatisfy(i ->
+                    assertThat(i.voucherAllocation()).isEqualByComparingTo(i.productId().equals(eligible) ? "30000" : "0"));
+        }
+
+        groupCheckoutService.setConfiguredMaxRedemptionPercentage("100");
+        groupCheckoutService.setConfiguredCanonicalPolicyCode("REWARD_CHECKOUT_STANDARD");
+        creditBuyerCoins(buyerId, 50000L);
+        try (var ignored = SimulatedPoApprovalTestFixture.openScope(groupCheckoutService)) {
+            var created = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                    "PR1-SCOPED-" + UUID.randomUUID(), DEFAULT_ADDRESS, "SELF_PICKUP", null, "E_WALLET_MOCK", code, 50000L,
+                    List.of(new GroupCheckoutItemRequest(other, 1, null), new GroupCheckoutItemRequest(eligible, 1, null)),
+                    null, new BigDecimal("80000")));
+            assertThat(created.response().groupVoucherDiscount()).isEqualByComparingTo("30000");
+            assertThat(created.response().coinsUsed()).isEqualTo(50000L);
+            assertThat(created.response().expectedTotal()).isEqualByComparingTo("80000");
+            var lines = jdbcTemplate.queryForList("""
+                    SELECT oi.product_id, oi.voucher_allocation, oi.points_allocation, oi.buyer_line_total
+                    FROM og_compat.order_items oi JOIN og_compat.orders o ON o.order_id = oi.order_id
+                    WHERE o.group_id = ?""", created.response().groupId());
+            assertThat(lines).hasSize(2).allSatisfy(l -> assertThat((BigDecimal) l.get("voucher_allocation"))
+                    .isEqualByComparingTo(((Number) l.get("product_id")).longValue() == eligible ? "30000" : "0"));
+            assertThat(lines.stream().map(l -> (BigDecimal) l.get("points_allocation")).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .isEqualByComparingTo("50000");
+            assertThat(lines.stream().map(l -> (BigDecimal) l.get("buyer_line_total")).reduce(BigDecimal.ZERO, BigDecimal::add))
+                    .isEqualByComparingTo("80000");
+        } finally {
+            groupCheckoutService.setConfiguredMaxRedemptionPercentage(null);
+            groupCheckoutService.setConfiguredCanonicalPolicyCode(null);
+        }
+
+        // Minimum is checked on the eligible lines (100k), not the whole cart (160k)
+        String highMin = createOwnedFixedVoucher(buyerId, new BigDecimal("30000"), "ORDER_DISCOUNT",
+                "PRODUCTS", List.of(eligible), new BigDecimal("120000"));
+        var belowMin = groupCheckoutService.previewCheckout(buyerId, new GroupCheckoutPreviewRequest("SELF_PICKUP", null, highMin, 0L,
+                List.of(new GroupCheckoutPreviewItemRequest(other, 1, null, null, null),
+                        new GroupCheckoutPreviewItemRequest(eligible, 1, null, null, null))));
+        assertThat(belowMin.voucherError()).isNotBlank();
+        assertThat(belowMin.paymentGroups().getFirst().groupVoucherDiscount()).isEqualByComparingTo("0");
+        assertThatThrownBy(() -> groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-MIN-" + UUID.randomUUID(), DEFAULT_ADDRESS, "SELF_PICKUP", null, "E_WALLET_MOCK", highMin, 0L,
+                List.of(new GroupCheckoutItemRequest(other, 1, null), new GroupCheckoutItemRequest(eligible, 1, null)))))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     @DisplayName("4. Voucher first then coins; 0-VND group confirms once and skips payment gateway")
     void voucherFirstThenCoins_zeroAmountGroupConfirmsOnceAndSkipsGateway() {
         Long p1 = createActiveUc83Product(sellerA, "PR1 Zero Item 1", new BigDecimal("100000"), 2, true, false, "SELF_PICKUP");
@@ -352,8 +515,26 @@ class Pr1MultiItemCartCheckoutPostgresTest {
                     List.of(new GroupCheckoutItemRequest(p1, 1, null), new GroupCheckoutItemRequest(p2, 1, null))
             );
 
+            long coinsBefore = coinBalance(buyerId);
+            // The server commits, the response is lost; after a reload the browser resends with the stored key
             var first = groupCheckoutService.executeCheckout(buyerId, req);
             var replay = groupCheckoutService.executeCheckout(buyerId, req);
+
+            assertThat(coinBalance(buyerId)).isEqualTo(coinsBefore - 100000L);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.checkout_groups WHERE command_key = ?", Integer.class, cmdKey)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM og_compat.inventory_reservations ir
+                    JOIN og_compat.order_items oi ON oi.order_item_id = ir.order_item_id
+                    JOIN og_compat.orders o ON o.order_id = oi.order_id WHERE o.group_id = ?""",
+                    Integer.class, first.response().groupId())).isEqualTo(2);
+            assertThat(replay.response().orders()).extracting(OrderResponse::orderId)
+                    .containsExactlyElementsOf(first.response().orders().stream().map(OrderResponse::orderId).toList());
+            // Changed content needs a new confirmation key
+            assertThatThrownBy(() -> groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                    cmdKey, DEFAULT_ADDRESS, "SELF_PICKUP", null, "VNPAY", voucherCode, 90000L, req.items())))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasMessageContaining("COMMAND_KEY_CONFLICT");
 
             assertThat(first.isIdempotentReplay()).isFalse();
             assertThat(replay.isIdempotentReplay()).isTrue();
@@ -389,15 +570,43 @@ class Pr1MultiItemCartCheckoutPostgresTest {
     }
 
     @Test
+    @DisplayName("4b. Voucher alone reaches 0 VND while the coin gate stays closed; confirmed once")
+    void voucherOnlyZeroAmountGroup_confirmsOnceWithoutCoins() {
+        Long p1 = createActiveUc83Product(sellerA, "PR1 Voucher Zero 1", new BigDecimal("40000"), 2, true, false, "SELF_PICKUP");
+        Long p2 = createActiveUc83Product(sellerB, "PR1 Voucher Zero 2", new BigDecimal("30000"), 2, true, false, "SELF_PICKUP");
+        String voucherCode = createOwnedFixedVoucher(buyerId, new BigDecimal("70000"), "ORDER_DISCOUNT");
+        GroupCheckoutRequest req = new GroupCheckoutRequest(
+                "PR1-VZERO-" + UUID.randomUUID(), DEFAULT_ADDRESS, "SELF_PICKUP", null, "VNPAY",
+                voucherCode, 0L,
+                List.of(new GroupCheckoutItemRequest(p1, 1, null), new GroupCheckoutItemRequest(p2, 1, null)));
+
+        var first = groupCheckoutService.executeCheckout(buyerId, req);
+        var replay = groupCheckoutService.executeCheckout(buyerId, req);
+
+        assertThat(replay.isIdempotentReplay()).isTrue();
+        assertThat(first.response().state()).isEqualTo(CheckoutGroupEntity.STATE_PAID);
+        assertThat(first.response().expectedTotal()).isEqualByComparingTo("0");
+        assertThat(first.response().coinsUsed()).isZero();
+        assertThat(first.response().orders()).hasSize(2)
+                .allSatisfy(o -> assertThat(o.status()).isEqualTo(OrderEntity.STATUS_PAID_HELD));
+        assertThat(stock(p1)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 1);
+    }
+
+    private java.util.Map<String, Object> stock(Long productId) {
+        return jdbcTemplate.queryForMap(
+                "SELECT quantity_held, quantity_available FROM og_compat.products WHERE product_id = ?", productId);
+    }
+
+    @Test
     @DisplayName("5 & 6. Paid group idempotent callback, failed retry, expired stock release, and single Buy-Now")
-    void paidGroupCallbacksFailedRetryExpiredReleaseAndBuyNowStillWorks() {
+    void paidGroupCallbacksFailedRetryExpiredReleaseAndBuyNowStillWorks() throws Exception {
         // Paid group with FAILED then SUCCESS then repeated SUCCESS
         Long p1 = createActiveUc83Product(sellerA, "PR1 Pay Item 1", new BigDecimal("120000"), 3, true, false, "CARRIER");
         Long p2 = createActiveUc83Product(sellerB, "PR1 Pay Item 2", new BigDecimal("80000"), 3, true, false, "CARRIER");
 
         String cmdKey = "PR1-PAY-" + UUID.randomUUID();
         var req = new GroupCheckoutRequest(
-                cmdKey, DEFAULT_ADDRESS, "CARRIER", "GHN", "VNPAY",
+                cmdKey, DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK",
                 null, 0L,
                 List.of(new GroupCheckoutItemRequest(p1, 1, null), new GroupCheckoutItemRequest(p2, 1, null))
         );
@@ -420,28 +629,94 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         var dup = groupPaymentService.processGroupMockPayment(buyerId, new GroupMockPaymentRequest(groupId, "SUCCESS"), "127.0.0.1");
         assertThat(dup.alreadyConfirmed()).isTrue();
 
-        // Expired group -> group EXPIRED, orders CANCELLED, reservations RELEASED
-        Long pExp = createActiveUc83Product(sellerA, "PR1 Expire Item", new BigDecimal("110000"), 2, true, false, "CARRIER");
-        var expCreated = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
-                "PR1-EXP-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "VNPAY",
-                null, 0L, List.of(new GroupCheckoutItemRequest(pExp, 1, null))
-        ));
-        var expired = groupPaymentService.processGroupMockPayment(buyerId, new GroupMockPaymentRequest(expCreated.response().groupId(), "EXPIRED"), "127.0.0.1");
-        assertThat(expired.groupState()).isEqualTo(CheckoutGroupEntity.STATE_EXPIRED);
-        assertThat(expired.orders()).allSatisfy(o -> assertThat(o.status()).isEqualTo(OrderEntity.STATUS_CANCELLED));
+        // HTTP: simulated payment is refused for another account, a VNPAY group, or when the environment disables it
+        Long pHttp = createActiveUc83Product(sellerA, "PR1 HTTP Item", new BigDecimal("70000"), 3, true, false, "CARRIER");
+        UUID mockGroup = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-HTTP-M-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "BANK_TRANSFER_MOCK",
+                null, 0L, List.of(new GroupCheckoutItemRequest(pHttp, 1, null)))).response().groupId();
+        UUID vnpGroup = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-HTTP-V-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "VNPAY",
+                null, 0L, List.of(new GroupCheckoutItemRequest(pHttp, 1, null)))).response().groupId();
 
-        Integer releasedRes = jdbcTemplate.queryForObject("""
-                SELECT count(*) FROM og_compat.inventory_reservations ir
+        mockPay(unverifiedBuyerId, mockGroup).andExpect(status().isForbidden());
+        mockPay(buyerId, vnpGroup).andExpect(status().isConflict());
+        Object paymentTarget = AopTestUtils.getTargetObject(groupPaymentService);
+        ReflectionTestUtils.setField(paymentTarget, "mockPaymentEnabled", false);
+        try {
+            mockPay(buyerId, mockGroup).andExpect(status().isForbidden());
+        } finally {
+            ReflectionTestUtils.setField(paymentTarget, "mockPaymentEnabled", true);
+        }
+        mockPay(buyerId, mockGroup).andExpect(status().isOk()).andExpect(jsonPath("$.groupState").value("PAID"));
+        assertThat(jdbcTemplate.queryForList("SELECT state FROM og_compat.checkout_groups WHERE group_id IN (?, ?) ORDER BY state",
+                String.class, mockGroup, vnpGroup)).containsExactly("PAID", "READY");
+
+        // Unpaid past the deadline -> the real expiry job cancels the order and returns the stock
+        Long pExp = createActiveUc83Product(sellerA, "PR1 Expire Item", new BigDecimal("110000"), 3, true, false, "CARRIER");
+        var expCreated = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-EXP-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK",
+                null, 0L, List.of(new GroupCheckoutItemRequest(pExp, 2, null))
+        ));
+        assertThat(stock(pExp)).containsEntry("quantity_held", 2).containsEntry("quantity_available", 1);
+
+        Object target = AopTestUtils.getTargetObject(orderManagementService);
+        Object realClock = ReflectionTestUtils.getField(target, "clock");
+        ReflectionTestUtils.setField(target, "clock", Clock.offset(Clock.systemUTC(), Duration.ofHours(2)));
+        try {
+            orderManagementService.expireOverdueOrders();
+            orderManagementService.expireOverdueOrders();
+        } finally {
+            ReflectionTestUtils.setField(target, "clock", realClock);
+        }
+
+        UUID expGroupId = expCreated.response().groupId();
+        assertThat(jdbcTemplate.queryForList(
+                "SELECT status FROM og_compat.orders WHERE group_id = ?", String.class, expGroupId))
+                .containsExactly(OrderEntity.STATUS_CANCELLED);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT ir.state FROM og_compat.inventory_reservations ir
                 JOIN og_compat.order_items oi ON oi.order_item_id = ir.order_item_id
                 JOIN og_compat.orders o ON o.order_id = oi.order_id
-                WHERE o.checkout_group_id = ? AND ir.state = 'RELEASED'
-                """, Integer.class, expCreated.response().groupId());
-        assertThat(releasedRes).isEqualTo(1);
+                WHERE o.group_id = ?
+                """, String.class, expGroupId)).containsExactly("RELEASED");
+        assertThat(stock(pExp)).containsEntry("quantity_held", 0).containsEntry("quantity_available", 3);
 
-        // Single-item Buy-Now still works
+        // Buyer cancelling one unpaid order releases that order's whole quantity, once
+        Long pCancel = createActiveUc83Product(sellerA, "PR1 Cancel Item", new BigDecimal("60000"), 3, true, false, "CARRIER");
+        var toCancel = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                "PR1-CXL-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK",
+                null, 0L, List.of(new GroupCheckoutItemRequest(pCancel, 2, null))
+        ));
+        Long cancelOrderId = toCancel.response().orders().getFirst().orderId();
+        orderManagementService.cancelBuyerOrder(buyerId, cancelOrderId, "Đổi ý");
+        orderManagementService.cancelBuyerOrder(buyerId, cancelOrderId, "Đổi ý");
+        assertThat(stock(pCancel)).containsEntry("quantity_held", 0).containsEntry("quantity_available", 3);
+
+        // Single-item Buy-Now still creates a real order and holds one unit
         Long pSingle = createActiveUc83Product(sellerA, "PR1 BuyNow Single", new BigDecimal("95000"), 2, true, false, "CARRIER");
         var singlePreview = checkoutService.getCheckoutPreview(buyerId, pSingle, null, null);
         assertThat(singlePreview.productId()).isEqualTo(pSingle);
+        Long addressId = address(buyerId, false);
+        address(sellerA, true);
+        var buyNow = checkoutService.executeBuyNow(buyerId, new com.oldbutgold.shop.modules.commerce.application.CheckoutDtos.BuyNowRequest(
+                pSingle, addressId, null, null, null, 0L, "PR1-BUYNOW-" + UUID.randomUUID(), null));
+        assertThat(buyNow.response().status()).isEqualTo(OrderEntity.STATUS_PAYMENT_PENDING);
+        assertThat(buyNow.response().totalAmount()).isEqualByComparingTo("125000");
+        assertThat(stock(pSingle)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 1);
+    }
+
+    private Long address(Long userId, boolean isDefault) {
+        return jdbcTemplate.queryForObject(
+                "INSERT INTO og_compat.addresses(user_id, recipient_name, phone_number, province, district, ward, detail_address, is_default, ghn_province_id, ghn_district_id, ghn_ward_code) "
+                        + "VALUES (?, 'Nguyen Van Mua', '0901234567', 'TP Ho Chi Minh', 'Quan 1', 'Phuong Ben Nghe', '123 Le Loi', ?, 201, 1442, '20101') RETURNING address_id",
+                Long.class, userId, isDefault);
+    }
+
+    private org.springframework.test.web.servlet.ResultActions mockPay(Long userId, UUID groupId) throws Exception {
+        return mockMvc.perform(post("/api/v1/payments/group-mock-process")
+                .with(jwt().jwt(t -> t.subject(String.valueOf(userId))).authorities(new SimpleGrantedAuthority("ROLE_BUYER")))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"groupId\":\"" + groupId + "\",\"outcome\":\"SUCCESS\"}"));
     }
 }
 

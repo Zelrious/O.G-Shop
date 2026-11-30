@@ -1,9 +1,17 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { CartProvider } from '../../../shared/context';
 import { GroupCheckoutView } from './GroupCheckoutView';
 import { checkoutApi, GroupCheckoutPreviewResponse, GroupCheckoutResponse } from '../checkoutApi';
+
+vi.mock('../../profile/profileApi', () => ({
+  profileApi: {
+    getAddresses: vi.fn().mockResolvedValue([
+      { id: 1, recipientName: 'Người Nhận', phoneNumber: '0900000000', province: 'HCM', district: 'Q1', ward: 'P1', detailAddress: '1 Đường A', isDefault: true, createdAt: '' },
+    ]),
+  },
+}));
 
 vi.mock('../checkoutApi', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../checkoutApi')>();
@@ -185,6 +193,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(submitBtn).not.toBeDisabled();
 
+    await screen.findByDisplayValue('Người Nhận');
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -192,8 +201,111 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     });
 
     // Verify ONLY 101 & 102 were removed from cart, while unselected 999 remains
-    const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
-    expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    // The cart is persisted in an effect, so wait for the write
+    await waitFor(() => {
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    });
+  });
+
+
+  const cartItem = (productId: number) => ({
+    productId, title: `Món ${productId}`, price: 100000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString(),
+  });
+
+  const singleItemPreview: GroupCheckoutPreviewResponse = {
+    canCheckout: true, requiresReconfirmation: false, buyerEkycVerified: true, buyerCoinBalance: 0,
+    maxRedeemableCoins: 0, coinRedemptionEnabled: false, coinsAdjusted: false, grandTotalPayable: 130000, issues: [],
+    paymentGroups: [{
+      groupIndex: 1, deliveryMethod: 'CARRIER', carrier: 'GHN', compatibleWithSelectedDelivery: true, requiresQuickAuth: false,
+      groupSubtotal: 100000, groupShippingFee: 30000, groupVoucherDiscount: 0, groupShippingDiscount: 0,
+      groupPointsDiscount: 0, coinsUsed: 0, expectedTotal: 130000, zeroAmount: false,
+      orders: [{
+        sellerId: 10, sellerName: 'Shop A', returnAllowed: true, deliveryMethod: 'CARRIER', carrier: 'GHN',
+        subtotal: 100000, shippingFee: 30000, voucherDiscountAmount: 0, shippingDiscountAmount: 0,
+        pointsDiscountAmount: 0, pointsShippingDiscountAmount: 0, totalAmount: 130000,
+        items: [{
+          productId: 101, productTitle: 'Món 101', sellerId: 10, sellerName: 'Shop A', quantity: 1, availableQuantity: 1,
+          listedPrice: 100000, agreedPrice: 100000, priceSource: 'LIST_PRICE', lineSubtotal: 100000,
+          voucherAllocation: 0, pointsAllocation: 0, buyerLineTotal: 100000, returnAllowed: true,
+          requiresBuyerEkyc: false, deliveryOptions: ['CARRIER'],
+        }],
+      }],
+    }],
+  };
+
+  const renderView = (cartSelection?: Array<{ productId: number; quantity: number }>) =>
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/checkout', search: '?mode=cart', state: cartSelection ? { cartSelection } : null }]}>
+        <CartProvider>
+          <Routes>
+            <Route path="/checkout" element={<GroupCheckoutView />} />
+            <Route path="/checkout/payment" element={<div data-testid="payment-route" />} />
+          </Routes>
+        </CartProvider>
+      </MemoryRouter>
+    );
+
+  it('does not bring back already-ordered or unselected items after a reload', async () => {
+    // 101 was ordered (gone from the cart) but is still in the browser history state
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(999)]));
+    sessionStorage.setItem('og_cart_checkout_selection', '[]');
+
+    renderView([{ productId: 101, quantity: 1 }]);
+
+    expect(await screen.findByText('Chưa có sản phẩm nào được chọn từ giỏ hàng')).toBeInTheDocument();
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+  });
+
+  it('sends what the Buyer confirmed, reloads the preview on refusal and reuses the command key after a reload', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValue(new Error('Giá hoặc ưu đãi đã thay đổi'));
+
+    const first = renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Giá hoặc ưu đãi đã thay đổi');
+    expect(checkoutApi.previewGroupCheckout).toHaveBeenCalledTimes(2);
+    first.unmount();
+
+    renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2));
+
+    const [[a], [b]] = vi.mocked(checkoutApi.groupCheckout).mock.calls;
+    expect(a.expectedTotal).toBe(130000);
+    expect(a.items).toEqual([{ productId: 101, quantity: 1, expectedReturnAllowed: true, expectedUnitPrice: 100000 }]);
+    expect(b.commandKey).toBe(a.commandKey);
+
+    // After the price changed and the Buyer confirmed the new total, a new key is used
+    const repriced = structuredClone(singleItemPreview);
+    repriced.paymentGroups[0].expectedTotal = 140000;
+    repriced.paymentGroups[0].orders[0].items[0].agreedPrice = 110000;
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(repriced);
+    cleanup();
+    renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(3));
+    const c = vi.mocked(checkoutApi.groupCheckout).mock.calls[2][0];
+    expect(c.expectedTotal).toBe(140000);
+    expect(c.commandKey).not.toBe(a.commandKey);
+  });
+
+  it('opens the existing payment route for a group that still has money to pay', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+    vi.mocked(checkoutApi.groupCheckout).mockResolvedValue({
+      groupId: 'g-paid', buyerId: 1, commandKey: 'k', state: 'READY', expectedTotal: 130000, groupSubtotal: 100000,
+      groupShippingFee: 30000, groupVoucherDiscount: 0, groupPointsDiscount: 0, coinsUsed: 0,
+      orders: [{ orderId: 9, sellerId: 10, totalAmount: 130000, status: 'PAYMENT_PENDING', items: [] }],
+    });
+    renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
   });
 });
-

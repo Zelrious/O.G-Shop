@@ -68,7 +68,6 @@ public class GroupCheckoutService {
     // GAP-1 / DEC-10.7A: PO Approval Gate for Coin Redemption Cap.
     // Default is false (PO decision on max_redemption_percentage is currently OPEN).
     // DevOps configuration alone CANNOT open Coin checkout while this gate is closed.
-    @Value("${app.reward.cap-po-approved:false}")
     private boolean capPoApproved = false;
 
     public GroupCheckoutService(ProductRepository productRepository,
@@ -475,19 +474,27 @@ public class GroupCheckoutService {
             // Apply voucher & coins to primary group (groupIndex == 1)
             BigDecimal groupVoucherDiscount = BigDecimal.ZERO;
             BigDecimal groupShippingDiscount = BigDecimal.ZERO;
+            VoucherDtos.Campaign resolvedCampaign = null;
             if (groupIndex == 1 && voucherCode != null && voucherService != null && !groupItems.isEmpty()) {
                 try {
-                    PreviewCandidate primary = groupItems.getFirst();
-                    VoucherDtos.Grant grant = voucherService.resolve(buyerId, voucherCode, primary.product().getId(), groupSubtotal, false);
-                    VoucherDtos.Campaign campaign = grant.campaign();
-                    if ("SHIPPING_DISCOUNT".equalsIgnoreCase(campaign.voucherType())) {
-                        groupShippingDiscount = calculateVoucherDiscount(campaign, groupShippingFee);
+                    Map<Long, BigDecimal> lines = new LinkedHashMap<>();
+                    groupItems.forEach(c -> lines.merge(c.product().getId(), c.lineSubtotal(), BigDecimal::add));
+                    resolvedCampaign = voucherService.resolve(buyerId, voucherCode, lines, false).campaign();
+                    if ("SHIPPING_DISCOUNT".equalsIgnoreCase(resolvedCampaign.voucherType())) {
+                        groupShippingDiscount = calculateVoucherDiscount(resolvedCampaign, groupShippingFee);
                     } else {
-                        groupVoucherDiscount = calculateVoucherDiscount(campaign, groupSubtotal);
+                        groupVoucherDiscount = calculateVoucherDiscount(resolvedCampaign, VoucherService.eligibleSubtotal(resolvedCampaign, lines));
                     }
                 } catch (RuntimeException ex) {
                     voucherError = ex.getMessage() != null ? ex.getMessage() : "Mã voucher không hợp lệ hoặc không áp dụng được.";
                 }
+            }
+            final VoucherDtos.Campaign voucherScope = resolvedCampaign;
+            Map<PartitionKey, BigDecimal> orderEligible = new LinkedHashMap<>();
+            for (PartitionKey key : partitionKeys) {
+                orderEligible.put(key, partitions.get(key).stream()
+                        .filter(c -> voucherCovers(voucherScope, c.product().getId()))
+                        .map(PreviewCandidate::lineSubtotal).reduce(BigDecimal.ZERO, BigDecimal::add));
             }
 
             BigDecimal remainingGoodsAfterVoucher = groupSubtotal.subtract(groupVoucherDiscount).max(BigDecimal.ZERO);
@@ -522,7 +529,7 @@ public class GroupCheckoutService {
                 }
             }
 
-            Map<PartitionKey, BigDecimal> orderVoucherDiscounts = allocateLargestRemainder(groupVoucherDiscount, partitionKeys, orderSubtotals, orderSubtotals);
+            Map<PartitionKey, BigDecimal> orderVoucherDiscounts = allocateLargestRemainder(groupVoucherDiscount, partitionKeys, orderEligible, orderEligible);
             Map<PartitionKey, BigDecimal> orderShippingDiscounts = allocateLargestRemainder(groupShippingDiscount, partitionKeys, partitionShippingFees, partitionShippingFees);
             Map<PartitionKey, BigDecimal> orderGoodsAfterVoucher = new LinkedHashMap<>();
             Map<PartitionKey, BigDecimal> orderShippingAfterVoucher = new LinkedHashMap<>();
@@ -546,11 +553,13 @@ public class GroupCheckoutService {
 
                 List<Integer> idxs = new ArrayList<>();
                 Map<Integer, BigDecimal> itemSubs = new LinkedHashMap<>();
+                Map<Integer, BigDecimal> itemEligible = new LinkedHashMap<>();
                 for (int i = 0; i < partItems.size(); i++) {
                     idxs.add(i);
                     itemSubs.put(i, partItems.get(i).lineSubtotal());
+                    itemEligible.put(i, voucherCovers(voucherScope, partItems.get(i).product().getId()) ? partItems.get(i).lineSubtotal() : BigDecimal.ZERO);
                 }
-                Map<Integer, BigDecimal> itemVouchers = allocateLargestRemainder(oVoucher, idxs, itemSubs, itemSubs);
+                Map<Integer, BigDecimal> itemVouchers = allocateLargestRemainder(oVoucher, idxs, itemEligible, itemEligible);
                 Map<Integer, BigDecimal> itemAfterV = new LinkedHashMap<>();
                 for (int i = 0; i < partItems.size(); i++) {
                     itemAfterV.put(i, itemSubs.get(i).subtract(itemVouchers.get(i)));
@@ -756,6 +765,10 @@ public class GroupCheckoutService {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Chính sách đổi trả của bản sửa đổi không khớp với sản phẩm.");
             }
 
+            if (itemReq.expectedReturnAllowed() != null && itemReq.expectedReturnAllowed() != revision.isReturnAllowed()) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Chính sách trả hàng của sản phẩm \"" + product.getTitle() + "\" đã thay đổi. Vui lòng xem lại và xác nhận lại.");
+            }
+
             // Check delivery options
             String options = revision.getDeliveryOptions();
             if (options != null && !options.isBlank() && !options.contains(deliveryMethod)) {
@@ -769,6 +782,11 @@ public class GroupCheckoutService {
                 var agreement = negotiatedCheckoutFacade.bind(buyerId, product.getId(), itemReq.acceptedOfferId(), requestDigest);
                 agreedPrice = agreement.price();
                 priceSource = "NEGOTIATED_OFFER";
+            }
+            if (itemReq.expectedUnitPrice() != null && itemReq.expectedUnitPrice().compareTo(agreedPrice) != 0) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Giá sản phẩm \"" + product.getTitle() + "\" đã đổi từ "
+                        + itemReq.expectedUnitPrice().stripTrailingZeros().toPlainString() + "đ sang "
+                        + agreedPrice.stripTrailingZeros().toPlainString() + "đ. Vui lòng xem lại và xác nhận lại.");
             }
 
             BigDecimal lineSubtotal = agreedPrice.multiply(BigDecimal.valueOf(itemReq.quantity()));
@@ -841,19 +859,22 @@ public class GroupCheckoutService {
         if (request.voucherCode() != null && !request.voucherCode().isBlank() && voucherService != null) {
             ValidatedItem primaryItem = validatedItems.getFirst();
             voucherService.lockCheckout(buyerId, primaryItem.product().getSellerId());
-            ownedVoucherGrant = voucherService.resolve(
-                    buyerId,
-                    request.voucherCode().trim(),
-                    primaryItem.product().getId(),
-                    groupSubtotal,
-                    true
-            );
+            Map<Long, BigDecimal> lines = new LinkedHashMap<>();
+            validatedItems.forEach(v -> lines.merge(v.product().getId(), v.lineSubtotal(), BigDecimal::add));
+            ownedVoucherGrant = voucherService.resolve(buyerId, request.voucherCode().trim(), lines, true);
             VoucherDtos.Campaign campaign = ownedVoucherGrant.campaign();
             if ("SHIPPING_DISCOUNT".equalsIgnoreCase(campaign.voucherType())) {
                 groupShippingDiscount = calculateVoucherDiscount(campaign, groupShippingFee);
             } else {
-                groupVoucherDiscount = calculateVoucherDiscount(campaign, groupSubtotal);
+                groupVoucherDiscount = calculateVoucherDiscount(campaign, VoucherService.eligibleSubtotal(campaign, lines));
             }
+        }
+        final VoucherDtos.Campaign voucherScope = ownedVoucherGrant == null ? null : ownedVoucherGrant.campaign();
+        Map<PartitionKey, BigDecimal> orderEligible = new LinkedHashMap<>();
+        for (PartitionKey key : partitionKeys) {
+            orderEligible.put(key, partitions.get(key).stream()
+                    .filter(v -> voucherCovers(voucherScope, v.product().getId()))
+                    .map(ValidatedItem::lineSubtotal).reduce(BigDecimal.ZERO, BigDecimal::add));
         }
 
         // 5. Coin redemption calculation (DEC-10.7A fail-closed; Voucher-first priority; auto-clamp excess coins so user never loses coins)
@@ -924,8 +945,8 @@ public class GroupCheckoutService {
         Map<PartitionKey, BigDecimal> orderVoucherDiscounts = allocateLargestRemainder(
                 groupVoucherDiscount,
                 partitionKeys,
-                orderSubtotals,
-                orderSubtotals
+                orderEligible,
+                orderEligible
         );
 
         Map<PartitionKey, BigDecimal> orderShippingDiscounts = allocateLargestRemainder(
@@ -964,6 +985,10 @@ public class GroupCheckoutService {
                 .subtract(groupVoucherDiscount)
                 .subtract(groupShippingDiscount)
                 .subtract(groupPointsDiscount);
+        if (request.expectedTotal() != null && request.expectedTotal().compareTo(expectedTotal) != 0) {
+            // Thrown before anything is saved: no order, no stock hold, no coin or voucher use.
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Giá hoặc ưu đãi đã thay đổi so với số bạn xác nhận. Vui lòng xem lại và xác nhận lại.");
+        }
 
         CheckoutGroupEntity group = new CheckoutGroupEntity(
                 groupId,
@@ -1050,16 +1075,19 @@ public class GroupCheckoutService {
             // Item-level Largest Remainder allocation
             List<Integer> itemIndices = new ArrayList<>();
             Map<Integer, BigDecimal> itemSubtotals = new LinkedHashMap<>();
+            Map<Integer, BigDecimal> itemEligible = new LinkedHashMap<>();
             for (int i = 0; i < itemsInPartition.size(); i++) {
                 itemIndices.add(i);
                 itemSubtotals.put(i, itemsInPartition.get(i).lineSubtotal());
+                itemEligible.put(i, voucherCovers(voucherScope, itemsInPartition.get(i).product().getId())
+                        ? itemsInPartition.get(i).lineSubtotal() : BigDecimal.ZERO);
             }
 
             Map<Integer, BigDecimal> itemVoucherAllocations = allocateLargestRemainder(
                     orderVoucher,
                     itemIndices,
-                    itemSubtotals,
-                    itemSubtotals
+                    itemEligible,
+                    itemEligible
             );
 
             Map<Integer, BigDecimal> itemGoodsAfterVoucher = new LinkedHashMap<>();
@@ -1349,6 +1377,10 @@ public class GroupCheckoutService {
         return discount.min(capped).max(BigDecimal.ZERO);
     }
 
+    private static boolean voucherCovers(VoucherDtos.Campaign campaign, long productId) {
+        return campaign == null || VoucherService.covers(campaign, productId);
+    }
+
     private <K> Map<K, BigDecimal> allocateLargestRemainder(
             BigDecimal totalAmountToAllocate,
             List<K> keys,
@@ -1516,6 +1548,7 @@ public class GroupCheckoutService {
                     .append(request.shippingAddress().ward()).append(",")
                     .append(request.shippingAddress().detailAddress()).append(";");
             sb.append("coins:").append(request.coinsRequested()).append(";");
+            sb.append("voucher:").append(request.voucherCode()).append(";");
             if (request.items() != null) {
                 for (GroupCheckoutItemRequest item : request.items()) {
                     sb.append("item:").append(item.productId()).append(":").append(item.quantity())

@@ -26,8 +26,14 @@ public class GroupCheckoutDtos {
     public record GroupCheckoutItemRequest(
             @NotNull Long productId,
             @Min(1) int quantity,
-            Long acceptedOfferId
-    ) {}
+            Long acceptedOfferId,
+            Boolean expectedReturnAllowed,
+            BigDecimal expectedUnitPrice
+    ) {
+        public GroupCheckoutItemRequest(Long productId, int quantity, Long acceptedOfferId) {
+            this(productId, quantity, acceptedOfferId, null, null);
+        }
+    }
 
     public record GroupCheckoutRequest(
             @NotBlank String commandKey,
@@ -38,8 +44,24 @@ public class GroupCheckoutDtos {
             String voucherCode,
             Long coinsRequested,
             @NotEmpty List<@Valid GroupCheckoutItemRequest> items,
-            UUID quickAuthResultId
+            UUID quickAuthResultId,
+            // Total the Buyer confirmed on screen; when present the order is refused if it no longer matches (UC24 6a).
+            BigDecimal expectedTotal
     ) {
+        public GroupCheckoutRequest(
+                String commandKey,
+                ShippingAddressDto shippingAddress,
+                String deliveryMethod,
+                String carrier,
+                String paymentMethod,
+                String voucherCode,
+                Long coinsRequested,
+                List<GroupCheckoutItemRequest> items,
+                UUID quickAuthResultId
+        ) {
+            this(commandKey, shippingAddress, deliveryMethod, carrier, paymentMethod, voucherCode, coinsRequested, items, quickAuthResultId, null);
+        }
+
         public GroupCheckoutRequest(
                 String commandKey,
                 ShippingAddressDto shippingAddress,

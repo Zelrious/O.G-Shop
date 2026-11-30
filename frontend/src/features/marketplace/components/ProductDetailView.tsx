@@ -129,6 +129,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
         sellerId: product.seller.sellerId,
         sellerName: product.seller.displayName,
         location: product.location,
+        returnAllowed: product.returnAllowed ?? undefined,
+        maxQuantity: product.quantityAvailable ?? undefined,
       });
       setCartSuccessMsg(result.message);
       setTimeout(() => setCartSuccessMsg(null), 4000);
