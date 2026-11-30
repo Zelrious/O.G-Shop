@@ -6,7 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -15,13 +14,13 @@ import org.springframework.stereotype.Component;
  * and overdue delivered orders seller disbursement (Task 3.3 / UC71).
  */
 @Component
-@ConditionalOnProperty(name = "app.scheduling.return-reconciliation.enabled", havingValue = "true", matchIfMissing = true)
 public class ReturnReconciliationScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(ReturnReconciliationScheduler.class);
 
     private final ReturnCaseService returnCaseService;
     private final OrderManagementService orderManagementService;
+    private final boolean returnReconciliationEnabled;
     private final boolean overdueDisbursementEnabled;
     private final boolean overdueReturnPickupEnabled;
 
@@ -29,11 +28,13 @@ public class ReturnReconciliationScheduler {
     public ReturnReconciliationScheduler(
             ReturnCaseService returnCaseService,
             OrderManagementService orderManagementService,
+            @Value("${app.scheduling.return-reconciliation.enabled:false}") boolean returnReconciliationEnabled,
             @Value("${app.scheduling.overdue-delivery-disbursement.enabled:false}") boolean overdueDisbursementEnabled,
             @Value("${app.scheduling.overdue-return-pickup.enabled:false}") boolean overdueReturnPickupEnabled
     ) {
         this.returnCaseService = returnCaseService;
         this.orderManagementService = orderManagementService;
+        this.returnReconciliationEnabled = returnReconciliationEnabled;
         this.overdueDisbursementEnabled = overdueDisbursementEnabled;
         this.overdueReturnPickupEnabled = overdueReturnPickupEnabled;
     }
@@ -41,16 +42,25 @@ public class ReturnReconciliationScheduler {
     public ReturnReconciliationScheduler(
             ReturnCaseService returnCaseService,
             OrderManagementService orderManagementService,
+            boolean overdueDisbursementEnabled,
+            boolean overdueReturnPickupEnabled
+    ) {
+        this(returnCaseService, orderManagementService, true, overdueDisbursementEnabled, overdueReturnPickupEnabled);
+    }
+
+    public ReturnReconciliationScheduler(
+            ReturnCaseService returnCaseService,
+            OrderManagementService orderManagementService,
             boolean overdueDisbursementEnabled
     ) {
-        this(returnCaseService, orderManagementService, overdueDisbursementEnabled, false);
+        this(returnCaseService, orderManagementService, true, overdueDisbursementEnabled, false);
     }
 
     public ReturnReconciliationScheduler(
             ReturnCaseService returnCaseService,
             OrderManagementService orderManagementService
     ) {
-        this(returnCaseService, orderManagementService, true, false);
+        this(returnCaseService, orderManagementService, true, true, false);
     }
 
     @Scheduled(
@@ -58,6 +68,10 @@ public class ReturnReconciliationScheduler {
             initialDelayString = "${app.scheduling.return-reconciliation.initial-delay-ms:60000}"
     )
     public void reconcileOverdueReturnResponses() {
+        if (!returnReconciliationEnabled) {
+            log.debug("Return reconciliation scheduler is disabled by feature toggle.");
+            return;
+        }
         try {
             ReturnCaseDtos.TimeoutBatchResult result = returnCaseService.reconcileOverdueReturnResponses();
             if (result != null && result.totalScanned() > 0) {
@@ -78,6 +92,10 @@ public class ReturnReconciliationScheduler {
             initialDelayString = "${app.scheduling.ktv-sla-escalation.initial-delay-ms:60000}"
     )
     public void reconcileKtvOverdueSla() {
+        if (!returnReconciliationEnabled) {
+            log.debug("KTV SLA escalation scheduler is disabled by feature toggle.");
+            return;
+        }
         try {
             ReturnCaseDtos.EscalationBatchResult result = returnCaseService.reconcileKtvOverdueSla();
             if (result != null && result.totalScanned() > 0) {

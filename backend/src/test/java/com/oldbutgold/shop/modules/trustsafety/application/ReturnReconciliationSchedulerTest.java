@@ -116,5 +116,25 @@ class ReturnReconciliationSchedulerTest {
 
         verify(orderManagementService).reconcileOverdueDeliveries();
     }
+
+    @Test
+    @DisplayName("Row 65: Overdue disbursement can be enabled independently while return reconciliation is disabled")
+    void overdueDisbursementEnabledIndependentlyOfReturnReconciliation() {
+        ReturnReconciliationScheduler isolatedScheduler = new ReturnReconciliationScheduler(
+                returnCaseService, orderManagementService, false, true, false
+        );
+        OrderManagementDtos.OverdueDeliveryBatchResult batchResult = new OrderManagementDtos.OverdueDeliveryBatchResult(
+                1, List.of(301L), List.of(), List.of()
+        );
+        when(orderManagementService.reconcileOverdueDeliveries()).thenReturn(batchResult);
+
+        isolatedScheduler.reconcileOverdueReturnResponses();
+        isolatedScheduler.reconcileKtvOverdueSla();
+        isolatedScheduler.reconcileOverdueDeliveries();
+
+        verify(returnCaseService, never()).reconcileOverdueReturnResponses();
+        verify(returnCaseService, never()).reconcileKtvOverdueSla();
+        verify(orderManagementService).reconcileOverdueDeliveries();
+    }
 }
 

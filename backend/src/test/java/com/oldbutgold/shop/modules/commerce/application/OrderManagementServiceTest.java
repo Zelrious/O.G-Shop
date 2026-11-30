@@ -922,6 +922,8 @@ class OrderManagementServiceTest {
                 .thenReturn(false);
         when(jdbcTemplate.queryForObject(contains("case_decisions"), eq(Boolean.class), eq(1L)))
                 .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("settlement_operations"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
         when(paymentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
         var response = service.disburseSellerFunds(1L);
@@ -952,6 +954,8 @@ class OrderManagementServiceTest {
                 .thenReturn(false);
         when(jdbcTemplate.queryForObject(contains("case_decisions"), eq(Boolean.class), eq(1L)))
                 .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("settlement_operations"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
         when(paymentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
         var response = service.disburseSellerFunds(1L);
@@ -980,6 +984,8 @@ class OrderManagementServiceTest {
                 .thenReturn(false);
         when(jdbcTemplate.queryForObject(contains("case_decisions"), eq(Boolean.class), eq(1L)))
                 .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("settlement_operations"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
         when(paymentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
         var response = service.disburseSellerFunds(1L);
@@ -1007,6 +1013,8 @@ class OrderManagementServiceTest {
         when(jdbcTemplate.queryForObject(contains("money_holds"), eq(Boolean.class), eq(1L)))
                 .thenReturn(false);
         when(jdbcTemplate.queryForObject(contains("case_decisions"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("settlement_operations"), eq(Boolean.class), eq(1L)))
                 .thenReturn(false);
         when(paymentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(payment));
 
@@ -1068,6 +1076,74 @@ class OrderManagementServiceTest {
         verify(paymentRepository, never()).save(any());
         verify(orderRepository, never()).save(any());
         verify(jdbcTemplate, never()).update(contains("INSERT INTO settlement_operations"), any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void disburseSellerFunds_blockingCaseQueryThrowsDataAccessException_failsClosed() throws Exception {
+        setField(order, "workflowModel", "UC83");
+        order.markPaidHeld(now);
+        order.confirmBySeller(now);
+        order.markShipped(now);
+        order.markDelivered(now);
+        setField(order, "validDeliveredAt", now.minus(Duration.ofHours(72)));
+
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(jdbcTemplate.queryForObject(eq("SELECT og_order_has_blocking_case(?)"), eq(Boolean.class), eq(1L)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("DB read error on blocking case"));
+
+        assertThatThrownBy(() -> service.disburseSellerFunds(1L))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+
+        verify(orderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
+    }
+
+    @Test
+    void disburseSellerFunds_moneyHoldsQueryThrowsDataAccessException_failsClosed() throws Exception {
+        setField(order, "workflowModel", "UC83");
+        order.markPaidHeld(now);
+        order.confirmBySeller(now);
+        order.markShipped(now);
+        order.markDelivered(now);
+        setField(order, "validDeliveredAt", now.minus(Duration.ofHours(72)));
+
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(jdbcTemplate.queryForObject(eq("SELECT og_order_has_blocking_case(?)"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("money_holds"), eq(Boolean.class), eq(1L)))
+                .thenThrow(new org.springframework.dao.DataAccessResourceFailureException("DB read error on money_holds"));
+
+        assertThatThrownBy(() -> service.disburseSellerFunds(1L))
+                .isInstanceOf(org.springframework.dao.DataAccessException.class);
+
+        verify(orderRepository, never()).save(any());
+        verify(paymentRepository, never()).save(any());
+    }
+
+    @Test
+    void disburseSellerFunds_nonCompletionSettlementExists_blocksDisbursement() throws Exception {
+        setField(order, "workflowModel", "UC83");
+        order.markPaidHeld(now);
+        order.confirmBySeller(now);
+        order.markShipped(now);
+        order.markDelivered(now);
+        setField(order, "validDeliveredAt", now.minus(Duration.ofHours(72)));
+
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(jdbcTemplate.queryForObject(eq("SELECT og_order_has_blocking_case(?)"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("money_holds"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("case_decisions"), eq(Boolean.class), eq(1L)))
+                .thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("settlement_operations"), eq(Boolean.class), eq(1L)))
+                .thenReturn(true);
+
+        assertThatThrownBy(() -> service.disburseSellerFunds(1L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("kết quả tài chính");
+
+        verify(orderRepository, never()).save(any());
     }
 
     @Test
