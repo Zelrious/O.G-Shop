@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -33,12 +34,14 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 @SpringBootTest
 @ActiveProfiles("test")
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @TestPropertySource(properties = {
         "app.scheduling.overdue-delivery-disbursement.enabled=true",
         "app.scheduling.overdue-delivery-disbursement.initial-delay-ms=150",
         "app.scheduling.overdue-delivery-disbursement.fixed-delay-ms=250",
         "app.scheduling.return-reconciliation.enabled=false",
-        "app.scheduling.overdue-return-pickup.enabled=false"
+        "app.scheduling.overdue-return-pickup.enabled=false",
+        "app.scheduling.seller-kpi-monthly.enabled=false"
 })
 @EnabledIfEnvironmentVariable(named = "OGSHOP_TEST_DB_URL", matches = ".+")
 @DisplayName("Row 65 Live Self-Triggered Scheduler Verification on PostgreSQL")
