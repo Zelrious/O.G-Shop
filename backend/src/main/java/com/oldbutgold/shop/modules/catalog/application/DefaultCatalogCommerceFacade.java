@@ -101,11 +101,7 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
 
         if (product != null) {
             if ("UC83".equals(product.getWorkflowModel())) {
-                if (product.getQuantityHeld() > 0) {
-                    product.setQuantityHeld(product.getQuantityHeld() - 1);
-                    product.touch(now);
-                    productRepository.save(product);
-                }
+                productRepository.releaseUc83Reservations(productId, orderId);
                 return;
             }
             product.releaseReservation(orderId, now);

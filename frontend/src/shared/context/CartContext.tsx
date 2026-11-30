@@ -4,6 +4,9 @@ export interface CartItem {
   productId: number;
   title: string;
   price: number;
+  quantity?: number;
+  maxQuantity?: number;
+  returnAllowed?: boolean;
   thumbnailUrl?: string | null;
   condition: string;
   sellerId?: number;
@@ -17,7 +20,9 @@ interface CartContextValue {
   totalCount: number;
   totalAmount: number;
   addToCart: (item: Omit<CartItem, 'addedAt'>) => { success: boolean; message: string };
+  updateQuantity: (productId: number, quantity: number) => void;
   removeFromCart: (productId: number) => void;
+  removeItems: (productIds: number[]) => void;
   clearCart: () => void;
   isInCart: (productId: number) => boolean;
 }
@@ -57,8 +62,10 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    const qty = Math.max(1, Math.floor(item.quantity ?? 1));
     const newItem: CartItem = {
       ...item,
+      quantity: qty,
       addedAt: new Date().toISOString(),
     };
 
@@ -69,8 +76,25 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   };
 
+  const updateQuantity = (productId: number, quantity: number) => {
+    const safeQty = Math.max(1, Math.floor(quantity));
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.productId !== productId) return item;
+        const clamped = item.maxQuantity && item.maxQuantity > 0 ? Math.min(safeQty, item.maxQuantity) : safeQty;
+        return { ...item, quantity: clamped };
+      })
+    );
+  };
+
   const removeFromCart = (productId: number) => {
     setItems((prev) => prev.filter((item) => item.productId !== productId));
+  };
+
+  const removeItems = (productIds: number[]) => {
+    if (!productIds || productIds.length === 0) return;
+    const toRemove = new Set(productIds);
+    setItems((prev) => prev.filter((item) => !toRemove.has(item.productId)));
   };
 
   const clearCart = () => {
@@ -78,7 +102,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const totalCount = items.length;
-  const totalAmount = items.reduce((sum, item) => sum + (item.price || 0), 0);
+  const totalAmount = items.reduce((sum, item) => sum + (item.price || 0) * Math.max(1, item.quantity ?? 1), 0);
 
   return (
     <CartContext.Provider
@@ -87,7 +111,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         totalCount,
         totalAmount,
         addToCart,
+        updateQuantity,
         removeFromCart,
+        removeItems,
         clearCart,
         isInCart,
       }}
@@ -107,7 +133,9 @@ export const useCart = (): CartContextValue => {
       totalCount: 0,
       totalAmount: 0,
       addToCart: () => ({ success: false, message: 'CartProvider missing' }),
+      updateQuantity: () => {},
       removeFromCart: () => {},
+      removeItems: () => {},
       clearCart: () => {},
       isInCart: () => false,
     };

@@ -51,6 +51,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
@@ -213,7 +214,7 @@ class GroupCheckoutPackage2UnitTest {
                 UUID.randomUUID(), 1L, "Buyer A", "AVAILABLE",
                 now.minusSeconds(60), now.plusSeconds(3600), shipCampaign
         );
-        when(voucherService.resolve(eq(1L), eq("FREESHIP30K"), eq(10L), eq(new BigDecimal("100000")), eq(true)))
+        when(voucherService.resolve(eq(1L), eq("FREESHIP30K"), eq(java.util.Map.of(10L, new BigDecimal("100000"))), eq(true)))
                 .thenReturn(grant);
         when(orderRepository.findByCheckoutGroupId(any())).thenReturn(List.of());
 
@@ -233,8 +234,10 @@ class GroupCheckoutPackage2UnitTest {
 
         assertThat(result.response().expectedTotal()).isEqualByComparingTo(BigDecimal.ZERO);
         assertThat(result.response().state()).isEqualTo(CheckoutGroupEntity.STATE_PAID);
-        verify(voucherService).bindOrder(1001L, grant);
-        verify(jdbcTemplate).update(contains("INSERT INTO og_compat.checkout_redemptions"), any(), any(), eq(55L), eq(new BigDecimal("30000")), any(), anyString());
+        // checkout_redemptions redeems the grant in the DB; binding it to one order as well would redeem it twice.
+        verify(voucherService, never()).bindOrder(anyLong(), any());
+        verify(jdbcTemplate).update(contains("INSERT INTO og_compat.checkout_redemptions"), any(), any(), eq(1L), eq(grant.id()), anyString(), eq(new BigDecimal("30000")), any());
+        verify(jdbcTemplate).update(contains("'SHIPPING', ?"), any(), any(), any(), eq(new BigDecimal("30000")));
         verify(jdbcTemplate).update(contains("DEBIT_CHECKOUT"), any(), eq(1L), eq(1L), eq(-100000L), any(), anyString(), anyString(), any());
         verify(jdbcTemplate).update(contains("SET status = 'PAID_HELD'"), any(), any(), eq(1001L));
     }
@@ -296,7 +299,7 @@ class GroupCheckoutPackage2UnitTest {
                 UUID.randomUUID(), 1L, "Buyer A", "AVAILABLE",
                 now.minusSeconds(60), now.plusSeconds(3600), shipCampaign
         );
-        when(voucherService.resolve(eq(1L), eq("FREESHIP30K"), eq(10L), eq(new BigDecimal("100000")), eq(true)))
+        when(voucherService.resolve(eq(1L), eq("FREESHIP30K"), eq(java.util.Map.of(10L, new BigDecimal("100000"))), eq(true)))
                 .thenReturn(grant);
         when(orderRepository.findByCheckoutGroupId(any())).thenReturn(List.of());
 

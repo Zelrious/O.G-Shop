@@ -135,7 +135,9 @@ public final class CatalogDtos {
             Instant createdAt,
             List<CategoryResponse> categories,
             BigDecimal agreedPrice,
-            Long acceptedOfferId
+            Long acceptedOfferId,
+            Boolean returnAllowed,
+            Integer quantityAvailable
     ) {
         public static ProductDetailResponse from(ProductEntity product,
                                                  List<CategoryEntity> categories,
@@ -176,7 +178,9 @@ public final class CatalogDtos {
                     product.getCreatedAt(),
                     categories.stream().map(CategoryResponse::from).toList(),
                     agreedPrice,
-                    acceptedOfferId
+                    acceptedOfferId,
+                    product.getReturnAllowed(),
+                    product.getQuantityAvailable()
             );
         }
     }

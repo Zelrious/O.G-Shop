@@ -1,9 +1,14 @@
 import React from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
-import { PaymentView } from '../features/payment';
+import { PaymentView, GroupPaymentView } from '../features/payment';
 
 export const PaymentPage: React.FC = () => {
   const [searchParams] = useSearchParams();
+  const groupId = searchParams.get('groupId');
+  if (groupId && groupId.trim()) {
+    return <GroupPaymentView groupId={groupId.trim()} />;
+  }
+
   const orderIdStr = searchParams.get('orderId');
   const orderId = orderIdStr ? parseInt(orderIdStr, 10) : null;
 

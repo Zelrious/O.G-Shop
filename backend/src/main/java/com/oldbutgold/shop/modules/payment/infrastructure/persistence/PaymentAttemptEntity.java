@@ -204,6 +204,7 @@ public class PaymentAttemptEntity {
     public BigDecimal getAmount() { return amount; }
     public String getCurrency() { return currency; }
     public String getProvider() { return provider; }
+    public void setProvider(String provider) { this.provider = provider; }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public Long getVnpAmountRaw() { return vnpAmountRaw; }

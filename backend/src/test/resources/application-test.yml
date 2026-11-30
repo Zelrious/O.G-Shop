@@ -57,6 +57,8 @@ app:
     internal-token: test-internal-token-with-sufficient-entropy
     connect-timeout: PT1S
     read-timeout: PT2S
+  payment:
+    mock-enabled: true
   vnpay:
     pay-url: https://sandbox.vnpayment.vn/paymentv2/vpcpay.html
     tmn-code: OHS7QVO0

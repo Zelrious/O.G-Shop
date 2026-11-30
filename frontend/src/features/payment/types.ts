@@ -59,4 +59,62 @@ export interface VnPayVerifyResponse {
   orderId: number | null;
   txnRef: string | null;
   message: string;
+  groupId?: string | null;
+  orderIds?: number[];
+}
+
+export interface GroupPaymentOrderSummary {
+  orderId: number;
+  sellerId: number;
+  returnAllowed: boolean;
+  subtotal: number;
+  shippingFee: number;
+  voucherDiscountAmount: number;
+  shippingDiscountAmount: number;
+  pointsDiscountAmount: number;
+  pointsShippingDiscountAmount: number;
+  totalAmount: number;
+  status: string;
+  itemCount: number;
+}
+
+export interface GroupPaymentInfo {
+  groupId: string;
+  state: 'READY' | 'PAID' | 'CANCELLED' | 'EXPIRED';
+  deliveryMethod: string;
+  carrier: string | null;
+  paymentMethod: string;
+  expectedTotal: number;
+  groupSubtotal: number;
+  groupShippingFee: number;
+  groupVoucherDiscount: number;
+  groupShippingDiscount: number;
+  groupPointsDiscount: number;
+  coinsUsed: number;
+  createdAt: string;
+  paymentDueAt: string;
+  latestAttemptStatus: string | null;
+  latestTxnRef: string | null;
+  orders: GroupPaymentOrderSummary[];
+}
+
+export interface GroupPaymentUrlResponse {
+  intentId: string;
+  attemptId: number;
+  txnRef: string;
+  amount: number;
+  currency: string;
+  paymentUrl: string;
+  expiresAt: string;
+}
+
+export interface GroupMockPaymentResult {
+  groupId: string;
+  groupState: 'READY' | 'PAID' | 'CANCELLED' | 'EXPIRED';
+  attemptStatus: string;
+  txnRef: string | null;
+  amount: number;
+  alreadyConfirmed: boolean;
+  message: string;
+  orders: GroupPaymentOrderSummary[];
 }

@@ -7,6 +7,7 @@ import jakarta.persistence.EntityManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
@@ -87,6 +88,10 @@ public class GroupPaymentService {
     }
 
     public GroupPaymentResponse createGroupPayment(long buyerId, UUID groupId, String clientIp) {
+        return openGroupAttempt(buyerId, groupId, clientIp, true);
+    }
+
+    private GroupPaymentResponse openGroupAttempt(long buyerId, UUID groupId, String clientIp, boolean viaVnPayGateway) {
         CheckoutGroupEntity group = checkoutGroupRepository.findById(groupId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán: " + groupId));
 
@@ -103,6 +108,9 @@ public class GroupPaymentService {
         }
         if (group.getPaymentDueAt() != null && !group.getPaymentDueAt().isAfter(now)) {
             throw new ResponseStatusException(HttpStatus.GONE, "Nhóm thanh toán đã hết hạn.");
+        }
+        if (viaVnPayGateway && !"VNPAY".equals(group.getPaymentMethod())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nhóm thanh toán này không dùng VNPay: " + group.getPaymentMethod());
         }
 
         // 1. Get or create PaymentIntentEntity
@@ -133,6 +141,8 @@ public class GroupPaymentService {
                             intent.getExpectedAmount(),
                             now
                     );
+                    // The database requires attempt and confirmation provider to equal the intent's method.
+                    newAttempt.setProvider(intent.getPaymentMethod());
                     return paymentAttemptRepository.saveAndFlush(newAttempt);
                 });
 
@@ -154,6 +164,218 @@ public class GroupPaymentService {
                 "VND",
                 paymentUrl,
                 group.getPaymentDueAt()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public GroupPaymentInfoResponse getGroupPaymentInfo(long buyerId, UUID groupId) {
+        CheckoutGroupEntity group = checkoutGroupRepository.findById(groupId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán: " + groupId));
+        if (!Objects.equals(group.getBuyerId(), buyerId)) {
+            throw new AccessDeniedException("Không có quyền xem thông tin thanh toán của nhóm này.");
+        }
+        return buildGroupPaymentInfo(group);
+    }
+
+    @Value("${app.payment.mock-enabled:false}")
+    private boolean mockPaymentEnabled;
+
+    public GroupMockPaymentResultResponse processGroupMockPayment(long buyerId, GroupMockPaymentRequest request, String clientIp) {
+        if (!mockPaymentEnabled) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Thanh toán mô phỏng đang tắt trong môi trường này.");
+        }
+        UUID groupId = request.groupId();
+        String outcome = request.outcome() != null ? request.outcome().trim().toUpperCase(Locale.ROOT) : "";
+        if (!Set.of("SUCCESS", "FAILED").contains(outcome)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Kết quả thanh toán mô phỏng không hợp lệ: " + request.outcome());
+        }
+
+        CheckoutGroupEntity group = checkoutGroupRepository.findByIdForUpdate(groupId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán: " + groupId));
+        if (!Objects.equals(group.getBuyerId(), buyerId)) {
+            throw new AccessDeniedException("Không có quyền thanh toán nhóm đơn hàng này.");
+        }
+        if ("VNPAY".equals(group.getPaymentMethod())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Giao dịch VNPAY phải được xác nhận bởi nhà cung cấp.");
+        }
+
+        if (CheckoutGroupEntity.STATE_PAID.equals(group.getState())) {
+            GroupPaymentInfoResponse info = buildGroupPaymentInfo(group);
+            return new GroupMockPaymentResultResponse(
+                    groupId,
+                    group.getState(),
+                    info.latestAttemptStatus() != null ? info.latestAttemptStatus() : PaymentAttemptEntity.STATUS_SUCCESS,
+                    info.latestTxnRef(),
+                    group.getExpectedTotal(),
+                    true,
+                    "Nhóm thanh toán đã được xác nhận trước đó.",
+                    info.orders()
+            );
+        }
+
+        // Reuse the IPN settlement pipeline for mock methods (no duplicated settlement logic).
+        GroupPaymentResponse created = openGroupAttempt(buyerId, groupId, clientIp, false);
+        Map<String, String> params = new TreeMap<>();
+        params.put("vnp_TmnCode", vnPayService.merchantCode());
+        params.put("vnp_Amount", Long.toString(VnPayService.scaledAmount(created.amount())));
+        params.put("vnp_TxnRef", created.txnRef());
+        params.put("vnp_ResponseCode", "SUCCESS".equals(outcome) ? "00" : "24");
+        params.put("vnp_TransactionStatus", "SUCCESS".equals(outcome) ? "00" : "02");
+        params.put("vnp_TransactionNo", "MOCK" + System.currentTimeMillis());
+        params.put("vnp_BankCode", "NCB");
+        params.put("vnp_CardType", "ATM");
+        params.put("vnp_PayDate", java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+                .withZone(ZoneId.of("Asia/Ho_Chi_Minh")).format(clock.instant()));
+        params.put("vnp_SecureHash", vnPayService.sign(params));
+
+        GroupPaymentIpnResult ipnResult = processGroupPaymentIpn(params, clientIp);
+        CheckoutGroupEntity refreshed = checkoutGroupRepository.findById(groupId).orElse(group);
+        GroupPaymentInfoResponse info = buildGroupPaymentInfo(refreshed);
+        boolean alreadyConfirmed = "02".equals(ipnResult.rspCode());
+
+        String message = "SUCCESS".equals(outcome)
+                ? (alreadyConfirmed ? "Nhóm thanh toán đã được xác nhận trước đó." : "Thanh toán nhóm đơn hàng thành công! Các đơn đã chuyển sang trạng thái chờ người bán tiếp nhận.")
+                : "Thanh toán thất bại. Nhóm đơn hàng vẫn đang giữ hàng trong thời hạn thanh toán, bạn có thể thử thanh toán lại.";
+
+        return new GroupMockPaymentResultResponse(
+                groupId,
+                refreshed.getState(),
+                "SUCCESS".equals(outcome) ? PaymentAttemptEntity.STATUS_SUCCESS : PaymentAttemptEntity.STATUS_FAILED,
+                created.txnRef(),
+                created.amount(),
+                alreadyConfirmed,
+                message,
+                info.orders()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse verifyGroupVnPayReturn(
+            long buyerId,
+            VnPayQueryParser.ParseResult parseResult
+    ) {
+        if (!parseResult.isValid()) {
+            return new com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse(
+                    "INVALID_SIGNATURE", null, null, "Query parameters malformed: " + parseResult.processingError(), null, List.of());
+        }
+        if (!vnPayService.verifyCallback(parseResult.cleanParams())) {
+            return new com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse(
+                    "INVALID_SIGNATURE", null, parseResult.cleanParams().get("vnp_TxnRef"), "Chữ ký số không hợp lệ.", null, List.of());
+        }
+        String txnRef = parseResult.cleanParams().get("vnp_TxnRef");
+        Optional<PaymentAttemptEntity> attemptOpt = paymentAttemptRepository.findByTxnRef(txnRef);
+        if (attemptOpt.isEmpty()) {
+            return new com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse(
+                    "NOT_FOUND", null, txnRef, "Không tìm thấy giao dịch nhóm.", null, List.of());
+        }
+        PaymentAttemptEntity attempt = attemptOpt.get();
+        Optional<PaymentIntentEntity> intentOpt = paymentIntentRepository.findById(attempt.getIntentId());
+        if (intentOpt.isEmpty() || intentOpt.get().getGroupId() == null) {
+            return new com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse(
+                    "NOT_FOUND", null, txnRef, "Không tìm thấy nhóm thanh toán tương ứng.", null, List.of());
+        }
+        UUID groupId = intentOpt.get().getGroupId();
+        CheckoutGroupEntity group = checkoutGroupRepository.findById(groupId).orElse(null);
+        if (group == null || !Objects.equals(group.getBuyerId(), buyerId)) {
+            return new com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse(
+                    "NOT_FOUND", null, txnRef, "Không có quyền truy cập nhóm thanh toán này.", null, List.of());
+        }
+
+        List<OrderEntity> orders = orderRepository.findByCheckoutGroupId(groupId);
+        List<Long> orderIds = orders.stream().map(OrderEntity::getId).toList();
+        Long primaryOrderId = orderIds.isEmpty() ? null : orderIds.getFirst();
+
+        String status;
+        String message;
+        if (CheckoutGroupEntity.STATE_PAID.equals(group.getState()) || PaymentAttemptEntity.STATUS_SUCCESS.equals(attempt.getStatus())) {
+            status = "SUCCESS";
+            message = "Thanh toán nhóm đơn hàng thành công (" + orderIds.size() + " đơn).";
+        } else if (PaymentAttemptEntity.STATUS_SUCCESS_ON_EXPIRED_ORDER.equals(attempt.getStatus())
+                || PaymentAttemptEntity.STATUS_SUCCESS_PENDING_REVIEW.equals(attempt.getStatus())) {
+            status = "RECONCILIATION_PENDING";
+            message = "Giao dịch nhóm cần đối soát hoàn tiền.";
+        } else if (PaymentAttemptEntity.STATUS_FAILED.equals(attempt.getStatus())) {
+            status = "FAILED";
+            message = "Giao dịch thanh toán nhóm không thành công.";
+        } else {
+            status = "PENDING_CONFIRMATION";
+            message = "Đang chờ xác nhận giao dịch nhóm từ cổng thanh toán.";
+        }
+
+        return new com.oldbutgold.shop.modules.payment.api.PaymentDtos.VnPayVerifyResponse(
+                status, primaryOrderId, txnRef, message, groupId, orderIds
+        );
+    }
+
+    private GroupPaymentInfoResponse buildGroupPaymentInfo(CheckoutGroupEntity group) {
+        List<OrderEntity> orders = orderRepository.findByCheckoutGroupId(group.getGroupId());
+        BigDecimal groupSubtotal = BigDecimal.ZERO;
+        BigDecimal groupShippingFee = BigDecimal.ZERO;
+        BigDecimal groupVoucherDiscount = BigDecimal.ZERO;
+        BigDecimal groupShippingDiscount = BigDecimal.ZERO;
+        BigDecimal groupPointsDiscount = BigDecimal.ZERO;
+
+        List<GroupPaymentOrderSummary> orderSummaries = new ArrayList<>();
+        for (OrderEntity order : orders) {
+            BigDecimal sub = order.getSubtotal() != null ? order.getSubtotal() : BigDecimal.ZERO;
+            BigDecimal ship = order.getShippingFee() != null ? order.getShippingFee() : BigDecimal.ZERO;
+            BigDecimal vDisc = order.getVoucherDiscountAmount() != null ? order.getVoucherDiscountAmount() : BigDecimal.ZERO;
+            BigDecimal sDisc = order.getShippingDiscountAmount() != null ? order.getShippingDiscountAmount() : BigDecimal.ZERO;
+            BigDecimal pDisc = order.getPointsDiscountAmount() != null ? order.getPointsDiscountAmount() : BigDecimal.ZERO;
+            BigDecimal pShipDisc = order.getPointsShippingDiscountAmount() != null ? order.getPointsShippingDiscountAmount() : BigDecimal.ZERO;
+            groupSubtotal = groupSubtotal.add(sub);
+            groupShippingFee = groupShippingFee.add(ship);
+            groupVoucherDiscount = groupVoucherDiscount.add(vDisc);
+            groupShippingDiscount = groupShippingDiscount.add(sDisc);
+            groupPointsDiscount = groupPointsDiscount.add(pDisc).add(pShipDisc);
+
+            int itemCount = orderItemRepository.findByOrderId(order.getId()).size();
+            orderSummaries.add(new GroupPaymentOrderSummary(
+                    order.getId(),
+                    order.getSellerId(),
+                    order.getReturnAllowed(),
+                    sub,
+                    ship,
+                    vDisc,
+                    sDisc,
+                    pDisc,
+                    pShipDisc,
+                    order.getTotalAmount(),
+                    order.getStatus(),
+                    itemCount
+            ));
+        }
+
+        String latestAttemptStatus = null;
+        String latestTxnRef = null;
+        Optional<PaymentIntentEntity> intentOpt = paymentIntentRepository.findByGroupId(group.getGroupId());
+        if (intentOpt.isPresent()) {
+            List<PaymentAttemptEntity> attempts = paymentAttemptRepository.findByIntentId(intentOpt.get().getIntentId());
+            if (!attempts.isEmpty()) {
+                PaymentAttemptEntity latest = attempts.getLast();
+                latestAttemptStatus = latest.getStatus();
+                latestTxnRef = latest.getTxnRef();
+            }
+        }
+
+        return new GroupPaymentInfoResponse(
+                group.getGroupId(),
+                group.getState(),
+                group.getDeliveryMethod(),
+                group.getCarrier(),
+                group.getPaymentMethod(),
+                group.getExpectedTotal(),
+                groupSubtotal,
+                groupShippingFee,
+                groupVoucherDiscount,
+                groupShippingDiscount,
+                groupPointsDiscount,
+                groupPointsDiscount.longValue(),
+                group.getCreatedAt(),
+                group.getPaymentDueAt(),
+                latestAttemptStatus,
+                latestTxnRef,
+                orderSummaries
         );
     }
 
@@ -281,7 +503,7 @@ public class GroupPaymentService {
                     attempt.getIntentId(),
                     attempt.getId(),
                     ipnEvent.getId(),
-                    "VNPAY",
+                    attempt.getProvider(),
                     transactionNo,
                     attempt.getAmount(),
                     PaymentConfirmationEntity.DISPOSITION_RECONCILIATION,
@@ -408,7 +630,7 @@ public class GroupPaymentService {
                     intent.getIntentId(),
                     attempt.getId(),
                     ipnEvent.getId(),
-                    "VNPAY",
+                    attempt.getProvider(),
                     transactionNo,
                     attempt.getAmount(),
                     PaymentConfirmationEntity.DISPOSITION_RECONCILIATION,
@@ -446,7 +668,7 @@ public class GroupPaymentService {
                 intent.getIntentId(),
                 attempt.getId(),
                 ipnEvent.getId(),
-                "VNPAY",
+                attempt.getProvider(),
                 transactionNo,
                 attempt.getAmount(),
                 PaymentConfirmationEntity.DISPOSITION_ALLOCATABLE,

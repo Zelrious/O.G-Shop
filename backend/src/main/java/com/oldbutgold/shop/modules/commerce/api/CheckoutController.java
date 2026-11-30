@@ -12,6 +12,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.UUID;
+
 @RestController
 @RequestMapping("/api/v1/commerce")
 public class CheckoutController {
@@ -46,6 +48,15 @@ public class CheckoutController {
         return ResponseEntity.status(status).body(result.response());
     }
 
+    @PostMapping("/checkout/groups/preview")
+    public ResponseEntity<GroupCheckoutDtos.GroupCheckoutPreviewResponse> previewCheckoutGroup(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody GroupCheckoutDtos.GroupCheckoutPreviewRequest request
+    ) {
+        long buyerId = extractUserId(jwt);
+        return ResponseEntity.ok(groupCheckoutService.previewCheckout(buyerId, request));
+    }
+
     @PostMapping("/checkout/groups")
     public ResponseEntity<GroupCheckoutDtos.GroupCheckoutResponse> checkoutGroup(
             @AuthenticationPrincipal Jwt jwt,
@@ -55,6 +66,15 @@ public class CheckoutController {
         GroupCheckoutDtos.GroupCheckoutExecutionResult result = groupCheckoutService.executeCheckout(buyerId, request);
         HttpStatus status = result.isIdempotentReplay() ? HttpStatus.OK : HttpStatus.CREATED;
         return ResponseEntity.status(status).body(result.response());
+    }
+
+    @GetMapping("/checkout/groups/{groupId}")
+    public ResponseEntity<GroupCheckoutDtos.GroupCheckoutResponse> getCheckoutGroup(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable UUID groupId
+    ) {
+        long buyerId = extractUserId(jwt);
+        return ResponseEntity.ok(groupCheckoutService.getCheckoutGroup(buyerId, groupId));
     }
 
     @GetMapping("/orders/{orderId}")

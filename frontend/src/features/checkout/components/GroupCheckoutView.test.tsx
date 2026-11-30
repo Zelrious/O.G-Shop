@@ -1,0 +1,312 @@
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { CartProvider } from '../../../shared/context';
+import { GroupCheckoutView } from './GroupCheckoutView';
+import { checkoutApi, GroupCheckoutPreviewResponse, GroupCheckoutResponse } from '../checkoutApi';
+
+vi.mock('../../profile/profileApi', () => ({
+  profileApi: {
+    getAddresses: vi.fn().mockResolvedValue([
+      { id: 1, recipientName: 'Người Nhận', phoneNumber: '0900000000', province: 'HCM', district: 'Q1', ward: 'P1', detailAddress: '1 Đường A', isDefault: true, createdAt: '' },
+    ]),
+  },
+}));
+
+vi.mock('../checkoutApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../checkoutApi')>();
+  return {
+    ...actual,
+    checkoutApi: {
+      ...actual.checkoutApi,
+      previewGroupCheckout: vi.fn(),
+      groupCheckout: vi.fn(),
+    },
+  };
+});
+
+describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('displays price/stock/eKYC issues, requires reconfirmation, and removes only ordered items on 0-VND success', async () => {
+    localStorage.setItem(
+      'og_cart_items',
+      JSON.stringify([
+        { productId: 101, title: 'Áo Vintage', price: 100000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString() },
+        { productId: 102, title: 'Giày Cổ Điển', price: 50000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString() },
+        { productId: 999, title: 'Món chưa chọn', price: 80000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString() },
+      ])
+    );
+    sessionStorage.setItem(
+      'og_cart_checkout_selection',
+      JSON.stringify([
+        { productId: 101, quantity: 1, expectedUnitPrice: 90000, title: 'Áo Vintage' },
+        { productId: 102, quantity: 1, expectedUnitPrice: 50000, title: 'Giày Cổ Điển' },
+      ])
+    );
+
+    const previewResponse: GroupCheckoutPreviewResponse = {
+      canCheckout: true,
+      requiresReconfirmation: true,
+      buyerEkycVerified: true,
+      buyerCoinBalance: 150000,
+      maxRedeemableCoins: 100000,
+      coinRedemptionEnabled: true,
+      coinsAdjusted: false,
+      voucherCode: 'V50K',
+      voucherError: null,
+      grandTotalPayable: 0,
+      issues: [
+        {
+          productId: 101,
+          productTitle: 'Áo Vintage',
+          code: 'PRICE_CHANGED',
+          severity: 'RECONFIRM_REQUIRED',
+          message: 'Giá sản phẩm "Áo Vintage" đã thay đổi từ 90000đ sang 100000đ.',
+          previousUnitPrice: 90000,
+          currentUnitPrice: 100000,
+        },
+      ],
+      paymentGroups: [
+        {
+          groupIndex: 1,
+          deliveryMethod: 'SELF_PICKUP',
+          carrier: null,
+          compatibleWithSelectedDelivery: true,
+          requiresQuickAuth: false,
+          groupSubtotal: 150000,
+          groupShippingFee: 0,
+          groupVoucherDiscount: 50000,
+          groupShippingDiscount: 0,
+          groupPointsDiscount: 100000,
+          coinsUsed: 100000,
+          expectedTotal: 0,
+          zeroAmount: true,
+          orders: [
+            {
+              sellerId: 10,
+              sellerName: 'Shop A',
+              returnAllowed: true,
+              deliveryMethod: 'SELF_PICKUP',
+              carrier: null,
+              subtotal: 150000,
+              shippingFee: 0,
+              voucherDiscountAmount: 50000,
+              shippingDiscountAmount: 0,
+              pointsDiscountAmount: 100000,
+              pointsShippingDiscountAmount: 0,
+              totalAmount: 0,
+              items: [
+                {
+                  productId: 101,
+                  productTitle: 'Áo Vintage',
+                  sellerId: 10,
+                  sellerName: 'Shop A',
+                  quantity: 1,
+                  availableQuantity: 2,
+                  listedPrice: 100000,
+                  agreedPrice: 100000,
+                  priceSource: 'LIST_PRICE',
+                  lineSubtotal: 100000,
+                  voucherAllocation: 33333,
+                  pointsAllocation: 66667,
+                  buyerLineTotal: 0,
+                  returnAllowed: true,
+                  requiresBuyerEkyc: false,
+                  deliveryOptions: ['SELF_PICKUP'],
+                },
+                {
+                  productId: 102,
+                  productTitle: 'Giày Cổ Điển',
+                  sellerId: 10,
+                  sellerName: 'Shop A',
+                  quantity: 1,
+                  availableQuantity: 2,
+                  listedPrice: 50000,
+                  agreedPrice: 50000,
+                  priceSource: 'LIST_PRICE',
+                  lineSubtotal: 50000,
+                  voucherAllocation: 16667,
+                  pointsAllocation: 33333,
+                  buyerLineTotal: 0,
+                  returnAllowed: true,
+                  requiresBuyerEkyc: false,
+                  deliveryOptions: ['SELF_PICKUP'],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const checkoutResp: GroupCheckoutResponse = {
+      groupId: '11111111-1111-1111-1111-111111111111',
+      buyerId: 1,
+      commandKey: 'CMD-1',
+      state: 'PAID',
+      expectedTotal: 0,
+      groupSubtotal: 150000,
+      groupShippingFee: 0,
+      groupVoucherDiscount: 50000,
+      groupPointsDiscount: 100000,
+      coinsUsed: 100000,
+      orders: [
+        {
+          orderId: 501,
+          sellerId: 10,
+          totalAmount: 0,
+          status: 'PAID_HELD',
+          items: [
+            { orderItemId: 1, productId: 101, productTitle: 'Áo Vintage', quantity: 1, agreedPrice: 100000, buyerLineTotal: 0 },
+            { orderItemId: 2, productId: 102, productTitle: 'Giày Cổ Điển', quantity: 1, agreedPrice: 50000, buyerLineTotal: 0 },
+          ],
+        },
+      ],
+    };
+
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(previewResponse);
+    vi.mocked(checkoutApi.groupCheckout).mockResolvedValue(checkoutResp);
+
+    render(
+      <MemoryRouter initialEntries={['/checkout?mode=cart']}>
+        <CartProvider>
+          <Routes>
+            <Route path="/checkout" element={<GroupCheckoutView />} />
+          </Routes>
+        </CartProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('checkout-issues-panel')).toBeInTheDocument();
+    });
+
+    // Submit button disabled until reconfirmation checkbox checked
+    const submitBtn = screen.getByTestId('submit-group-1');
+    expect(submitBtn).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(submitBtn).not.toBeDisabled();
+
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(submitBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('zero-amount-group-success')).toBeInTheDocument();
+    });
+
+    // Verify ONLY 101 & 102 were removed from cart, while unselected 999 remains
+    // The cart is persisted in an effect, so wait for the write
+    await waitFor(() => {
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    });
+  });
+
+
+  const cartItem = (productId: number) => ({
+    productId, title: `Món ${productId}`, price: 100000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString(),
+  });
+
+  const singleItemPreview: GroupCheckoutPreviewResponse = {
+    canCheckout: true, requiresReconfirmation: false, buyerEkycVerified: true, buyerCoinBalance: 0,
+    maxRedeemableCoins: 0, coinRedemptionEnabled: false, coinsAdjusted: false, grandTotalPayable: 130000, issues: [],
+    paymentGroups: [{
+      groupIndex: 1, deliveryMethod: 'CARRIER', carrier: 'GHN', compatibleWithSelectedDelivery: true, requiresQuickAuth: false,
+      groupSubtotal: 100000, groupShippingFee: 30000, groupVoucherDiscount: 0, groupShippingDiscount: 0,
+      groupPointsDiscount: 0, coinsUsed: 0, expectedTotal: 130000, zeroAmount: false,
+      orders: [{
+        sellerId: 10, sellerName: 'Shop A', returnAllowed: true, deliveryMethod: 'CARRIER', carrier: 'GHN',
+        subtotal: 100000, shippingFee: 30000, voucherDiscountAmount: 0, shippingDiscountAmount: 0,
+        pointsDiscountAmount: 0, pointsShippingDiscountAmount: 0, totalAmount: 130000,
+        items: [{
+          productId: 101, productTitle: 'Món 101', sellerId: 10, sellerName: 'Shop A', quantity: 1, availableQuantity: 1,
+          listedPrice: 100000, agreedPrice: 100000, priceSource: 'LIST_PRICE', lineSubtotal: 100000,
+          voucherAllocation: 0, pointsAllocation: 0, buyerLineTotal: 100000, returnAllowed: true,
+          requiresBuyerEkyc: false, deliveryOptions: ['CARRIER'],
+        }],
+      }],
+    }],
+  };
+
+  const renderView = (cartSelection?: Array<{ productId: number; quantity: number }>) =>
+    render(
+      <MemoryRouter initialEntries={[{ pathname: '/checkout', search: '?mode=cart', state: cartSelection ? { cartSelection } : null }]}>
+        <CartProvider>
+          <Routes>
+            <Route path="/checkout" element={<GroupCheckoutView />} />
+            <Route path="/checkout/payment" element={<div data-testid="payment-route" />} />
+          </Routes>
+        </CartProvider>
+      </MemoryRouter>
+    );
+
+  it('does not bring back already-ordered or unselected items after a reload', async () => {
+    // 101 was ordered (gone from the cart) but is still in the browser history state
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(999)]));
+    sessionStorage.setItem('og_cart_checkout_selection', '[]');
+
+    renderView([{ productId: 101, quantity: 1 }]);
+
+    expect(await screen.findByText('Chưa có sản phẩm nào được chọn từ giỏ hàng')).toBeInTheDocument();
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+  });
+
+  it('sends what the Buyer confirmed, reloads the preview on refusal and reuses the command key after a reload', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValue(new Error('Giá hoặc ưu đãi đã thay đổi'));
+
+    const first = renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Giá hoặc ưu đãi đã thay đổi');
+    expect(checkoutApi.previewGroupCheckout).toHaveBeenCalledTimes(2);
+    first.unmount();
+
+    renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2));
+
+    const [[a], [b]] = vi.mocked(checkoutApi.groupCheckout).mock.calls;
+    expect(a.expectedTotal).toBe(130000);
+    expect(a.items).toEqual([{ productId: 101, quantity: 1, expectedReturnAllowed: true, expectedUnitPrice: 100000 }]);
+    expect(b.commandKey).toBe(a.commandKey);
+    expect(sessionStorage.getItem('og_cart_checkout_command_keys')).not.toMatch(/0900000000|Người Nhận/);
+
+    // After the price changed and the Buyer confirmed the new total, a new key is used
+    const repriced = structuredClone(singleItemPreview);
+    repriced.paymentGroups[0].expectedTotal = 140000;
+    repriced.paymentGroups[0].orders[0].items[0].agreedPrice = 110000;
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(repriced);
+    cleanup();
+    renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(3));
+    const c = vi.mocked(checkoutApi.groupCheckout).mock.calls[2][0];
+    expect(c.expectedTotal).toBe(140000);
+    expect(c.commandKey).not.toBe(a.commandKey);
+  });
+
+  it('opens the existing payment route for a group that still has money to pay', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+    vi.mocked(checkoutApi.groupCheckout).mockResolvedValue({
+      groupId: 'g-paid', buyerId: 1, commandKey: 'k', state: 'READY', expectedTotal: 130000, groupSubtotal: 100000,
+      groupShippingFee: 30000, groupVoucherDiscount: 0, groupPointsDiscount: 0, coinsUsed: 0,
+      orders: [{ orderId: 9, sellerId: 10, totalAmount: 130000, status: 'PAYMENT_PENDING', items: [] }],
+    });
+    renderView([{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
+  });
+});

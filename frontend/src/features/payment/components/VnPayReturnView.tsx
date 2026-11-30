@@ -213,11 +213,24 @@ export const VnPayReturnView: React.FC = () => {
           gap: 8,
           textAlign: 'left'
         }}>
-          {result.orderId && (
+          {result.groupId && (
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--og-color-text-secondary)' }}>Mã đơn hàng:</span>
-              <strong>#{result.orderId}</strong>
+              <span style={{ color: 'var(--og-color-text-secondary)' }}>Mã nhóm thanh toán:</span>
+              <code style={{ fontSize: '0.85rem' }}>{result.groupId}</code>
             </div>
+          )}
+          {result.orderIds && result.orderIds.length > 0 ? (
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--og-color-text-secondary)' }}>Các đơn hàng trong nhóm:</span>
+              <strong>{result.orderIds.map((id) => `#${id}`).join(', ')}</strong>
+            </div>
+          ) : (
+            result.orderId && (
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--og-color-text-secondary)' }}>Mã đơn hàng:</span>
+                <strong>#{result.orderId}</strong>
+              </div>
+            )
           )}
           {result.txnRef && (
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
