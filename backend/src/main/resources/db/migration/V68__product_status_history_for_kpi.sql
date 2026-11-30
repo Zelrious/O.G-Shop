@@ -39,10 +39,10 @@ BEGIN
     END IF;
 
     IF NEW.status IS DISTINCT FROM OLD.status OR NEW.deleted_at IS DISTINCT FROM OLD.deleted_at THEN
-        IF NEW.updated_at IS DISTINCT FROM OLD.updated_at AND NEW.updated_at IS NOT NULL THEN
-            effective_time := NEW.updated_at;
-        ELSIF NEW.deleted_at IS DISTINCT FROM OLD.deleted_at AND NEW.deleted_at IS NOT NULL THEN
+        IF NEW.deleted_at IS DISTINCT FROM OLD.deleted_at AND NEW.deleted_at IS NOT NULL THEN
             effective_time := NEW.deleted_at;
+        ELSIF NEW.updated_at IS NOT NULL THEN
+            effective_time := NEW.updated_at;
         ELSE
             effective_time := CURRENT_TIMESTAMP;
         END IF;

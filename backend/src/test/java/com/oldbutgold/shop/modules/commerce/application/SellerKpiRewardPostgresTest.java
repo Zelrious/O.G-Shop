@@ -1033,14 +1033,15 @@ class SellerKpiRewardPostgresTest {
                     INSERT INTO og_compat.products(
                         seller_id, category_id, title, description, listed_price, condition,
                         workflow_model, quantity_total, return_allowed, delivery_options,
-                        status, manual_listing_fee_required, created_at, updated_at
+                        status, created_at, updated_at
                     ) VALUES (
                         ?, ?, ?, 'Desc', 100000.00, 'GOOD',
                         'LEGACY_V14', 1, true, '["SELF_PICKUP"]'::jsonb,
-                        'PENDING', true, ?, ?
+                        'PENDING', ?, ?
                     ) RETURNING product_id
                     """, Long.class, sellerId, categoryId, "R63 V27 Listing " + UUID.randomUUID(),
                     Timestamp.from(createdAt), Timestamp.from(createdAt));
+            jdbcTemplate.update("UPDATE public.products SET manual_listing_fee_required = true WHERE product_id = ?", pid);
             jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pid, categoryId);
 
             Long revId = jdbcTemplate.queryForObject("""
