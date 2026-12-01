@@ -161,6 +161,17 @@ function isLostResponseOrServerError(err: unknown): boolean {
   return false;
 }
 
+function isCommandKeyConflict(err: unknown): boolean {
+  const apiErr = err as CheckoutApiError | undefined;
+  if (apiErr?.status !== 409) {
+    return false;
+  }
+  if (apiErr.code === 'COMMAND_KEY_CONFLICT') {
+    return true;
+  }
+  return typeof apiErr.message === 'string' && apiErr.message.includes('COMMAND_KEY_CONFLICT');
+}
+
 // The stored selection is newer than the history state, which survives reloads unchanged.
 function loadInitialSelection(stateSelection?: CartSelectionItem[]): CartSelectionItem[] {
   try {
@@ -560,7 +571,12 @@ export const GroupCheckoutView: React.FC = () => {
 
       applyResolvedGroup(response, groupItems.map((i) => i.productId), fingerprint);
     } catch (err) {
-      if (isLostResponseOrServerError(err)) {
+      if (isCommandKeyConflict(err)) {
+        // Backend reports the commandKey was already used (e.g. original request committed with a different
+        // manual address while reload populated the default address). Keep pending lock and look up by key.
+        savePendingRecovery(pendingRecord);
+        await verifyPendingRecovery(pendingRecord);
+      } else if (isLostResponseOrServerError(err)) {
         const unconfirmed: PendingCheckoutRecovery = {
           ...pendingRecord,
           status: 'UNCONFIRMED',
@@ -627,7 +643,13 @@ export const GroupCheckoutView: React.FC = () => {
       });
       applyResolvedGroup(response, pending.productIds, pending.fingerprint);
     } catch (err) {
-      if (isLostResponseOrServerError(err)) {
+      if (isCommandKeyConflict(err)) {
+        // 409 COMMAND_KEY_CONFLICT means the commandKey ALREADY exists on backend (e.g. original request
+        // committed with a manual address while reload hydrated the default address).
+        // NEVER clear pending or issue a new commandKey: look up the existing group by commandKey.
+        savePendingRecovery(inFlightPending);
+        await verifyPendingRecovery(inFlightPending);
+      } else if (isLostResponseOrServerError(err)) {
         const unconfirmed: PendingCheckoutRecovery = {
           ...pending,
           status: 'UNCONFIRMED',
@@ -641,7 +663,7 @@ export const GroupCheckoutView: React.FC = () => {
             'Mất kết nối khi tiếp tục lượt đặt hàng cũ. Hệ thống vẫn giữ mã thao tác cũ ở trạng thái chờ xác minh để tránh tạo trùng đơn.',
         });
       } else {
-        // Definitive backend outcome (4xx after acquiring commandKey lock):
+        // Definitive backend outcome (4xx other than COMMAND_KEY_CONFLICT after acquiring commandKey lock):
         // old attempt did NOT create a group; unlock checkout and clearly report the outcome.
         const usedKeys = loadCommandKeys();
         delete usedKeys[pending.fingerprint];

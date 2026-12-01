@@ -941,6 +941,145 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         }
     }
 
+    @Test
+    @DisplayName("10. Manual address 404 -> commit -> retry with default address returns 409 COMMAND_KEY_CONFLICT -> lookup recovers original group & manual address")
+    void manualAddressInFlight404_thenDefaultAddressRetry409CommandKeyConflict_recoversOriginalGroupAndPreservesManualAddress() throws Exception {
+        // Plenty of stock (5) + Voucher + Coins so any duplicate creation or double debit is immediately caught
+        Long p1 = createActiveUc83Product(sellerA, "PR1 ManualAddr Item 1", new BigDecimal("100000"), 5, true, false, "SELF_PICKUP");
+        Long p2 = createActiveUc83Product(sellerB, "PR1 ManualAddr Item 2", new BigDecimal("50000"), 5, true, false, "SELF_PICKUP");
+        String voucherCode = createOwnedFixedVoucher(buyerId, new BigDecimal("50000"), "ORDER_DISCOUNT");
+        creditBuyerCoins(buyerId, 200000L);
+        long coinsBefore = coinBalance(buyerId);
+
+        ShippingAddressDto manualAddress = new ShippingAddressDto(
+                "Nguoi Nhan Nhap Tay", "0988777666", "TP Ho Chi Minh", "Quan 7", "Phuong Tan Phong", "999 Duong Nhap Tay"
+        );
+        String cmdKey = "PR1-404-409-" + UUID.randomUUID();
+        GroupCheckoutRequest manualReq = new GroupCheckoutRequest(
+                cmdKey, manualAddress, "SELF_PICKUP", null, "E_WALLET_MOCK",
+                voucherCode, 100000L,
+                List.of(new GroupCheckoutItemRequest(p1, 1, null), new GroupCheckoutItemRequest(p2, 1, null))
+        );
+
+        var inFlightExecuted = new java.util.concurrent.CountDownLatch(1);
+        var allowCommit = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+
+        groupCheckoutService.setConfiguredMaxRedemptionPercentage("100");
+        groupCheckoutService.setConfiguredCanonicalPolicyCode("REWARD_CHECKOUT_STANDARD");
+        try (var ignored = SimulatedPoApprovalTestFixture.openScope(groupCheckoutService)) {
+            // 1. Hold tx 1 (manual address) before commit using deterministic latch (no sleep)
+            var firstFuture = executor.submit(() -> transactionTemplate.execute(st -> {
+                var result = groupCheckoutService.executeCheckout(buyerId, manualReq);
+                inFlightExecuted.countDown();
+                try {
+                    if (!allowCommit.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting for allowCommit latch");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return result;
+            }));
+
+            assertThat(inFlightExecuted.await(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            // 2. Reload lookup BEFORE commit MUST return 404
+            lookupByCommandKey(buyerId, cmdKey).andExpect(status().isNotFound());
+
+            // 3. Release tx 1 so the original group commits with manualAddress
+            allowCommit.countDown();
+            var created = firstFuture.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            UUID originalGroupId = created.response().groupId();
+            assertThat(created.isIdempotentReplay()).isFalse();
+            assertThat(created.response().state()).isEqualTo(CheckoutGroupEntity.STATE_PAID);
+            assertThat(created.response().expectedTotal()).isEqualByComparingTo("0");
+
+            // 4. Retry via HTTP with the SAME commandKey but reloaded DEFAULT_ADDRESS -> MUST return 409 COMMAND_KEY_CONFLICT
+            String defaultRetryBody = """
+                    {
+                      "commandKey": "%s",
+                      "shippingAddress": {
+                        "recipientName": "%s",
+                        "phoneNumber": "%s",
+                        "province": "%s",
+                        "district": "%s",
+                        "ward": "%s",
+                        "detailAddress": "%s"
+                      },
+                      "deliveryMethod": "SELF_PICKUP",
+                      "carrier": null,
+                      "paymentMethod": "E_WALLET_MOCK",
+                      "voucherCode": "%s",
+                      "coinsRequested": 100000,
+                      "expectedTotal": 0,
+                      "items": [
+                        {"productId": %d, "quantity": 1},
+                        {"productId": %d, "quantity": 1}
+                      ]
+                    }
+                    """.formatted(
+                    cmdKey,
+                    DEFAULT_ADDRESS.recipientName(), DEFAULT_ADDRESS.phoneNumber(),
+                    DEFAULT_ADDRESS.province(), DEFAULT_ADDRESS.district(),
+                    DEFAULT_ADDRESS.ward(), DEFAULT_ADDRESS.detailAddress(),
+                    voucherCode, p1, p2
+            );
+            mockMvc.perform(post("/api/v1/commerce/checkout/groups")
+                            .with(jwt().jwt(t -> t.subject(String.valueOf(buyerId))).authorities(new SimpleGrantedAuthority("ROLE_BUYER")))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(defaultRetryBody))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("COMMAND_KEY_CONFLICT")));
+
+            // 5. Recovery lookup by commandKey MUST return 200 with exact originalGroupId for owner (and 403 for other buyer)
+            lookupByCommandKey(buyerId, cmdKey)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.groupId").value(originalGroupId.toString()))
+                    .andExpect(jsonPath("$.state").value("PAID"))
+                    .andExpect(jsonPath("$.expectedTotal").value(0))
+                    .andExpect(jsonPath("$.groupVoucherDiscount").value(50000))
+                    .andExpect(jsonPath("$.coinsUsed").value(100000));
+            lookupByCommandKey(unverifiedBuyerId, cmdKey).andExpect(status().isForbidden());
+
+            // 6. PostgreSQL verification: strictly 1 group, 2 orders, 2 reservations, 1 voucher redemption,
+            //    1 zero confirmation, 1 DEBIT_CHECKOUT, exact remaining coin balance, AND original manual address preserved!
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.checkout_groups WHERE command_key = ?", Integer.class, cmdKey)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.orders WHERE group_id = ?", Integer.class, originalGroupId)).isEqualTo(2);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM og_compat.inventory_reservations ir
+                    JOIN og_compat.order_items oi ON oi.order_item_id = ir.order_item_id
+                    JOIN og_compat.orders o ON o.order_id = oi.order_id WHERE o.group_id = ?""",
+                    Integer.class, originalGroupId)).isEqualTo(2);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.checkout_redemptions WHERE group_id = ?", Integer.class, originalGroupId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.zero_checkout_confirmations WHERE group_id = ?", Integer.class, originalGroupId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.reward_ledger WHERE group_id = ? AND entry_type = 'DEBIT_CHECKOUT'", Integer.class, originalGroupId)).isEqualTo(1);
+            assertThat(coinBalance(buyerId)).isEqualTo(coinsBefore - 100000L);
+            assertThat(stock(p1)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+            assertThat(stock(p2)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+
+            var savedAddresses = jdbcTemplate.queryForList("""
+                    SELECT shipping_recipient_name, shipping_phone_number, shipping_detail_address
+                    FROM og_compat.orders WHERE group_id = ?""", originalGroupId);
+            assertThat(savedAddresses).hasSize(2).allSatisfy(row -> {
+                assertThat(row.get("shipping_recipient_name")).isEqualTo("Nguoi Nhan Nhap Tay");
+                assertThat(row.get("shipping_phone_number")).isEqualTo("0988777666");
+                assertThat(row.get("shipping_detail_address")).isEqualTo("999 Duong Nhap Tay");
+            });
+        } finally {
+            allowCommit.countDown();
+            executor.shutdownNow();
+            groupCheckoutService.setConfiguredMaxRedemptionPercentage(null);
+            groupCheckoutService.setConfiguredCanonicalPolicyCode(null);
+        }
+    }
+
     private org.springframework.test.web.servlet.ResultActions lookupByCommandKey(Long userId, String commandKey) throws Exception {
         return mockMvc.perform(get("/api/v1/commerce/checkout/groups/by-command-key")
                 .param("commandKey", commandKey)
