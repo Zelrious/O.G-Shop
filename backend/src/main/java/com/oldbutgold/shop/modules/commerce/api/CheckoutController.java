@@ -68,6 +68,15 @@ public class CheckoutController {
         return ResponseEntity.status(status).body(result.response());
     }
 
+    @GetMapping("/checkout/groups/by-command-key")
+    public ResponseEntity<GroupCheckoutDtos.GroupCheckoutResponse> getCheckoutGroupByCommandKey(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam("commandKey") String commandKey
+    ) {
+        long buyerId = extractUserId(jwt);
+        return ResponseEntity.ok(groupCheckoutService.getCheckoutGroupByCommandKey(buyerId, commandKey));
+    }
+
     @GetMapping("/checkout/groups/{groupId}")
     public ResponseEntity<GroupCheckoutDtos.GroupCheckoutResponse> getCheckoutGroup(
             @AuthenticationPrincipal Jwt jwt,

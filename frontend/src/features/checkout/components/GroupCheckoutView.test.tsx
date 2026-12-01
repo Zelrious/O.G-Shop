@@ -2,8 +2,10 @@ import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/re
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { CartProvider } from '../../../shared/context';
+import { AuthContext } from '../../auth/context';
+import { AuthContextType } from '../../auth/types';
 import { GroupCheckoutView } from './GroupCheckoutView';
-import { checkoutApi, GroupCheckoutPreviewResponse, GroupCheckoutResponse } from '../checkoutApi';
+import { checkoutApi, CheckoutApiError, GroupCheckoutPreviewResponse, GroupCheckoutResponse } from '../checkoutApi';
 
 vi.mock('../../profile/profileApi', () => ({
   profileApi: {
@@ -21,6 +23,7 @@ vi.mock('../checkoutApi', async (importOriginal) => {
       ...actual.checkoutApi,
       previewGroupCheckout: vi.fn(),
       groupCheckout: vi.fn(),
+      getCheckoutGroupByCommandKey: vi.fn(),
     },
   };
 });
@@ -308,5 +311,285 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     await screen.findByDisplayValue('Người Nhận');
     fireEvent.click(await screen.findByTestId('submit-group-1'));
     expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
+  });
+
+  const makeAuthValue = (userId: number): AuthContextType => ({
+    user: { userId, email: `buyer${userId}@test.local`, fullName: `Buyer ${userId}`, roles: ['BUYER'], createdAt: '' },
+    isAuthenticated: true,
+    isLoading: false,
+    login: vi.fn(),
+    register: vi.fn(),
+    verifyRegistration: vi.fn(),
+    logout: vi.fn(),
+    reloadCurrentUser: vi.fn(),
+  });
+
+  const renderWithAuth = (userId: number, cartSelection?: Array<{ productId: number; quantity: number }>) =>
+    render(
+      <AuthContext.Provider value={makeAuthValue(userId)}>
+        <MemoryRouter initialEntries={[{ pathname: '/checkout', search: '?mode=cart', state: cartSelection ? { cartSelection } : null }]}>
+          <CartProvider>
+            <Routes>
+              <Route path="/checkout" element={<GroupCheckoutView />} />
+              <Route path="/checkout/payment" element={<div data-testid="payment-route" />} />
+            </Routes>
+          </CartProvider>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+  it('recovers an already-created paid group by commandKey BEFORE preview on reload and stores zero PII', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+    // Simulate dropped response (network TypeError) after backend already committed the group
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    // Choose E_WALLET_MOCK before submitting
+    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+
+    // Verify stored pending recovery contains NO PII (no address, phone, or recipient name)
+    const pendingRaw = sessionStorage.getItem('og_cart_checkout_pending_recovery') ?? '';
+    expect(pendingRaw).not.toBe('');
+    expect(pendingRaw).not.toMatch(/0900000000|Người Nhận|1 Đường A|HCM|Q1|P1/);
+    const pendingParsed = JSON.parse(pendingRaw) as { commandKey: string; paymentMethod: string; accountId: number };
+    expect(pendingParsed.accountId).toBe(42);
+    expect(pendingParsed.paymentMethod).toBe('E_WALLET_MOCK');
+
+    first.unmount();
+    vi.mocked(checkoutApi.previewGroupCheckout).mockClear();
+
+    // On reload: lookup by commandKey runs FIRST and recovers the created group -> opens payment route
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockResolvedValueOnce({
+      groupId: 'g-recovered-paid',
+      buyerId: 42,
+      commandKey: pendingParsed.commandKey,
+      state: 'READY',
+      paymentMethod: 'E_WALLET_MOCK',
+      expectedTotal: 130000,
+      groupSubtotal: 100000,
+      groupShippingFee: 30000,
+      groupVoucherDiscount: 0,
+      groupPointsDiscount: 0,
+      coinsUsed: 0,
+      orders: [
+        {
+          orderId: 77,
+          sellerId: 10,
+          totalAmount: 130000,
+          status: 'PAYMENT_PENDING',
+          items: [{ orderItemId: 1, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 100000 }],
+        },
+      ],
+    });
+
+    renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
+    expect(checkoutApi.getCheckoutGroupByCommandKey).toHaveBeenCalledWith(pendingParsed.commandKey);
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+
+    // Only ordered product 101 removed; unselected 999 remains in cart
+    await waitFor(() => {
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    });
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery')).toBeNull();
+  });
+
+  it('recovers an already-created 0-VND group by commandKey on reload, skips payment gateway, and keeps unselected items', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery',
+      JSON.stringify({
+        accountId: 42,
+        commandKey: 'BUY-NOW-101-ZERO-RECOVER',
+        fingerprint: 'fp-zero',
+        deliveryMethod: 'SELF_PICKUP',
+        paymentMethod: 'E_WALLET_MOCK',
+        voucherCode: 'V50K',
+        coinsRequested: 50000,
+        productIds: [101],
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockResolvedValueOnce({
+      groupId: 'g-recovered-zero',
+      buyerId: 42,
+      commandKey: 'BUY-NOW-101-ZERO-RECOVER',
+      state: 'PAID',
+      expectedTotal: 0,
+      groupSubtotal: 100000,
+      groupShippingFee: 0,
+      groupVoucherDiscount: 50000,
+      groupPointsDiscount: 50000,
+      coinsUsed: 50000,
+      orders: [
+        {
+          orderId: 88,
+          sellerId: 10,
+          totalAmount: 0,
+          status: 'PAID_HELD',
+          items: [{ orderItemId: 2, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 0 }],
+        },
+      ],
+    });
+
+    renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('zero-amount-group-success')).toBeInTheDocument();
+    expect(screen.getByText(/g-recovered-zero/)).toBeInTheDocument();
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+
+    await waitFor(() => {
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    });
+  });
+
+  it('restores paymentMethod/voucher/coins on 404 (never reached backend), retries with same commandKey, and uses a new key after edit', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    const previewWithOffers: GroupCheckoutPreviewResponse = {
+      ...singleItemPreview,
+      buyerCoinBalance: 50000,
+      maxRedeemableCoins: 50000,
+      coinRedemptionEnabled: true,
+      voucherCode: 'V20K',
+      paymentGroups: [
+        {
+          ...singleItemPreview.paymentGroups[0],
+          groupVoucherDiscount: 20000,
+          groupPointsDiscount: 10000,
+          coinsUsed: 10000,
+          expectedTotal: 100000,
+        },
+      ],
+    };
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(previewWithOffers);
+    // First POST never reached backend (network error)
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+
+    const firstKey = vi.mocked(checkoutApi.groupCheckout).mock.calls[0][0].commandKey;
+    first.unmount();
+
+    // Reload: lookup returns 404 (not created on backend)
+    const notFoundErr = new Error('Not found') as CheckoutApiError;
+    notFoundErr.status = 404;
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(notFoundErr);
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(new Error('Tạm dừng để kiểm tra khóa'));
+
+    const second = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('checkout-recovery-notice')).toBeInTheDocument();
+    await screen.findByDisplayValue('Người Nhận');
+    // Payment method E_WALLET_MOCK was restored!
+    expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('E_WALLET_MOCK');
+
+    // Retry without changing anything -> reuses EXACT SAME commandKey
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2));
+    const retryCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[1][0];
+    expect(retryCall.commandKey).toBe(firstKey);
+    expect(retryCall.paymentMethod).toBe('E_WALLET_MOCK');
+
+    // Now Buyer edits payment method to BANK_TRANSFER_MOCK -> NEW commandKey!
+    vi.mocked(checkoutApi.groupCheckout).mockResolvedValueOnce({
+      groupId: 'g-edited',
+      buyerId: 42,
+      commandKey: 'new-key',
+      state: 'READY',
+      expectedTotal: 100000,
+      groupSubtotal: 100000,
+      groupShippingFee: 30000,
+      groupVoucherDiscount: 20000,
+      groupPointsDiscount: 10000,
+      coinsUsed: 10000,
+      orders: [{ orderId: 99, sellerId: 10, totalAmount: 100000, status: 'PAYMENT_PENDING', items: [] }],
+    });
+    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'BANK_TRANSFER_MOCK' } });
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(3));
+    const editedCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[2][0];
+    expect(editedCall.paymentMethod).toBe('BANK_TRANSFER_MOCK');
+    expect(editedCall.commandKey).not.toBe(firstKey);
+    second.unmount();
+  });
+
+  it('keeps UNCONFIRMED state when lookup fails with network error and recovers on retry button click', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery',
+      JSON.stringify({
+        accountId: 42,
+        commandKey: 'BUY-NOW-101-RETRY-LOOKUP',
+        fingerprint: 'fp-retry',
+        deliveryMethod: 'CARRIER',
+        paymentMethod: 'E_WALLET_MOCK',
+        voucherCode: '',
+        coinsRequested: 0,
+        productIds: [101],
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({
+        groupId: 'g-after-retry',
+        buyerId: 42,
+        commandKey: 'BUY-NOW-101-RETRY-LOOKUP',
+        state: 'READY',
+        expectedTotal: 130000,
+        groupSubtotal: 100000,
+        groupShippingFee: 30000,
+        groupVoucherDiscount: 0,
+        groupPointsDiscount: 0,
+        coinsUsed: 0,
+        orders: [{ orderId: 100, sellerId: 10, totalAmount: 130000, status: 'PAYMENT_PENDING', items: [] }],
+      });
+
+    renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByTestId('retry-recovery-lookup-btn'));
+    expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
+    expect(checkoutApi.getCheckoutGroupByCommandKey).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not query, restore, or expose another account pending checkout after account switch', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery',
+      JSON.stringify({
+        accountId: 42,
+        commandKey: 'BUY-NOW-101-BUYER-42',
+        fingerprint: 'fp-42',
+        deliveryMethod: 'SELF_PICKUP',
+        paymentMethod: 'E_WALLET_MOCK',
+        voucherCode: 'PRIVATE50K',
+        coinsRequested: 50000,
+        productIds: [101],
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+
+    // Logged in as a DIFFERENT buyer (userId = 99)
+    renderWithAuth(99, [{ productId: 101, quantity: 1 }]);
+    await screen.findByTestId('submit-group-1');
+
+    expect(checkoutApi.getCheckoutGroupByCommandKey).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('checkout-recovery-unconfirmed')).not.toBeInTheDocument();
+    expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('VNPAY');
   });
 });

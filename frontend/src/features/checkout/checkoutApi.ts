@@ -282,6 +282,12 @@ export const checkoutApi = {
     return handleResponse<GroupCheckoutResponse>(res);
   },
 
+  async getCheckoutGroupByCommandKey(commandKey: string): Promise<GroupCheckoutResponse> {
+    const params = new URLSearchParams({ commandKey: commandKey.trim() });
+    const res = await authApi.authorizedFetch(`/commerce/checkout/groups/by-command-key?${params.toString()}`);
+    return handleResponse<GroupCheckoutResponse>(res);
+  },
+
   async getOrder(orderId: number): Promise<OrderCreated> {
     const res = await authApi.authorizedFetch(`/commerce/orders/${orderId}`);
     return handleResponse<OrderCreated>(res);
