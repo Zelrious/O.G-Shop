@@ -1,155 +1,233 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminDashboardPage } from './AdminDashboardPage';
-import { managementStore } from '../../features/management/managementStore';
-import { adminDashboardApi } from '../../features/management/adminDashboardApi';
+import {
+  adminDashboardApi,
+  ItemDemandReportResponse,
+  ReturnsReportResponse,
+  RevenueReportResponse,
+  UsersReportResponse,
+} from '../../features/management/adminDashboardApi';
 
-describe('AdminDashboardPage Component', () => {
-  it('puts the revenue chart and calculated month comparison inside the main card', () => {
-    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
-    const card = screen.getByRole('article', { name: 'Tổng doanh thu phí sàn (Năm 2026)' });
-    expect(card).toHaveTextContent('Giảm 56,6%');
-    expect(card).toHaveTextContent('Tháng 10 chưa kết thúc');
-    expect(card.querySelector('figure')).toHaveAttribute('aria-label', 'Doanh thu phí sàn theo tháng, đơn vị triệu đồng');
-    expect(card.parentElement?.querySelectorAll('.og-report-secondary > article')).toHaveLength(3);
+vi.mock('../../features/management/adminDashboardApi', () => ({
+  adminDashboardApi: {
+    getUsersReport: vi.fn(),
+    getRevenueReport: vi.fn(),
+    getItemDemandReport: vi.fn(),
+    getReturnsReport: vi.fn(),
+    downloadUsersCsv: vi.fn(),
+    downloadRevenueCsv: vi.fn(),
+    downloadItemDemandCsv: vi.fn(),
+    downloadCategoryReturnsCsv: vi.fn(),
+  },
+}));
+
+const mockUsersReport: UsersReportResponse = {
+  cutoffAt: '2026-11-15T10:00:00Z',
+  timezone: 'Asia/Ho_Chi_Minh',
+  fromDate: '2026-10-16',
+  toDate: '2026-11-15',
+  granularity: 'MONTH',
+  totalActiveUsers: 4,
+  newActiveUsersInPeriod: 3,
+  buyerOnlyCount: 1,
+  sellerOnlyCount: 1,
+  bothBuyerAndSellerCount: 1,
+  staffOrOtherCount: 1,
+  inactiveOrSuspendedCount: 2,
+  historyAvailableFrom: '2026-10-01T00:00:00Z',
+  historyLimitationNote: 'Lịch sử chuyển trạng thái tài khoản có từ V20.',
+  roleBreakdown: [
+    { groupCode: 'BUYER_ONLY', label: 'Chỉ Người mua (Buyer)', count: 1, percentage: 25.0 },
+    { groupCode: 'SELLER_ONLY', label: 'Chỉ Người bán (Seller)', count: 1, percentage: 25.0 },
+    { groupCode: 'BOTH_BUYER_AND_SELLER', label: 'Kiêm Buyer & Seller (đếm 1 lần)', count: 1, percentage: 25.0 },
+    { groupCode: 'STAFF_OTHER', label: 'Quản trị / KTV / Khác', count: 1, percentage: 25.0 },
+  ],
+  series: [
+    { periodLabel: '2026-10', newUsers: 1, activeUsersAtPeriodEnd: 1 },
+    { periodLabel: '2026-11', newUsers: 3, activeUsersAtPeriodEnd: 4 },
+  ],
+};
+
+const mockRevenueReport: RevenueReportResponse = {
+  cutoffAt: '2026-11-15T10:00:00Z',
+  timezone: 'Asia/Ho_Chi_Minh',
+  fromDate: '2026-10-16',
+  toDate: '2026-11-15',
+  granularity: 'MONTH',
+  totalFeeRevenueVnd: 35000,
+  initialFeeRevenueVnd: 20000,
+  supplementaryFeeRevenueVnd: 15000,
+  receiptCount: 2,
+  totalGmvVnd: 500000,
+  escrowBalanceVnd: 300000,
+  paidOrderCount: 2,
+  revenueChangePercent: 100.0,
+  trendLabel: 'Tăng mới',
+  revenueDefinitionNote: 'Doanh thu sàn chỉ gồm phí đăng ban đầu và phí bổ sung đã thu thành công.',
+  series: [
+    { periodLabel: '2026-10', initialFeeVnd: 0, supplementaryFeeVnd: 0, totalFeeVnd: 0, receiptCount: 0, gmvVnd: 0, orderCount: 0 },
+    { periodLabel: '2026-11', initialFeeVnd: 20000, supplementaryFeeVnd: 15000, totalFeeVnd: 35000, receiptCount: 2, gmvVnd: 500000, orderCount: 2 },
+  ],
+};
+
+const mockDemandReport: ItemDemandReportResponse = {
+  cutoffAt: '2026-11-15T10:00:00Z',
+  timezone: 'Asia/Ho_Chi_Minh',
+  fromDate: '2026-10-16',
+  toDate: '2026-11-15',
+  selectedCategories: [],
+  limit: 5,
+  dataTrackingSince: '2026-11-01T00:00:00Z',
+  zeroCountRule: 'Nhóm Ít nhất bao gồm sản phẩm 0 lượt.',
+  searchMetricDefinition: 'Lượt tìm kiếm: SEARCH events.',
+  interactionMetricDefinition: 'Lượt tương tác: VIEW events.',
+  purchaseMetricDefinition: 'Lượt mua: đơn đã thanh toán.',
+  mostSearched: [{ productId: 10, productTitle: 'Máy ảnh Film', categories: 'Máy ảnh, Vintage', searchCount: 9, interactionCount: 2, purchaseCount: 1 }],
+  leastSearched: [{ productId: 12, productTitle: 'Đèn bàn cổ', categories: 'Nội thất', searchCount: 0, interactionCount: 0, purchaseCount: 0 }],
+  mostInteracted: [{ productId: 11, productTitle: 'Tai nghe Hi-Fi', categories: 'Âm thanh', searchCount: 1, interactionCount: 7, purchaseCount: 0 }],
+  leastInteracted: [{ productId: 12, productTitle: 'Đèn bàn cổ', categories: 'Nội thất', searchCount: 0, interactionCount: 0, purchaseCount: 0 }],
+  mostPurchased: [{ productId: 13, productTitle: 'Áo khoác da', categories: 'Thời trang', searchCount: 2, interactionCount: 3, purchaseCount: 4 }],
+  leastPurchased: [{ productId: 12, productTitle: 'Đèn bàn cổ', categories: 'Nội thất', searchCount: 0, interactionCount: 0, purchaseCount: 0 }],
+};
+
+const mockReturnsReport: ReturnsReportResponse = {
+  cutoffAt: '2026-11-15T10:00:00Z',
+  timezone: 'Asia/Ho_Chi_Minh',
+  fromDate: '2026-10-16',
+  toDate: '2026-11-15',
+  caseTypeFilter: 'ALL',
+  totalResolvedCases: 3,
+  returnRefundedCount: 1,
+  returnExemptNoRefundCount: 1,
+  returnRejectedCount: 0,
+  returnWithdrawnCount: 0,
+  systemIssueConfirmedCount: 1,
+  systemIssueRejectedCount: 0,
+  openPendingCount: 2,
+  categoryBreakdown: [
+    { category: 'Điện tử', totalOrders: 2, returnCount: 2, complaintCount: 0, returnRate: '100.0%', primaryIssue: 'Tổng hợp' },
+    { category: 'Phụ kiện', totalOrders: 1, returnCount: 1, complaintCount: 0, returnRate: '100.0%', primaryIssue: 'Tổng hợp' },
+  ],
+  resolvedCases: [],
+  multiCategoryBreakdownNote: 'Một hồ sơ của đơn hàng gồm nhiều danh mục chỉ được cộng một lần duy nhất trong tổng số hồ sơ.',
+};
+
+describe('AdminDashboardPage (UC78–UC81 Real Data)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(adminDashboardApi.getUsersReport).mockResolvedValue(mockUsersReport);
+    vi.mocked(adminDashboardApi.getRevenueReport).mockResolvedValue(mockRevenueReport);
+    vi.mocked(adminDashboardApi.getItemDemandReport).mockResolvedValue(mockDemandReport);
+    vi.mocked(adminDashboardApi.getReturnsReport).mockResolvedValue(mockReturnsReport);
+    vi.mocked(adminDashboardApi.downloadUsersCsv).mockResolvedValue(undefined);
+    vi.mocked(adminDashboardApi.downloadRevenueCsv).mockResolvedValue(undefined);
+    vi.mocked(adminDashboardApi.downloadItemDemandCsv).mockResolvedValue(undefined);
+    vi.mocked(adminDashboardApi.downloadCategoryReturnsCsv).mockResolvedValue(undefined);
   });
-  it('renders revenue charts, user stats, top searches, and triggers CSV export', () => {
-    const exportRevenueSpy = vi.spyOn(managementStore, 'exportRevenueDataCsv').mockImplementation(() => {});
-    const exportUserSpy = vi.spyOn(managementStore, 'exportUserDataCsv').mockImplementation(() => {});
 
+  it('renders real UC78-UC81 metrics without any fake baseline numbers and switches UC80 metric tabs', async () => {
     render(
       <MemoryRouter>
         <AdminDashboardPage />
       </MemoryRouter>
     );
 
-    // Title
-    expect(screen.getByRole('heading', { level: 1, name: /Tổng quan doanh thu & Báo cáo quản trị/i })).toBeInTheDocument();
+    expect(await screen.findByTestId('uc79-total-fee')).toHaveTextContent('35.000 ₫');
+    expect(screen.getByTestId('uc79-total-gmv')).toHaveTextContent('500.000 ₫');
+    expect(screen.getByTestId('uc79-escrow-balance')).toHaveTextContent('300.000 ₫');
+    expect(screen.getByTestId('uc78-total-active')).toHaveTextContent('4');
+    expect(screen.getByTestId('uc81-total-resolved')).toHaveTextContent('3');
+    expect(screen.getByTestId('uc81-open-pending')).toHaveTextContent('2');
 
-    // Check KPIs
-    expect(screen.getByText('Tổng doanh thu phí sàn (Năm 2026)')).toBeInTheDocument();
-    expect(screen.getByText('Tổng giá trị hàng hóa (GMV)')).toBeInTheDocument();
+    // No legacy fake baseline numbers anywhere
+    expect(screen.queryByText(/254\.750\.000|3\.890|iPhone 13/)).not.toBeInTheDocument();
 
-    // Check Export Buttons
-    const exportRevBtn = screen.getByRole('button', { name: /Kết xuất báo cáo doanh thu \(CSV\)/i });
-    expect(exportRevBtn).toBeInTheDocument();
-    fireEvent.click(exportRevBtn);
-    expect(exportRevenueSpy).toHaveBeenCalled();
+    // UC80 separate rankings per metric
+    expect(screen.getByTestId('uc80-most-table')).toHaveTextContent('Máy ảnh Film');
+    expect(screen.getByTestId('uc80-least-table')).toHaveTextContent('Đèn bàn cổ');
 
-    const exportUserBtn = screen.getByRole('button', { name: /Kết xuất báo cáo người dùng \(CSV\)/i });
-    expect(exportUserBtn).toBeInTheDocument();
-    fireEvent.click(exportUserBtn);
-    expect(exportUserSpy).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Lượt tương tác (Xem)' }));
+    expect(screen.getByTestId('uc80-most-table')).toHaveTextContent('Tai nghe Hi-Fi');
 
-    // Check Top Searched Items
-    expect(screen.getByText('iPhone 13 / 14 cũ 99%')).toBeInTheDocument();
-    expect(screen.getByText('Máy ảnh Fujifilm X-T series')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Lượt mua' }));
+    expect(screen.getByTestId('uc80-most-table')).toHaveTextContent('Áo khoác da');
   });
 
-  it('keeps the visible report when export fails and retries the same snapshot', async () => {
-    vi.spyOn(adminDashboardApi,'getReturnsReport').mockResolvedValueOnce({
-      cutoffAt: '2026-11-25T10:00:00Z',
-      timezone: 'Asia/Ho_Chi_Minh',
-      fromDate: '2026-11-01',
-      toDate: '2026-11-25',
-      caseTypeFilter: 'ALL',
-      totalResolvedCases: 3,
-      returnRefundedCount: 1,
-      returnExemptNoRefundCount: 0,
-      returnRejectedCount: 0,
-      returnWithdrawnCount: 1,
-      systemIssueConfirmedCount: 1,
-      systemIssueRejectedCount: 0,
-      categoryBreakdown: [],
-      resolvedCases: [],
-    });
-    const download = vi.spyOn(adminDashboardApi,'downloadCategoryReturnsCsv').mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce();
-    const fake = vi.spyOn(managementStore,'exportReturnComplaintCsv');
-    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
-    await screen.findByText('Hồ sơ đã chốt');
-    const button = screen.getByRole('button',{name:/Kết xuất báo cáo khiếu nại/});
-    fireEvent.click(button);
-    await screen.findByText(/Chưa xuất được tệp/);
-    expect(screen.getByText('Hồ sơ đã chốt')).toBeInTheDocument();
-    fireEvent.click(button);
-    await waitFor(() => expect(download).toHaveBeenCalledTimes(2));
-    expect(download.mock.calls[0]).toEqual(download.mock.calls[1]);
-    expect(fake).not.toHaveBeenCalled();
-  });
-  it('distinguishes a failed query from a genuinely empty period', async () => {
-    vi.spyOn(adminDashboardApi,'getReturnsReport').mockRejectedValueOnce(new Error('Chưa tổng hợp được dữ liệu'));
-    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
-    await screen.findByText(/Chưa tổng hợp được dữ liệu/);
-    expect(screen.queryByText('Hồ sơ đã chốt')).toBeNull();
-    expect(screen.queryByText('Điện thoại & Máy tính bảng')).toBeNull();
-  });
-  it('renders an empty period with its pending balance and no category chart', async () => {
-    vi.spyOn(adminDashboardApi,'getReturnsReport').mockResolvedValueOnce({
-      cutoffAt:'2026-11-25T10:00:00Z',timezone:'Asia/Ho_Chi_Minh',fromDate:'2026-11-01',toDate:'2026-11-25',
-      caseTypeFilter:'ALL',totalResolvedCases:0,returnRefundedCount:0,returnExemptNoRefundCount:0,
-      returnRejectedCount:0,returnWithdrawnCount:0,systemIssueConfirmedCount:0,systemIssueRejectedCount:0,
-      openPendingCount:2,categoryBreakdown:[],resolvedCases:[]
-    });
-    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
-    await screen.findByText(/Chưa có dữ liệu phát sinh/);
-    expect(screen.getByText(/Hồ sơ đang chờ cuối kỳ: 2/)).toBeInTheDocument();
-    expect(screen.queryByRole('figure',{name:/Biểu đồ hồ sơ/})).toBeNull();
-  });
-  it('uses the same category and cutoff for the chart, table and export', async () => {
-    const cats=['Điện tử','Quần áo'].map(category => ({category,totalOrders:1,returnCount:1,complaintCount:0,returnRate:'100%',primaryIssue:''}));
-    vi.spyOn(adminDashboardApi,'getReturnsReport').mockImplementation(async filters => {
-      const rows=cats.filter(row => !filters?.categories || filters.categories.includes(row.category));
-      return {cutoffAt:'2026-11-25T10:00:00Z',timezone:'Asia/Ho_Chi_Minh',fromDate:'2026-11-01',toDate:'2026-11-25',
-        caseTypeFilter:'ALL',totalResolvedCases:rows.length,returnRefundedCount:rows.length,returnExemptNoRefundCount:0,
-        returnRejectedCount:0,returnWithdrawnCount:0,systemIssueConfirmedCount:0,systemIssueRejectedCount:0,
-        openPendingCount:0,categoryBreakdown:rows,resolvedCases:[]};
-    });
-    const csv=vi.spyOn(adminDashboardApi,'downloadCategoryReturnsCsv').mockResolvedValue();
-    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
-    fireEvent.click(await screen.findByLabelText('Chọn ngành hàng Điện tử'));
-    await waitFor(() => expect(screen.queryByLabelText('Chọn ngành hàng Quần áo')).toBeNull());
-    expect(screen.getAllByRole('meter')).toHaveLength(1);
-    expect(screen.getByRole('option',{name:'Quần áo'})).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button',{name:/Kết xuất báo cáo khiếu nại/}));
-    expect(csv).toHaveBeenCalledWith(['Điện tử'],expect.objectContaining({cutoffAt:'2026-11-25T10:00:00Z'}));
-  });
-  it('loads UC81 report snapshot and passes exact cutoffAt to CSV export, surfacing Exc 4a on failure', async () => {
-    const reportSpy = vi.spyOn(adminDashboardApi, 'getReturnsReport').mockResolvedValueOnce({
-      cutoffAt: '2026-11-25T10:00:00Z',
-      timezone: 'Asia/Ho_Chi_Minh',
-      fromDate: '2026-11-01',
-      toDate: '2026-11-25',
-      caseTypeFilter: 'ALL',
-      totalResolvedCases: 3,
-      returnRefundedCount: 1,
-      returnExemptNoRefundCount: 0,
-      returnRejectedCount: 0,
-      returnWithdrawnCount: 1,
-      systemIssueConfirmedCount: 1,
-      systemIssueRejectedCount: 0,
-      categoryBreakdown: [],
-      resolvedCases: [],
-    });
-    const csvSpy = vi.spyOn(adminDashboardApi, 'downloadCategoryReturnsCsv').mockResolvedValueOnce();
-    vi.spyOn(managementStore, 'exportReturnComplaintCsv').mockImplementation(() => {});
-
+  it('exports CSV for all 4 UCs using the exact snapshot filters and cutoffAt', async () => {
     render(
       <MemoryRouter>
         <AdminDashboardPage />
       </MemoryRouter>
     );
+    await screen.findByTestId('uc79-total-fee');
 
-    await waitFor(() => {
-      expect(reportSpy).toHaveBeenCalled();
-      expect(screen.getByText(/Hồ sơ đã chốt/)).toBeInTheDocument();
-    });
-
+    fireEvent.click(screen.getByRole('button', { name: /Kết xuất báo cáo doanh thu \(CSV\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kết xuất báo cáo người dùng \(CSV\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kết xuất thống kê tìm mua \(CSV\)/i }));
     fireEvent.click(screen.getByRole('button', { name: /Kết xuất báo cáo khiếu nại \(CSV\)/i }));
+
     await waitFor(() => {
-      expect(csvSpy).toHaveBeenCalledWith(undefined, expect.objectContaining({
-        cutoffAt: '2026-11-25T10:00:00Z',
-      }));
+      expect(adminDashboardApi.downloadRevenueCsv).toHaveBeenCalledWith(
+        expect.objectContaining({ fromDate: '2026-10-16', toDate: '2026-11-15', timezone: 'Asia/Ho_Chi_Minh', cutoffAt: '2026-11-15T10:00:00Z' })
+      );
+      expect(adminDashboardApi.downloadUsersCsv).toHaveBeenCalledWith(
+        expect.objectContaining({ fromDate: '2026-10-16', toDate: '2026-11-15', timezone: 'Asia/Ho_Chi_Minh', cutoffAt: '2026-11-15T10:00:00Z' })
+      );
+      expect(adminDashboardApi.downloadItemDemandCsv).toHaveBeenCalledWith(
+        expect.objectContaining({ fromDate: '2026-10-16', toDate: '2026-11-15', timezone: 'Asia/Ho_Chi_Minh', cutoffAt: '2026-11-15T10:00:00Z' })
+      );
+      expect(adminDashboardApi.downloadCategoryReturnsCsv).toHaveBeenCalledWith(
+        undefined,
+        expect.objectContaining({ fromDate: '2026-10-16', toDate: '2026-11-15', timezone: 'Asia/Ho_Chi_Minh', cutoffAt: '2026-11-15T10:00:00Z' })
+      );
     });
+  });
+
+  it('shows empty state for valid 0-record period and explicit load error on API failure without faking 0', async () => {
+    vi.mocked(adminDashboardApi.getRevenueReport).mockRejectedValueOnce(new Error('Lỗi kết nối CSDL UC79'));
+    vi.mocked(adminDashboardApi.getReturnsReport).mockResolvedValueOnce({
+      ...mockReturnsReport,
+      totalResolvedCases: 0,
+      openPendingCount: 2,
+      categoryBreakdown: [],
+    });
+
+    render(
+      <MemoryRouter>
+        <AdminDashboardPage />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('uc79-error')).toHaveTextContent('Lỗi kết nối CSDL UC79');
+    expect(screen.queryByTestId('uc79-total-fee')).not.toBeInTheDocument();
+    expect(await screen.findByText(/Chưa có dữ liệu phát sinh/i)).toBeInTheDocument();
+    expect(screen.getByText(/Hồ sơ đang chờ cuối kỳ: 2/i)).toBeInTheDocument();
+  });
+
+  it('keeps UC81 snapshot visible on CSV failure and retries with the same cutoffAt', async () => {
+    vi.mocked(adminDashboardApi.downloadCategoryReturnsCsv)
+      .mockRejectedValueOnce(new Error('export failed'))
+      .mockResolvedValueOnce(undefined);
+
+    render(
+      <MemoryRouter>
+        <AdminDashboardPage />
+      </MemoryRouter>
+    );
+    await screen.findByTestId('uc81-total-resolved');
+
+    const exportBtn = screen.getByRole('button', { name: /Kết xuất báo cáo khiếu nại \(CSV\)/i });
+    fireEvent.click(exportBtn);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Chưa xuất được tệp/i);
+    expect(screen.getByTestId('uc81-total-resolved')).toHaveTextContent('3');
+
+    fireEvent.click(exportBtn);
+    await waitFor(() => expect(adminDashboardApi.downloadCategoryReturnsCsv).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(adminDashboardApi.downloadCategoryReturnsCsv).mock.calls[1][1]).toEqual(
+      expect.objectContaining({ cutoffAt: '2026-11-15T10:00:00Z' })
+    );
   });
 });

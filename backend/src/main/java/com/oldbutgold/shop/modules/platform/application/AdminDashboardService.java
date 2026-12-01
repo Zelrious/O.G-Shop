@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.platform.application;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.oldbutgold.shop.modules.platform.api.AdminDashboardDtos.*;
 import com.oldbutgold.shop.modules.platform.infrastructure.persistence.AdminDashboardRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,59 +33,24 @@ public class AdminDashboardService {
         }
     }
 
-    public DashboardStatsResponse getDashboardStats() {
-        long totalRevenue = repository.getTotalPlatformRevenue();
-        long totalGmv = repository.getTotalGmv();
-        long escrowBalance = repository.getEscrowBalance();
-        int totalUsers = repository.getTotalUsers();
-        int newUsersThisMonth = repository.getNewUsersThisMonth();
-        double disputeRate = repository.getDisputeRate();
-        int disputeCount = repository.getDisputeCount();
+    private record ReportWindow(
+            String timezone,
+            ZoneId zoneId,
+            LocalDate fromDate,
+            LocalDate toDate,
+            Instant fromInstant,
+            Instant toExclusiveInstant,
+            Instant cutoffAt,
+            String granularity
+    ) {}
 
-        List<MonthlyRevenuePoint> monthlyRevenue = repository.getMonthlyRevenue();
-        List<MonthlyUserGrowthPoint> userGrowth = repository.getMonthlyUserGrowth();
-        List<SearchTrendItem> topSearched = repository.getTopSearchedItems();
-        List<SearchTrendItem> leastSearched = repository.getLeastSearchedItems();
-        List<CategoryReturnStat> categoryReturns = repository.getCategoryReturns();
-
-        double revenueChangePercent = 0.0;
-        String trendLabel = "Tăng 0.0%";
-        if (monthlyRevenue.size() >= 2) {
-            MonthlyRevenuePoint latest = monthlyRevenue.get(monthlyRevenue.size() - 1);
-            MonthlyRevenuePoint previous = monthlyRevenue.get(monthlyRevenue.size() - 2);
-            if (previous.revenue() > 0) {
-                revenueChangePercent = (latest.revenue() - previous.revenue()) / previous.revenue() * 100.0;
-                double absChange = Math.abs(revenueChangePercent);
-                String formatted = String.format(Locale.GERMANY, "%.1f%%", absChange);
-                trendLabel = (revenueChangePercent < 0 ? "Giảm " : "Tăng ") + formatted;
-            }
-        }
-
-        return new DashboardStatsResponse(
-                totalRevenue,
-                totalGmv,
-                escrowBalance,
-                totalUsers,
-                newUsersThisMonth,
-                disputeRate,
-                disputeCount,
-                Math.round(revenueChangePercent * 10.0) / 10.0,
-                trendLabel,
-                monthlyRevenue,
-                userGrowth,
-                topSearched,
-                leastSearched,
-                categoryReturns
-        );
-    }
-
-    public ReturnsReportResponse getReturnsReport(
+    private ReportWindow resolveWindow(
             LocalDate fromDate,
             LocalDate toDate,
             String timezone,
-            String caseType,
-            List<String> categories,
-            Instant requestedCutoffAt
+            String granularity,
+            Instant requestedCutoffAt,
+            int defaultLookbackDays
     ) {
         String effectiveTz = (timezone == null || timezone.isBlank()) ? "Asia/Ho_Chi_Minh" : timezone.trim();
         ZoneId zoneId;
@@ -96,27 +62,254 @@ public class AdminDashboardService {
 
         LocalDate today = LocalDate.now(clock.withZone(zoneId));
         LocalDate effectiveTo = toDate != null ? toDate : today;
-        LocalDate effectiveFrom = fromDate != null ? fromDate : effectiveTo.minusDays(30);
+        LocalDate effectiveFrom = fromDate != null ? fromDate : effectiveTo.minusDays(defaultLookbackDays);
         if (effectiveFrom.isAfter(effectiveTo)) {
             throw new IllegalArgumentException("Khoảng thời gian báo cáo không hợp lệ: fromDate không được lớn hơn toDate.");
         }
+
+        String effectiveGranularity = (granularity == null || granularity.isBlank())
+                ? "MONTH"
+                : granularity.trim().toUpperCase(Locale.ROOT);
+        if (!List.of("DAY", "WEEK", "MONTH", "YEAR").contains(effectiveGranularity)) {
+            throw new IllegalArgumentException("Đơn vị tổng hợp thời gian không hợp lệ: " + effectiveGranularity);
+        }
+
+        Instant fromInstant = effectiveFrom.atStartOfDay(zoneId).toInstant();
+        Instant toExclusiveInstant = effectiveTo.plusDays(1).atStartOfDay(zoneId).toInstant();
+        Instant effectiveCutoff = requestedCutoffAt != null ? requestedCutoffAt : clock.instant();
+        return new ReportWindow(
+                effectiveTz, zoneId, effectiveFrom, effectiveTo,
+                fromInstant, toExclusiveInstant, effectiveCutoff, effectiveGranularity
+        );
+    }
+
+    // =========================================================================
+    // UC78 — Active Users Report
+    // =========================================================================
+
+    public UsersReportResponse getUsersReport(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            String granularity,
+            Instant requestedCutoffAt
+    ) {
+        ReportWindow w = resolveWindow(fromDate, toDate, timezone, granularity, requestedCutoffAt, 180);
+        return repository.queryUsersReport(
+                w.fromInstant(), w.toExclusiveInstant(), w.cutoffAt(),
+                w.timezone(), w.fromDate(), w.toDate(), w.granularity()
+        );
+    }
+
+    public byte[] exportUsersReportCsv(
+            Long adminId,
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            String granularity,
+            Instant cutoffAt
+    ) {
+        UsersReportResponse report = getUsersReport(fromDate, toDate, timezone, granularity, cutoffAt);
+        var filters = JsonNodeFactory.instance.objectNode();
+        filters.put("fromDate", report.fromDate().toString());
+        filters.put("toDate", report.toDate().toString());
+        filters.put("granularity", report.granularity());
+        repository.recordExportRun(adminId, "USERS", filters.toString(), report.timezone(), report.cutoffAt());
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Thời điểm tổng hợp (cutoffAt),Múi giờ,Từ ngày,Đến ngày,Kỳ tổng hợp,Tổng tài khoản hoạt động (không trùng vai trò),Tài khoản hoạt động mới trong kỳ,Chỉ Buyer,Chỉ Seller,Kiêm Buyer & Seller,Quản trị / KTV / Khác,Không hoạt động / Đã khóa,Mốc lịch sử trạng thái\n");
+        sb.append(String.format("%s,%s,%s,%s,%s,%d,%d,%d,%d,%d,%d,%d,%s\n",
+                report.cutoffAt(),
+                escapeCsv(report.timezone()),
+                report.fromDate(),
+                report.toDate(),
+                escapeCsv(report.granularity()),
+                report.totalActiveUsers(),
+                report.newActiveUsersInPeriod(),
+                report.buyerOnlyCount(),
+                report.sellerOnlyCount(),
+                report.bothBuyerAndSellerCount(),
+                report.staffOrOtherCount(),
+                report.inactiveOrSuspendedCount(),
+                report.historyAvailableFrom() != null ? report.historyAvailableFrom().toString() : "N/A"
+        ));
+        sb.append("Ghi chú lịch sử,").append(escapeCsv(report.historyLimitationNote())).append("\n\n");
+
+        sb.append("Nhóm vai trò,Số lượng tài khoản hoạt động,Tỷ trọng (%)\n");
+        for (UserRoleSlice slice : report.roleBreakdown()) {
+            sb.append(String.format(Locale.US, "%s,%d,%.1f%%\n",
+                    escapeCsv(slice.label()), slice.count(), slice.percentage()));
+        }
+        sb.append("\nKỳ,Tài khoản hoạt động mới,Tổng tài khoản hoạt động cuối kỳ\n");
+        for (UserTimeSeriesPoint pt : report.series()) {
+            sb.append(String.format("%s,%d,%d\n",
+                    escapeCsv(pt.periodLabel()), pt.newUsers(), pt.activeUsersAtPeriodEnd()));
+        }
+        return prependBom(sb.toString());
+    }
+
+    // =========================================================================
+    // UC79 — Listing Fee Revenue Report
+    // =========================================================================
+
+    public RevenueReportResponse getRevenueReport(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            String granularity,
+            Instant requestedCutoffAt
+    ) {
+        ReportWindow w = resolveWindow(fromDate, toDate, timezone, granularity, requestedCutoffAt, 180);
+        return repository.queryRevenueReport(
+                w.fromInstant(), w.toExclusiveInstant(), w.cutoffAt(),
+                w.timezone(), w.fromDate(), w.toDate(), w.granularity()
+        );
+    }
+
+    public byte[] exportRevenueReportCsv(
+            Long adminId,
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            String granularity,
+            Instant cutoffAt
+    ) {
+        RevenueReportResponse report = getRevenueReport(fromDate, toDate, timezone, granularity, cutoffAt);
+        var filters = JsonNodeFactory.instance.objectNode();
+        filters.put("fromDate", report.fromDate().toString());
+        filters.put("toDate", report.toDate().toString());
+        filters.put("granularity", report.granularity());
+        repository.recordExportRun(adminId, "LISTING_REVENUE", filters.toString(), report.timezone(), report.cutoffAt());
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Thời điểm tổng hợp (cutoffAt),Múi giờ,Từ ngày,Đến ngày,Kỳ tổng hợp,Tổng doanh thu phí sàn (VNĐ),Phí đăng ban đầu (VNĐ),Phí bổ sung (VNĐ),Số biên lai đã thu,Tổng giá trị đơn GMV - không phải doanh thu sàn (VNĐ),Tiền đang giữ Escrow - không phải doanh thu sàn (VNĐ),Số đơn đã thanh toán\n");
+        sb.append(String.format("%s,%s,%s,%s,%s,%d,%d,%d,%d,%d,%d,%d\n",
+                report.cutoffAt(),
+                escapeCsv(report.timezone()),
+                report.fromDate(),
+                report.toDate(),
+                escapeCsv(report.granularity()),
+                report.totalFeeRevenueVnd(),
+                report.initialFeeRevenueVnd(),
+                report.supplementaryFeeRevenueVnd(),
+                report.receiptCount(),
+                report.totalGmvVnd(),
+                report.escrowBalanceVnd(),
+                report.paidOrderCount()
+        ));
+        sb.append("Định nghĩa doanh thu,").append(escapeCsv(report.revenueDefinitionNote())).append("\n\n");
+
+        sb.append("Kỳ,Phí đăng ban đầu (VNĐ),Phí bổ sung (VNĐ),Tổng doanh thu phí sàn (VNĐ),Số biên lai đã thu,Tổng giá trị đơn GMV (VNĐ),Số đơn đã thanh toán\n");
+        for (RevenueSeriesPoint pt : report.series()) {
+            sb.append(String.format("%s,%d,%d,%d,%d,%d,%d\n",
+                    escapeCsv(pt.periodLabel()),
+                    pt.initialFeeVnd(),
+                    pt.supplementaryFeeVnd(),
+                    pt.totalFeeVnd(),
+                    pt.receiptCount(),
+                    pt.gmvVnd(),
+                    pt.orderCount()));
+        }
+        return prependBom(sb.toString());
+    }
+
+    // =========================================================================
+    // UC80 — Item Demand Report (Search, Interaction, Purchase separated)
+    // =========================================================================
+
+    public ItemDemandReportResponse getItemDemandReport(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            List<String> categories,
+            int limit,
+            Instant requestedCutoffAt
+    ) {
+        ReportWindow w = resolveWindow(fromDate, toDate, timezone, "MONTH", requestedCutoffAt, 30);
+        return repository.queryItemDemandReport(
+                w.fromInstant(), w.toExclusiveInstant(), w.cutoffAt(),
+                w.timezone(), w.fromDate(), w.toDate(), categories, limit
+        );
+    }
+
+    public byte[] exportItemDemandReportCsv(
+            Long adminId,
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            List<String> categories,
+            int limit,
+            Instant cutoffAt
+    ) {
+        ItemDemandReportResponse report = getItemDemandReport(fromDate, toDate, timezone, categories, limit, cutoffAt);
+        var filters = JsonNodeFactory.instance.objectNode();
+        filters.put("fromDate", report.fromDate().toString());
+        filters.put("toDate", report.toDate().toString());
+        filters.put("limit", report.limit());
+        var catArray = filters.putArray("categories");
+        report.selectedCategories().forEach(catArray::add);
+        repository.recordExportRun(adminId, "SEARCH", filters.toString(), report.timezone(), report.cutoffAt());
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("Thời điểm tổng hợp (cutoffAt),Múi giờ,Từ ngày,Đến ngày,Mốc bắt đầu ghi nhận sự kiện,Quy tắc nhóm ít nhất\n");
+        sb.append(String.format("%s,%s,%s,%s,%s,%s\n\n",
+                report.cutoffAt(),
+                escapeCsv(report.timezone()),
+                report.fromDate(),
+                report.toDate(),
+                report.dataTrackingSince() != null ? report.dataTrackingSince().toString() : "N/A",
+                escapeCsv(report.zeroCountRule())
+        ));
+        sb.append("Nhóm xếp hạng,Chỉ số,Mã sản phẩm,Tên mặt hàng,Danh mục,Lượt tìm kiếm,Lượt tương tác (xem),Lượt mua (đơn đã thanh toán)\n");
+        appendItemDemandRows(sb, "NHIỀU NHẤT", "TIM_KIEM", report.mostSearched());
+        appendItemDemandRows(sb, "ÍT NHẤT", "TIM_KIEM", report.leastSearched());
+        appendItemDemandRows(sb, "NHIỀU NHẤT", "TUONG_TAC", report.mostInteracted());
+        appendItemDemandRows(sb, "ÍT NHẤT", "TUONG_TAC", report.leastInteracted());
+        appendItemDemandRows(sb, "NHIỀU NHẤT", "MUA", report.mostPurchased());
+        appendItemDemandRows(sb, "ÍT NHẤT", "MUA", report.leastPurchased());
+        return prependBom(sb.toString());
+    }
+
+    private static void appendItemDemandRows(StringBuilder sb, String rankGroup, String metric, List<ItemDemandRow> rows) {
+        for (ItemDemandRow row : rows) {
+            sb.append(String.format("%s,%s,%d,%s,%s,%d,%d,%d\n",
+                    escapeCsv(rankGroup),
+                    escapeCsv(metric),
+                    row.productId(),
+                    escapeCsv(row.productTitle()),
+                    escapeCsv(row.categories()),
+                    row.searchCount(),
+                    row.interactionCount(),
+                    row.purchaseCount()));
+        }
+    }
+
+    // =========================================================================
+    // UC81 — Returns & Complaints Report
+    // =========================================================================
+
+    public ReturnsReportResponse getReturnsReport(
+            LocalDate fromDate,
+            LocalDate toDate,
+            String timezone,
+            String caseType,
+            List<String> categories,
+            Instant requestedCutoffAt
+    ) {
+        ReportWindow w = resolveWindow(fromDate, toDate, timezone, "MONTH", requestedCutoffAt, 30);
 
         String effectiveType = (caseType == null || caseType.isBlank()) ? "ALL" : caseType.trim().toUpperCase(Locale.ROOT);
         if (!"ALL".equals(effectiveType) && !"RETURN".equals(effectiveType) && !"SYSTEM_ISSUE".equals(effectiveType)) {
             throw new IllegalArgumentException("Loại hồ sơ lọc không hợp lệ: " + effectiveType);
         }
 
-        Instant fromInstant = effectiveFrom.atStartOfDay(zoneId).toInstant();
-        Instant toExclusiveInstant = effectiveTo.plusDays(1).atStartOfDay(zoneId).toInstant();
-        Instant effectiveCutoff = requestedCutoffAt != null ? requestedCutoffAt : clock.instant();
-
         return repository.queryResolvedCasesReport(
-                fromInstant,
-                toExclusiveInstant,
-                effectiveCutoff,
-                effectiveTz,
-                effectiveFrom,
-                effectiveTo,
+                w.fromInstant(),
+                w.toExclusiveInstant(),
+                w.cutoffAt(),
+                w.timezone(),
+                w.fromDate(),
+                w.toDate(),
                 effectiveType,
                 categories
         );
@@ -132,7 +325,7 @@ public class AdminDashboardService {
             Instant cutoffAt
     ) {
         ReturnsReportResponse report = getReturnsReport(fromDate, toDate, timezone, caseType, categories, cutoffAt);
-        var filters = com.fasterxml.jackson.databind.node.JsonNodeFactory.instance.objectNode();
+        var filters = JsonNodeFactory.instance.objectNode();
         filters.put("fromDate", report.fromDate().toString());
         filters.put("toDate", report.toDate().toString());
         filters.put("caseType", report.caseTypeFilter());
@@ -142,7 +335,7 @@ public class AdminDashboardService {
 
         StringBuilder sb = new StringBuilder();
         sb.append("Thời điểm tổng hợp (cutoffAt),Múi giờ,Từ ngày,Đến ngày,Loại hồ sơ,Tổng hồ sơ đã xử lý,Trả hàng hoàn tiền,Trả hàng miễn hoàn,Trả hàng bị bác,Buyer rút yêu cầu,Lỗi hệ thống xác nhận,Lỗi hệ thống bị bác,Hồ sơ đang chờ cuối kỳ\n");
-        sb.append(String.format("%s,%s,%s,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d\n\n",
+        sb.append(String.format("%s,%s,%s,%s,%s,%d,%d,%d,%d,%d,%d,%d,%d\n",
                 report.cutoffAt(),
                 escapeCsv(report.timezone()),
                 report.fromDate(),
@@ -154,8 +347,10 @@ public class AdminDashboardService {
                 report.returnRejectedCount(),
                 report.returnWithdrawnCount(),
                 report.systemIssueConfirmedCount(),
-                report.systemIssueRejectedCount(), report.openPendingCount()
+                report.systemIssueRejectedCount(),
+                report.openPendingCount()
         ));
+        sb.append("Ghi chú phân nhóm danh mục,").append(escapeCsv(report.multiCategoryBreakdownNote())).append("\n\n");
         sb.append("Danh mục,Tổng hồ sơ đã đóng,Số hồ sơ trả hàng,Số hồ sơ lỗi hệ thống,Tỷ trọng hồ sơ trả hàng (%)\n");
         for (CategoryReturnStat item : report.categoryBreakdown()) {
             sb.append(String.format("%s,%d,%d,%d,%s\n",
@@ -170,57 +365,87 @@ public class AdminDashboardService {
                     escapeCsv(row.finalState()),
                     row.orderId() != null ? row.orderId().toString() : "",
                     escapeCsv(row.category()),
-                    row.closedAt(), row.source()));
+                    row.closedAt(),
+                    escapeCsv(row.source())));
         }
         return prependBom(sb.toString());
     }
 
-    public byte[] exportRevenueCsv() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Tháng,Tổng GMV (₫),Doanh thu phí sàn Escrow (₫),Số đơn hoàn tất\n");
-        List<MonthlyRevenuePoint> list = repository.getMonthlyRevenue();
-        for (MonthlyRevenuePoint p : list) {
-            long gmvVnd = (long) (p.gmv() * 1_000_000L);
-            long feeVnd = (long) (p.revenue() * 1_000_000L);
-            sb.append(String.format("Tháng %s/2026,%d,%d,%d\n", p.month().replace("T", ""), gmvVnd, feeVnd, p.orderCount()));
-        }
-        return prependBom(sb.toString());
-    }
+    // =========================================================================
+    // Overview /stats endpoint (100% real data, zero fake fallbacks)
+    // =========================================================================
 
-    public byte[] exportUserGrowthCsv() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Tháng,Người dùng mới,Người dùng hoạt động,Tổng người dùng tích lũy\n");
-        List<MonthlyUserGrowthPoint> list = repository.getMonthlyUserGrowth();
-        for (MonthlyUserGrowthPoint p : list) {
-            int activeUsers = (int) (p.totalUsers() * 0.45);
-            sb.append(String.format("Tháng %s/2026,%d,%d,%d\n", p.month().replace("T", ""), p.newUsers(), activeUsers, p.totalUsers()));
-        }
-        return prependBom(sb.toString());
-    }
+    public DashboardStatsResponse getDashboardStats() {
+        Instant now = clock.instant();
+        ZoneId vn = ZoneId.of("Asia/Ho_Chi_Minh");
+        LocalDate today = LocalDate.now(clock.withZone(vn));
+        LocalDate startOfYear = today.withDayOfYear(1);
 
-    public byte[] exportSearchTrendsCsv() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Phân loại,Tên mặt hàng / Từ khóa,Lượt tìm kiếm trong tháng,Lượt mua hoàn tất,Tỷ lệ chuyển đổi,Ghi chú\n");
-        for (SearchTrendItem item : repository.getTopSearchedItems()) {
-            sb.append(String.format("TOP NHIỀU,%s,%d,%d,%s,%s\n", escapeCsv(item.name()), item.searches(), item.orders(), item.rate(), escapeCsv(item.note())));
-        }
-        for (SearchTrendItem item : repository.getLeastSearchedItems()) {
-            sb.append(String.format("TOP ÍT,%s,%d,%d,%s,%s\n", escapeCsv(item.name()), item.searches(), item.orders(), item.rate(), escapeCsv(item.note())));
-        }
-        return prependBom(sb.toString());
-    }
+        RevenueReportResponse rev = getRevenueReport(startOfYear, today, "Asia/Ho_Chi_Minh", "MONTH", now);
+        UsersReportResponse users = getUsersReport(startOfYear, today, "Asia/Ho_Chi_Minh", "MONTH", now);
+        ItemDemandReportResponse demand = getItemDemandReport(today.minusDays(30), today, "Asia/Ho_Chi_Minh", null, 5, now);
+        ReturnsReportResponse returns = getReturnsReport(today.minusDays(30), today, "Asia/Ho_Chi_Minh", "ALL", null, now);
 
-    public byte[] exportCategoryReturnsCsv(List<String> selectedCategories) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Danh mục,Số đơn bán,Số đơn yêu cầu trả hàng,Số vụ khiếu nại tranh chấp,Tỷ lệ hoàn hàng (%),Lý do chính\n");
-        List<CategoryReturnStat> list = repository.getCategoryReturns();
-        for (CategoryReturnStat item : list) {
-            if (selectedCategories != null && !selectedCategories.isEmpty() && !selectedCategories.contains(item.category())) {
-                continue;
-            }
-            sb.append(String.format("%s,%d,%d,%d,%s,%s\n", escapeCsv(item.category()), item.totalOrders(), item.returnCount(), item.complaintCount(), item.returnRate(), escapeCsv(item.primaryIssue())));
-        }
-        return prependBom(sb.toString());
+        List<MonthlyRevenuePoint> monthlyRevenue = rev.series().stream()
+                .map(pt -> new MonthlyRevenuePoint(
+                        pt.periodLabel(),
+                        Math.round((pt.gmvVnd() / 1_000_000.0) * 100.0) / 100.0,
+                        Math.round((pt.totalFeeVnd() / 1_000_000.0) * 100.0) / 100.0,
+                        (int) pt.orderCount()
+                ))
+                .toList();
+
+        List<MonthlyUserGrowthPoint> userGrowth = users.series().stream()
+                .map(pt -> new MonthlyUserGrowthPoint(
+                        pt.periodLabel(),
+                        (int) pt.newUsers(),
+                        (int) pt.activeUsersAtPeriodEnd()
+                ))
+                .toList();
+
+        List<SearchTrendItem> topSearched = demand.mostSearched().stream()
+                .map(r -> new SearchTrendItem(
+                        r.productTitle(),
+                        (int) r.searchCount(),
+                        (int) r.purchaseCount(),
+                        r.searchCount() > 0 ? String.format(Locale.US, "%.1f%%", (r.purchaseCount() * 100.0) / r.searchCount()) : "0.0%",
+                        "Tương tác: " + r.interactionCount() + " | Danh mục: " + r.categories()
+                ))
+                .toList();
+
+        List<SearchTrendItem> leastSearched = demand.leastSearched().stream()
+                .map(r -> new SearchTrendItem(
+                        r.productTitle(),
+                        (int) r.searchCount(),
+                        (int) r.purchaseCount(),
+                        r.searchCount() > 0 ? String.format(Locale.US, "%.1f%%", (r.purchaseCount() * 100.0) / r.searchCount()) : "0.0%",
+                        "Tương tác: " + r.interactionCount() + " | Danh mục: " + r.categories()
+                ))
+                .toList();
+
+        long resolvedAndOpen = returns.totalResolvedCases() + returns.openPendingCount();
+        double disputeRate = rev.paidOrderCount() > 0
+                ? Math.round(((double) resolvedAndOpen / rev.paidOrderCount()) * 1000.0) / 10.0
+                : 0.0;
+
+        int newUsersThisMonth = userGrowth.isEmpty() ? 0 : userGrowth.get(userGrowth.size() - 1).newUsers();
+
+        return new DashboardStatsResponse(
+                rev.totalFeeRevenueVnd(),
+                rev.totalGmvVnd(),
+                rev.escrowBalanceVnd(),
+                (int) users.totalActiveUsers(),
+                newUsersThisMonth,
+                disputeRate,
+                (int) resolvedAndOpen,
+                rev.revenueChangePercent(),
+                rev.trendLabel(),
+                monthlyRevenue,
+                userGrowth,
+                topSearched,
+                leastSearched,
+                returns.categoryBreakdown()
+        );
     }
 
     private static byte[] prependBom(String content) {
