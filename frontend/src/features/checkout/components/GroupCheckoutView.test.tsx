@@ -353,7 +353,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
 
     // Verify stored pending recovery contains NO PII (no address, phone, or recipient name)
-    const pendingRaw = sessionStorage.getItem('og_cart_checkout_pending_recovery') ?? '';
+    const pendingRaw = sessionStorage.getItem('og_cart_checkout_pending_recovery:42') ?? '';
     expect(pendingRaw).not.toBe('');
     expect(pendingRaw).not.toMatch(/0900000000|Người Nhận|1 Đường A|HCM|Q1|P1/);
     const pendingParsed = JSON.parse(pendingRaw) as { commandKey: string; paymentMethod: string; accountId: number };
@@ -397,7 +397,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
       const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
-    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery')).toBeNull();
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toBeNull();
   });
 
   it('recovers an already-created 0-VND group by commandKey on reload, skips payment gateway, and keeps unselected items', async () => {
@@ -482,7 +482,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     // Pending record & old commandKey MUST still be locked in sessionStorage with ZERO PII,
     // and frontend MUST NOT call preview or allow generating a new commandKey!
-    const lockedRaw = sessionStorage.getItem('og_cart_checkout_pending_recovery') ?? '';
+    const lockedRaw = sessionStorage.getItem('og_cart_checkout_pending_recovery:42') ?? '';
     expect(lockedRaw).toContain(firstKey);
     expect(lockedRaw).not.toMatch(/0900000000|Người Nhận|1 Đường A|HCM|Q1|P1/);
     expect(screen.queryByTestId('submit-group-1')).not.toBeInTheDocument();
@@ -704,7 +704,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(firstCall.shippingAddress.detailAddress).toBe('999 Đường Nhập Tay');
 
     // Verify stored pending recovery contains ZERO PII (neither manual nor default address)
-    const pendingBeforeReload = sessionStorage.getItem('og_cart_checkout_pending_recovery') ?? '';
+    const pendingBeforeReload = sessionStorage.getItem('og_cart_checkout_pending_recovery:42') ?? '';
     expect(pendingBeforeReload).toContain(firstCall.commandKey);
     expect(pendingBeforeReload).not.toMatch(/Người Nhập Tay|0988777666|999 Đường Nhập Tay|Người Nhận|0900000000|1 Đường A/);
 
@@ -763,7 +763,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
     expect(screen.queryByTestId('submit-group-1')).not.toBeInTheDocument();
     expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery')).toContain(firstCall.commandKey);
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toContain(firstCall.commandKey);
 
     // Verify retry POST used the SAME commandKey (and reloaded default address)
     expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
@@ -780,5 +780,314 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
       const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
+  });
+
+  it('scopes pending recovery per Buyer so Buyer B checkout (save + clear) does not overwrite or wipe Buyer A recovery', async () => {
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101), cartItem(999)]));
+    localStorage.setItem('og_cart_items:user:99', JSON.stringify([cartItem(101), cartItem(888)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+
+    // 1. Buyer A submits checkout, backend commits, browser loses response -> pending stored under :42
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const sessionA1 = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+
+    const pendingA = JSON.parse(sessionStorage.getItem('og_cart_checkout_pending_recovery:42') || 'null') as { commandKey: string; accountId: number } | null;
+    expect(pendingA?.accountId).toBe(42);
+    expect(pendingA?.commandKey).toBeTruthy();
+    sessionA1.unmount();
+
+    // 2. Buyer B logs in with the SAME product 101 -> B does NOT see A's recovery, completes B's checkout (saves + clears :99)
+    let sawPendingB = false;
+    vi.mocked(checkoutApi.groupCheckout).mockImplementationOnce(async (req) => {
+      sawPendingB = sessionStorage.getItem('og_cart_checkout_pending_recovery:99') !== null;
+      return {
+        groupId: 'g-buyer-b-success',
+        buyerId: 99,
+        commandKey: req.commandKey!,
+        state: 'PAID',
+        expectedTotal: 0,
+        groupSubtotal: 100000,
+        groupShippingFee: 0,
+        groupVoucherDiscount: 100000,
+        groupPointsDiscount: 0,
+        coinsUsed: 0,
+        orders: [
+          {
+            orderId: 909,
+            sellerId: 10,
+            totalAmount: 0,
+            status: 'PAID_HELD',
+            items: [{ orderItemId: 9, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 0 }],
+          },
+        ],
+      };
+    });
+
+    const sessionB = renderWithAuth(99, [{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    expect(await screen.findByTestId('zero-amount-group-success')).toBeInTheDocument();
+    expect(screen.getByText(/g-buyer-b-success/)).toBeInTheDocument();
+    expect(sawPendingB).toBe(true);
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:99')).toBeNull();
+    // Buyer A's pending recovery MUST still be intact!
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toContain(pendingA!.commandKey);
+    await waitFor(() => {
+      const cartB = JSON.parse(localStorage.getItem('og_cart_items:user:99') || '[]') as Array<{ productId: number }>;
+      expect(cartB.map((i) => i.productId)).toEqual([888]);
+    });
+    sessionB.unmount();
+
+    // 3. Buyer A logs back in and reloads -> recovers A's original group by A's old commandKey without sending a new POST
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockResolvedValueOnce({
+      groupId: 'g-buyer-a-original',
+      buyerId: 42,
+      commandKey: pendingA!.commandKey,
+      state: 'PAID',
+      expectedTotal: 0,
+      groupSubtotal: 100000,
+      groupShippingFee: 0,
+      groupVoucherDiscount: 100000,
+      groupPointsDiscount: 0,
+      coinsUsed: 0,
+      orders: [
+        {
+          orderId: 424,
+          sellerId: 10,
+          totalAmount: 0,
+          status: 'PAID_HELD',
+          items: [{ orderItemId: 4, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 0 }],
+        },
+      ],
+    });
+
+    const sessionA2 = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('zero-amount-group-success')).toBeInTheDocument();
+    expect(screen.getByText(/g-buyer-a-original/)).toBeInTheDocument();
+    expect(checkoutApi.getCheckoutGroupByCommandKey).toHaveBeenCalledTimes(1);
+    expect(checkoutApi.getCheckoutGroupByCommandKey).toHaveBeenCalledWith(pendingA!.commandKey);
+    // Only 2 POSTs total: 1 by A (lost), 1 by B (succeeded); ZERO new POST on A's recovery!
+    expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toBeNull();
+    await waitFor(() => {
+      const cartA = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
+      expect(cartA.map((i) => i.productId)).toEqual([999]);
+    });
+    sessionA2.unmount();
+  });
+
+  it('ignores late groupCheckout and late recovery lookup responses from Buyer A after switching to Buyer B', async () => {
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101), cartItem(999)]));
+    localStorage.setItem('og_cart_items:user:99', JSON.stringify([cartItem(101), cartItem(888)]));
+    sessionStorage.setItem(
+      'og_cart_checkout_selection',
+      JSON.stringify({ accountId: 42, items: [{ productId: 101, quantity: 1 }] })
+    );
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+
+    let resolveLateCreate!: (value: GroupCheckoutResponse) => void;
+    const lateCreatePromise = new Promise<GroupCheckoutResponse>((resolve) => {
+      resolveLateCreate = resolve;
+    });
+    vi.mocked(checkoutApi.groupCheckout).mockReturnValueOnce(lateCreatePromise);
+
+    const buildTree = (userId: number) => (
+      <AuthContext.Provider value={makeAuthValue(userId)}>
+        <MemoryRouter initialEntries={[{ pathname: '/checkout', search: '?mode=cart', state: { cartSelection: [{ productId: 101, quantity: 1 }] } }]}>
+          <CartProvider>
+            <Routes>
+              <Route path="/checkout" element={<GroupCheckoutView />} />
+              <Route path="/checkout/payment" element={<div data-testid="payment-route" />} />
+            </Routes>
+          </CartProvider>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    const view = render(buildTree(42));
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1));
+
+    // Switch to Buyer B while A's groupCheckout POST is STILL in flight!
+    sessionStorage.setItem(
+      'og_cart_checkout_selection',
+      JSON.stringify({ accountId: 99, items: [{ productId: 101, quantity: 1 }] })
+    );
+    view.rerender(buildTree(99));
+    await screen.findByTestId('submit-group-1');
+
+    // Now Buyer A's late POST resolves -> MUST NOT navigate B, MUST NOT remove 101 from B's cart, MUST NOT touch B's storage!
+    resolveLateCreate({
+      groupId: 'g-late-from-a',
+      buyerId: 42,
+      commandKey: 'CMD-LATE-A',
+      state: 'READY',
+      expectedTotal: 130000,
+      groupSubtotal: 100000,
+      groupShippingFee: 30000,
+      groupVoucherDiscount: 0,
+      groupPointsDiscount: 0,
+      coinsUsed: 0,
+      orders: [
+        {
+          orderId: 501,
+          sellerId: 10,
+          totalAmount: 130000,
+          status: 'PAYMENT_PENDING',
+          items: [{ orderItemId: 1, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 100000 }],
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('payment-route')).not.toBeInTheDocument();
+      expect(screen.getByTestId('submit-group-1')).toBeInTheDocument();
+    });
+    const cartBAfterLateCreate = JSON.parse(localStorage.getItem('og_cart_items:user:99') || '[]') as Array<{ productId: number }>;
+    expect(cartBAfterLateCreate.map((i) => i.productId)).toEqual([101, 888]);
+    view.unmount();
+
+    // Part 2: Late getCheckoutGroupByCommandKey lookup from Buyer A after switching to Buyer B
+    let resolveLateLookup!: (value: GroupCheckoutResponse) => void;
+    const lateLookupPromise = new Promise<GroupCheckoutResponse>((resolve) => {
+      resolveLateLookup = resolve;
+    });
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockReturnValueOnce(lateLookupPromise);
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery:99',
+      JSON.stringify({
+        accountId: 99,
+        commandKey: 'CMD-PENDING-B',
+        fingerprint: 'fp-b',
+        deliveryMethod: 'CARRIER',
+        paymentMethod: 'VNPAY',
+        voucherCode: '',
+        coinsRequested: 0,
+        expectedTotal: 130000,
+        productIds: [101],
+        items: [],
+        status: 'UNCONFIRMED',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    // B's own lookup fails with network error -> B stays UNCONFIRMED with B's own pending record
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+    const view2 = render(buildTree(42));
+    expect(await screen.findByTestId('checkout-recovery-checking')).toBeInTheDocument();
+
+    // Switch to Buyer B while A's lookup is still pending
+    view2.rerender(buildTree(99));
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+
+    // Now A's late lookup resolves -> MUST NOT overwrite B's UNCONFIRMED UI, B's pending record, or B's cart!
+    resolveLateLookup({
+      groupId: 'g-late-lookup-a',
+      buyerId: 42,
+      commandKey: 'CMD-LATE-LOOKUP-A',
+      state: 'PAID',
+      expectedTotal: 0,
+      groupSubtotal: 100000,
+      groupShippingFee: 0,
+      groupVoucherDiscount: 100000,
+      groupPointsDiscount: 0,
+      coinsUsed: 0,
+      orders: [
+        {
+          orderId: 502,
+          sellerId: 10,
+          totalAmount: 0,
+          status: 'PAID_HELD',
+          items: [{ orderItemId: 2, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 0 }],
+        },
+      ],
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+      expect(screen.queryByTestId('zero-amount-group-success')).not.toBeInTheDocument();
+    });
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:99')).toContain('CMD-PENDING-B');
+    const cartBAfterLateLookup = JSON.parse(localStorage.getItem('og_cart_items:user:99') || '[]') as Array<{ productId: number }>;
+    expect(cartBAfterLateLookup.map((i) => i.productId)).toEqual([101, 888]);
+    view2.unmount();
+  });
+
+  it('migrates owned legacy pending key only when per-Buyer key is absent, never overwrites existing scoped pending, and ignores unowned legacy key', async () => {
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+
+    // Case 1: Legacy shared key WITHOUT accountId (unowned) -> ignored, not migrated, not queried
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery',
+      JSON.stringify({
+        commandKey: 'CMD-LEGACY-UNOWNED',
+        fingerprint: 'fp-unowned',
+        deliveryMethod: 'CARRIER',
+        paymentMethod: 'VNPAY',
+        voucherCode: '',
+        coinsRequested: 0,
+        productIds: [101],
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    const vUnowned = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    await screen.findByTestId('submit-group-1');
+    expect(checkoutApi.getCheckoutGroupByCommandKey).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toBeNull();
+    vUnowned.unmount();
+
+    // Case 2: Owned legacy shared key (accountId = 42) when scoped :42 ALREADY exists -> MUST NOT overwrite :42!
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery',
+      JSON.stringify({
+        accountId: 42,
+        commandKey: 'CMD-LEGACY-OLD',
+        fingerprint: 'fp-legacy-old',
+        deliveryMethod: 'CARRIER',
+        paymentMethod: 'VNPAY',
+        voucherCode: '',
+        coinsRequested: 0,
+        productIds: [101],
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    sessionStorage.setItem(
+      'og_cart_checkout_pending_recovery:42',
+      JSON.stringify({
+        accountId: 42,
+        commandKey: 'CMD-SCOPED-NEWER',
+        fingerprint: 'fp-scoped-newer',
+        deliveryMethod: 'CARRIER',
+        paymentMethod: 'E_WALLET_MOCK',
+        voucherCode: '',
+        coinsRequested: 0,
+        productIds: [101],
+        status: 'PENDING',
+        updatedAt: new Date().toISOString(),
+      })
+    );
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const vNoOverwrite = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+    expect(checkoutApi.getCheckoutGroupByCommandKey).toHaveBeenCalledWith('CMD-SCOPED-NEWER');
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toContain('CMD-SCOPED-NEWER');
+    vNoOverwrite.unmount();
+
+    // Case 3: Owned legacy shared key (accountId = 42) when scoped :42 is ABSENT -> migrates to :42 and removes legacy key
+    sessionStorage.removeItem('og_cart_checkout_pending_recovery:42');
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    const vMigrated = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+    expect(checkoutApi.getCheckoutGroupByCommandKey).toHaveBeenLastCalledWith('CMD-LEGACY-OLD');
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toContain('CMD-LEGACY-OLD');
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery')).toBeNull();
+    vMigrated.unmount();
   });
 });

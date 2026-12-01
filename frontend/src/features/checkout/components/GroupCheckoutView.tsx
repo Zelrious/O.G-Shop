@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCart } from '../../../shared/context';
 import { CART_CHECKOUT_SELECTION_KEY } from '../../../pages/CartPage';
@@ -67,10 +67,13 @@ type RecoveryState =
   | { status: 'NOT_FOUND_YET'; pending: PendingCheckoutRecovery; message: string }
   | { status: 'UNCONFIRMED'; pending: PendingCheckoutRecovery; message: string };
 
-function loadPendingRecovery(): PendingCheckoutRecovery | null {
+function pendingRecoveryStorageKey(currentAccountId: string | number): string {
+  return `${PENDING_RECOVERY_STORAGE_KEY}:${currentAccountId}`;
+}
+
+function parsePendingRecoveryRaw(raw: string | null): PendingCheckoutRecovery | null {
+  if (!raw) return null;
   try {
-    const raw = sessionStorage.getItem(PENDING_RECOVERY_STORAGE_KEY);
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingCheckoutRecovery>;
     if (
       parsed &&
@@ -78,7 +81,8 @@ function loadPendingRecovery(): PendingCheckoutRecovery | null {
       parsed.commandKey.trim().length > 0 &&
       typeof parsed.fingerprint === 'string' &&
       parsed.accountId !== undefined &&
-      parsed.accountId !== null
+      parsed.accountId !== null &&
+      String(parsed.accountId).trim().length > 0
     ) {
       const parsedItems: PendingCheckoutItem[] = Array.isArray(parsed.items)
         ? parsed.items.filter(
@@ -126,17 +130,45 @@ function loadPendingRecovery(): PendingCheckoutRecovery | null {
   }
 }
 
-function savePendingRecovery(record: PendingCheckoutRecovery) {
+function loadPendingRecovery(currentAccountId: string | number): PendingCheckoutRecovery | null {
   try {
-    sessionStorage.setItem(PENDING_RECOVERY_STORAGE_KEY, JSON.stringify(record));
+    const scopedKey = pendingRecoveryStorageKey(currentAccountId);
+    const scopedRecord = parsePendingRecoveryRaw(sessionStorage.getItem(scopedKey));
+    if (scopedRecord && String(scopedRecord.accountId) === String(currentAccountId)) {
+      // Existing per-Buyer pending record takes precedence; legacy shared key must never overwrite it.
+      return scopedRecord;
+    }
+    // Migrate legacy shared key ONLY when accountId matches this Buyer and no per-Buyer pending record exists.
+    const legacyRecord = parsePendingRecoveryRaw(sessionStorage.getItem(PENDING_RECOVERY_STORAGE_KEY));
+    if (legacyRecord && String(legacyRecord.accountId) === String(currentAccountId)) {
+      sessionStorage.setItem(scopedKey, JSON.stringify(legacyRecord));
+      sessionStorage.removeItem(PENDING_RECOVERY_STORAGE_KEY);
+      return legacyRecord;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingRecovery(currentAccountId: string | number, record: PendingCheckoutRecovery) {
+  try {
+    sessionStorage.setItem(
+      pendingRecoveryStorageKey(currentAccountId),
+      JSON.stringify({ ...record, accountId: currentAccountId })
+    );
   } catch {
     // ignore
   }
 }
 
-function clearPendingRecovery() {
+function clearPendingRecovery(currentAccountId: string | number) {
   try {
-    sessionStorage.removeItem(PENDING_RECOVERY_STORAGE_KEY);
+    sessionStorage.removeItem(pendingRecoveryStorageKey(currentAccountId));
+    const legacyRecord = parsePendingRecoveryRaw(sessionStorage.getItem(PENDING_RECOVERY_STORAGE_KEY));
+    if (legacyRecord && String(legacyRecord.accountId) === String(currentAccountId)) {
+      sessionStorage.removeItem(PENDING_RECOVERY_STORAGE_KEY);
+    }
   } catch {
     // ignore
   }
@@ -260,17 +292,24 @@ export const GroupCheckoutView: React.FC = () => {
       cartItems.some((c) => c.productId === s.productId)
     )
   );
+  const syncedSelectionAccountRef = useRef<string | null>(null);
 
-  // Sync selectedItems if authenticated account changes (never retain another Buyer's selection)
+  // Sync selectedItems when authenticated account changes or once CartProvider hydrates cartItems after reload.
   useEffect(() => {
     if (authLoading) return;
-    setSelectedItems(
-      loadInitialSelection(accountId, routeState?.cartSelection).filter((s) =>
-        cartItems.some((c) => c.productId === s.productId)
-      )
-    );
+    const targetAccount = String(accountId);
+    const initial = loadInitialSelection(accountId, routeState?.cartSelection);
+    if (syncedSelectionAccountRef.current === targetAccount) {
+      return;
+    }
+    const filtered = initial.filter((s) => cartItems.some((c) => c.productId === s.productId));
+    setSelectedItems(filtered);
+    // Wait for CartProvider to hydrate items on full page reload before locking sync for this account.
+    if (initial.length === 0 || filtered.length > 0) {
+      syncedSelectionAccountRef.current = targetAccount;
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountId, authLoading]);
+  }, [accountId, authLoading, cartItems]);
 
   const [deliveryMethod, setDeliveryMethod] = useState<'CARRIER' | 'SELF_PICKUP' | 'SELF_DELIVERY'>('CARRIER');
   const [paymentMethod, setPaymentMethod] = useState<'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK'>('VNPAY');
@@ -300,10 +339,56 @@ export const GroupCheckoutView: React.FC = () => {
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
   const [retryingPending, setRetryingPending] = useState<boolean>(false);
 
+  const activeSessionRef = useRef<{ accountId: string | number; epoch: number }>({
+    accountId,
+    epoch: 0,
+  });
+
+  const isCurrentSession = useCallback(
+    (reqAccountId: string | number, reqEpoch: number) =>
+      String(activeSessionRef.current.accountId) === String(reqAccountId) &&
+      activeSessionRef.current.epoch === reqEpoch,
+    []
+  );
+
+  // Immediately invalidate any in-flight async operations and clear transient state on account switch.
   useEffect(() => {
+    if (authLoading) return;
+    if (String(activeSessionRef.current.accountId) !== String(accountId)) {
+      activeSessionRef.current = {
+        accountId,
+        epoch: activeSessionRef.current.epoch + 1,
+      };
+      setRecoveryState({ status: 'IDLE' });
+      setRecoveryResolved(false);
+      setRecoveryNotice(null);
+      setCompletedGroups([]);
+      setPreview(null);
+      setError(null);
+      setReconfirmed(false);
+      setSubmittingGroupIndex(null);
+      setRetryingPending(false);
+      setVoucherInput('');
+      setAppliedVoucherCode('');
+      setCoinsRequested(0);
+      setQuickAuthResultId(null);
+      setRecipientName('');
+      setPhoneNumber('');
+      setProvince('');
+      setDistrict('');
+      setWard('');
+      setDetailAddress('');
+    }
+  }, [accountId, authLoading]);
+
+  useEffect(() => {
+    if (authLoading) return;
+    const reqAccountId = accountId;
+    const reqEpoch = activeSessionRef.current.epoch;
     profileApi
       .getAddresses()
       .then((addresses) => {
+        if (!isCurrentSession(reqAccountId, reqEpoch)) return;
         const saved = addresses.find((a) => a.isDefault) ?? addresses[0];
         if (!saved) return;
         // Never overwrite what the Buyer already typed.
@@ -317,15 +402,25 @@ export const GroupCheckoutView: React.FC = () => {
       .catch(() => {
         // The Buyer can still type the address.
       });
-  }, []);
+  }, [accountId, authLoading, isCurrentSession]);
 
   const applyResolvedGroup = useCallback(
-    (response: GroupCheckoutResponse, fallbackProductIds: number[], fingerprint?: string) => {
-      clearPendingRecovery();
+    (
+      response: GroupCheckoutResponse,
+      fallbackProductIds: number[],
+      reqAccountId: string | number,
+      reqEpoch: number,
+      fingerprint?: string
+    ) => {
+      // Never mutate UI, cart, or storage if the active account changed while the request was in flight.
+      if (!isCurrentSession(reqAccountId, reqEpoch)) {
+        return;
+      }
+      clearPendingRecovery(reqAccountId);
       if (fingerprint) {
-        const usedKeys = loadCommandKeys(accountId);
+        const usedKeys = loadCommandKeys(reqAccountId);
         delete usedKeys[fingerprint];
-        saveCommandKeys(accountId, usedKeys);
+        saveCommandKeys(reqAccountId, usedKeys);
       }
       // A voucher, coin choice and face check belong to the group just created.
       setVoucherInput('');
@@ -344,7 +439,7 @@ export const GroupCheckoutView: React.FC = () => {
         removeItems(idsToRemove);
         setSelectedItems((prev) => {
           const remaining = prev.filter((i) => !idsToRemove.includes(i.productId));
-          saveCartSelection(accountId, remaining);
+          saveCartSelection(reqAccountId, remaining);
           return remaining;
         });
       }
@@ -358,32 +453,42 @@ export const GroupCheckoutView: React.FC = () => {
         });
       }
     },
-    [accountId, navigate, removeItems]
+    [isCurrentSession, navigate, removeItems]
   );
 
   const verifyPendingRecovery = useCallback(
-    async (pending: PendingCheckoutRecovery) => {
+    async (pending: PendingCheckoutRecovery, reqAccountId: string | number, reqEpoch: number) => {
+      if (!isCurrentSession(reqAccountId, reqEpoch)) {
+        return;
+      }
       setRecoveryState({ status: 'CHECKING', pending });
       setError(null);
       try {
         const recovered = await checkoutApi.getCheckoutGroupByCommandKey(pending.commandKey);
-        applyResolvedGroup(recovered, pending.productIds, pending.fingerprint);
+        if (!isCurrentSession(reqAccountId, reqEpoch)) {
+          return;
+        }
+        applyResolvedGroup(recovered, pending.productIds, reqAccountId, reqEpoch, pending.fingerprint);
       } catch (err) {
+        if (!isCurrentSession(reqAccountId, reqEpoch)) {
+          return;
+        }
         const apiErr = err as CheckoutApiError | undefined;
         if (apiErr?.status === 404) {
           // A 404 does NOT prove the previous in-flight request will never commit.
           // Keep the pending attempt & old commandKey locked, restore non-PII selections,
           // and let the Buyer re-check or continue the exact same attempt with the same key.
-          const keys = loadCommandKeys(accountId);
+          const keys = loadCommandKeys(reqAccountId);
           if (!keys[pending.fingerprint]) {
-            saveCommandKeys(accountId, { ...keys, [pending.fingerprint]: pending.commandKey });
+            saveCommandKeys(reqAccountId, { ...keys, [pending.fingerprint]: pending.commandKey });
           }
           const notFoundPending: PendingCheckoutRecovery = {
             ...pending,
+            accountId: reqAccountId,
             status: 'NOT_FOUND_YET',
             updatedAt: new Date().toISOString(),
           };
-          savePendingRecovery(notFoundPending);
+          savePendingRecovery(reqAccountId, notFoundPending);
           setDeliveryMethod(pending.deliveryMethod);
           setPaymentMethod(pending.paymentMethod);
           setVoucherInput(pending.voucherCode);
@@ -407,10 +512,11 @@ export const GroupCheckoutView: React.FC = () => {
         // Network error / 5xx: outcome still unknown — keep UNCONFIRMED to prevent duplicate creation.
         const unconfirmed: PendingCheckoutRecovery = {
           ...pending,
+          accountId: reqAccountId,
           status: 'UNCONFIRMED',
           updatedAt: new Date().toISOString(),
         };
-        savePendingRecovery(unconfirmed);
+        savePendingRecovery(reqAccountId, unconfirmed);
         setRecoveryState({
           status: 'UNCONFIRMED',
           pending: unconfirmed,
@@ -420,7 +526,7 @@ export const GroupCheckoutView: React.FC = () => {
         setLoading(false);
       }
     },
-    [accountId, applyResolvedGroup]
+    [applyResolvedGroup, isCurrentSession]
   );
 
   // Check for a pending checkout attempt for THIS buyer BEFORE running previewGroupCheckout.
@@ -428,22 +534,20 @@ export const GroupCheckoutView: React.FC = () => {
     if (authLoading) {
       return;
     }
-    const pending = loadPendingRecovery();
+    const reqAccountId = accountId;
+    const reqEpoch = activeSessionRef.current.epoch;
+    const pending = loadPendingRecovery(reqAccountId);
     if (!pending) {
       setRecoveryState({ status: 'IDLE' });
       setRecoveryResolved(true);
       return;
     }
-    if (String(pending.accountId) !== String(accountId)) {
-      // Another account's pending record: ignore and never query or expose it.
-      setRecoveryState({ status: 'IDLE' });
-      setRecoveryResolved(true);
-      return;
-    }
-    void verifyPendingRecovery(pending);
+    void verifyPendingRecovery(pending, reqAccountId, reqEpoch);
   }, [accountId, authLoading, verifyPendingRecovery]);
 
   const fetchPreview = useCallback(async () => {
+    const reqAccountId = accountId;
+    const reqEpoch = activeSessionRef.current.epoch;
     if (selectedItems.length === 0) {
       setPreview(null);
       setLoading(false);
@@ -465,14 +569,18 @@ export const GroupCheckoutView: React.FC = () => {
         coinsRequested: coinsRequested > 0 ? coinsRequested : 0,
         items: payloadItems,
       });
+      if (!isCurrentSession(reqAccountId, reqEpoch)) return;
       setPreview(res);
       setReconfirmed(false);
     } catch (err) {
+      if (!isCurrentSession(reqAccountId, reqEpoch)) return;
       setError((err as Error).message || 'Không thể tải xem trước đơn hàng nhóm.');
     } finally {
-      setLoading(false);
+      if (isCurrentSession(reqAccountId, reqEpoch)) {
+        setLoading(false);
+      }
     }
-  }, [selectedItems, deliveryMethod, appliedVoucherCode, coinsRequested]);
+  }, [accountId, selectedItems, deliveryMethod, appliedVoucherCode, coinsRequested, isCurrentSession]);
 
   useEffect(() => {
     if (authLoading || !recoveryResolved || recoveryState.status !== 'IDLE') {
@@ -562,19 +670,22 @@ export const GroupCheckoutView: React.FC = () => {
       return;
     }
 
+    const reqAccountId = accountId;
+    const reqEpoch = activeSessionRef.current.epoch;
     const voucherCode = group.groupIndex === 1 && appliedVoucherCode && !preview?.voucherError ? appliedVoucherCode : null;
     const coins = group.groupIndex === 1 ? group.coinsUsed : 0;
     // One key per account and per confirmed content: a lost response is retried with the same key,
     // while a re-confirmed (changed) checkout gets a new one.
-    const fingerprint = await hashFingerprint([accountId, group.deliveryMethod, paymentMethod, shippingAddress, groupItems, voucherCode, coins, group.expectedTotal]);
-    const commandKeys = loadCommandKeys(accountId);
+    const fingerprint = await hashFingerprint([reqAccountId, group.deliveryMethod, paymentMethod, shippingAddress, groupItems, voucherCode, coins, group.expectedTotal]);
+    if (!isCurrentSession(reqAccountId, reqEpoch)) return;
+    const commandKeys = loadCommandKeys(reqAccountId);
     const commandKey = commandKeys[fingerprint] ?? createBuyNowCommandKey(groupItems[0].productId);
-    saveCommandKeys(accountId, { ...commandKeys, [fingerprint]: commandKey });
+    saveCommandKeys(reqAccountId, { ...commandKeys, [fingerprint]: commandKey });
 
     // Persist minimal, PII-free pending recovery record BEFORE sending POST /commerce/checkout/groups
     // so that a page reload or dropped response can look up the outcome by commandKey first.
     const pendingRecord: PendingCheckoutRecovery = {
-      accountId,
+      accountId: reqAccountId,
       commandKey,
       fingerprint,
       deliveryMethod: group.deliveryMethod,
@@ -588,7 +699,7 @@ export const GroupCheckoutView: React.FC = () => {
       status: 'PENDING',
       updatedAt: new Date().toISOString(),
     };
-    savePendingRecovery(pendingRecord);
+    savePendingRecovery(reqAccountId, pendingRecord);
 
     setSubmittingGroupIndex(group.groupIndex);
     setError(null);
@@ -607,20 +718,22 @@ export const GroupCheckoutView: React.FC = () => {
         quickAuthResultId: group.requiresQuickAuth ? quickAuthResultId : null,
       });
 
-      applyResolvedGroup(response, groupItems.map((i) => i.productId), fingerprint);
+      if (!isCurrentSession(reqAccountId, reqEpoch)) return;
+      applyResolvedGroup(response, groupItems.map((i) => i.productId), reqAccountId, reqEpoch, fingerprint);
     } catch (err) {
+      if (!isCurrentSession(reqAccountId, reqEpoch)) return;
       if (isCommandKeyConflict(err)) {
         // Backend reports the commandKey was already used (e.g. original request committed with a different
         // manual address while reload populated the default address). Keep pending lock and look up by key.
-        savePendingRecovery(pendingRecord);
-        await verifyPendingRecovery(pendingRecord);
+        savePendingRecovery(reqAccountId, pendingRecord);
+        await verifyPendingRecovery(pendingRecord, reqAccountId, reqEpoch);
       } else if (isLostResponseOrServerError(err)) {
         const unconfirmed: PendingCheckoutRecovery = {
           ...pendingRecord,
           status: 'UNCONFIRMED',
           updatedAt: new Date().toISOString(),
         };
-        savePendingRecovery(unconfirmed);
+        savePendingRecovery(reqAccountId, unconfirmed);
         setRecoveryState({
           status: 'UNCONFIRMED',
           pending: unconfirmed,
@@ -629,12 +742,15 @@ export const GroupCheckoutView: React.FC = () => {
         });
       } else {
         // Definitive refusal from backend: clear pending attempt and refresh preview so Buyer can confirm again.
-        clearPendingRecovery();
+        clearPendingRecovery(reqAccountId);
         await fetchPreview();
+        if (!isCurrentSession(reqAccountId, reqEpoch)) return;
         setError((err as Error).message || 'Không thể tạo nhóm đơn hàng. Vui lòng kiểm tra lại.');
       }
     } finally {
-      setSubmittingGroupIndex(null);
+      if (isCurrentSession(reqAccountId, reqEpoch)) {
+        setSubmittingGroupIndex(null);
+      }
     }
   };
 
@@ -657,14 +773,17 @@ export const GroupCheckoutView: React.FC = () => {
       return;
     }
 
+    const reqAccountId = accountId;
+    const reqEpoch = activeSessionRef.current.epoch;
     setRetryingPending(true);
     setError(null);
     const inFlightPending: PendingCheckoutRecovery = {
       ...pending,
+      accountId: reqAccountId,
       status: 'PENDING',
       updatedAt: new Date().toISOString(),
     };
-    savePendingRecovery(inFlightPending);
+    savePendingRecovery(reqAccountId, inFlightPending);
 
     try {
       const response = await checkoutApi.groupCheckout({
@@ -679,21 +798,24 @@ export const GroupCheckoutView: React.FC = () => {
         items: pending.items,
         quickAuthResultId: quickAuthResultId,
       });
-      applyResolvedGroup(response, pending.productIds, pending.fingerprint);
+      if (!isCurrentSession(reqAccountId, reqEpoch)) return;
+      applyResolvedGroup(response, pending.productIds, reqAccountId, reqEpoch, pending.fingerprint);
     } catch (err) {
+      if (!isCurrentSession(reqAccountId, reqEpoch)) return;
       if (isCommandKeyConflict(err)) {
         // 409 COMMAND_KEY_CONFLICT means the commandKey ALREADY exists on backend (e.g. original request
         // committed with a manual address while reload hydrated the default address).
         // NEVER clear pending or issue a new commandKey: look up the existing group by commandKey.
-        savePendingRecovery(inFlightPending);
-        await verifyPendingRecovery(inFlightPending);
+        savePendingRecovery(reqAccountId, inFlightPending);
+        await verifyPendingRecovery(inFlightPending, reqAccountId, reqEpoch);
       } else if (isLostResponseOrServerError(err)) {
         const unconfirmed: PendingCheckoutRecovery = {
           ...pending,
+          accountId: reqAccountId,
           status: 'UNCONFIRMED',
           updatedAt: new Date().toISOString(),
         };
-        savePendingRecovery(unconfirmed);
+        savePendingRecovery(reqAccountId, unconfirmed);
         setRecoveryState({
           status: 'UNCONFIRMED',
           pending: unconfirmed,
@@ -703,10 +825,10 @@ export const GroupCheckoutView: React.FC = () => {
       } else {
         // Definitive backend outcome (4xx other than COMMAND_KEY_CONFLICT after acquiring commandKey lock):
         // old attempt did NOT create a group; unlock checkout and clearly report the outcome.
-        const usedKeys = loadCommandKeys(accountId);
+        const usedKeys = loadCommandKeys(reqAccountId);
         delete usedKeys[pending.fingerprint];
-        saveCommandKeys(accountId, usedKeys);
-        clearPendingRecovery();
+        saveCommandKeys(reqAccountId, usedKeys);
+        clearPendingRecovery(reqAccountId);
         setRecoveryState({ status: 'IDLE' });
         setRecoveryNotice(
           `Lượt đặt hàng trước không được tạo (${(err as Error).message || 'thông tin đơn đã thay đổi'}). Bạn có thể xem lại xem trước mới và xác nhận lượt mới.`
@@ -714,7 +836,9 @@ export const GroupCheckoutView: React.FC = () => {
         setRecoveryResolved(true);
       }
     } finally {
-      setRetryingPending(false);
+      if (isCurrentSession(reqAccountId, reqEpoch)) {
+        setRetryingPending(false);
+      }
     }
   };
 
@@ -887,7 +1011,7 @@ export const GroupCheckoutView: React.FC = () => {
             data-testid="retry-recovery-lookup-btn"
             className="og-button og-button--primary"
             disabled={retryingPending}
-            onClick={() => void verifyPendingRecovery(p)}
+            onClick={() => void verifyPendingRecovery(p, accountId, activeSessionRef.current.epoch)}
           >
             Kiểm tra lại kết quả lượt mua trước
           </button>
@@ -928,7 +1052,7 @@ export const GroupCheckoutView: React.FC = () => {
             type="button"
             data-testid="retry-recovery-lookup-btn"
             className="og-button og-button--primary"
-            onClick={() => void verifyPendingRecovery(recoveryState.pending)}
+            onClick={() => void verifyPendingRecovery(recoveryState.pending, accountId, activeSessionRef.current.epoch)}
           >
             Kiểm tra lại kết quả lượt mua trước
           </button>
