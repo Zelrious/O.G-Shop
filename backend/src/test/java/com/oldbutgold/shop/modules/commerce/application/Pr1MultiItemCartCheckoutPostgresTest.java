@@ -762,6 +762,185 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         }
     }
 
+    @Test
+    @DisplayName("8. In-flight checkout held before commit: lookup sees 404, same-key retry waits on lock and returns single group")
+    void inFlightCheckoutBeforeCommit_lookupReturns404_concurrentRetryWaitsAndRecoversSingleGroup() throws Exception {
+        // Plenty of stock (5) so a duplicate order would succeed if concurrency control failed
+        Long p1 = createActiveUc83Product(sellerA, "PR1 InFlight Item", new BigDecimal("100000"), 5, true, false, "CARRIER");
+        String cmdKey = "PR1-INFLIGHT-" + UUID.randomUUID();
+        GroupCheckoutRequest req = new GroupCheckoutRequest(
+                cmdKey, DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK",
+                null, 0L, List.of(new GroupCheckoutItemRequest(p1, 1, null))
+        );
+
+        var inFlightExecuted = new java.util.concurrent.CountDownLatch(1);
+        var allowCommit = new java.util.concurrent.CountDownLatch(1);
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            // Thread 1 executes checkout inside a transaction and pauses BEFORE commit
+            var firstFuture = executor.submit(() -> transactionTemplate.execute(st -> {
+                var result = groupCheckoutService.executeCheckout(buyerId, req);
+                inFlightExecuted.countDown();
+                try {
+                    if (!allowCommit.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("Timed out waiting for allowCommit latch");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return result;
+            }));
+
+            assertThat(inFlightExecuted.await(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            // While Thread 1 is uncommitted, lookup by commandKey MUST return 404 (not visible yet)
+            lookupByCommandKey(buyerId, cmdKey).andExpect(status().isNotFound());
+
+            // Thread 2 retries with the EXACT SAME commandKey while Thread 1 still holds the advisory lock
+            var retryStarted = new java.util.concurrent.CountDownLatch(1);
+            var secondFuture = executor.submit(() -> {
+                retryStarted.countDown();
+                return groupCheckoutService.executeCheckout(buyerId, req);
+            });
+            assertThat(retryStarted.await(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+            // Release Thread 1 to commit -> Thread 2 unblocks and observes the committed group
+            allowCommit.countDown();
+
+            var first = firstFuture.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            var second = secondFuture.get(15, java.util.concurrent.TimeUnit.SECONDS);
+
+            assertThat(first.isIdempotentReplay()).isFalse();
+            assertThat(second.isIdempotentReplay()).isTrue();
+            assertThat(second.response().groupId()).isEqualTo(first.response().groupId());
+
+            // Lookup by commandKey now returns 200 with exact groupId
+            lookupByCommandKey(buyerId, cmdKey)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.groupId").value(first.response().groupId().toString()))
+                    .andExpect(jsonPath("$.orders.length()").value(1));
+
+            // DB assertions: strictly 1 group, 1 order, 1 reservation, stock held = 1 / available = 4
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.checkout_groups WHERE command_key = ?", Integer.class, cmdKey)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.orders WHERE group_id = ?", Integer.class, first.response().groupId())).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM og_compat.inventory_reservations ir
+                    JOIN og_compat.order_items oi ON oi.order_item_id = ir.order_item_id
+                    JOIN og_compat.orders o ON o.order_id = oi.order_id WHERE o.group_id = ?""",
+                    Integer.class, first.response().groupId())).isEqualTo(1);
+            assertThat(stock(p1)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+        } finally {
+            allowCommit.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("9. Concurrent overlapping retries with same commandKey (Paid + 0-VND Voucher/Coins) create exactly one group and one ledger entry")
+    void concurrentSameCommandKey_paidAndZeroAmountVoucherCoins_createSingleGroupAndSingleLedger() throws Exception {
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            // Sub-case A: Paid multi-seller group with overlapping concurrent requests on same commandKey
+            Long pA = createActiveUc83Product(sellerA, "PR1 Conc Paid A", new BigDecimal("120000"), 5, true, false, "CARRIER");
+            Long pB = createActiveUc83Product(sellerB, "PR1 Conc Paid B", new BigDecimal("80000"), 5, true, false, "CARRIER");
+            String paidKey = "PR1-CONC-PAID-" + UUID.randomUUID();
+            GroupCheckoutRequest paidReq = new GroupCheckoutRequest(
+                    paidKey, DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK",
+                    null, 0L, List.of(new GroupCheckoutItemRequest(pA, 1, null), new GroupCheckoutItemRequest(pB, 1, null))
+            );
+
+            var paidBarrier = new java.util.concurrent.CyclicBarrier(2);
+            var paidF1 = executor.submit(() -> {
+                paidBarrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return groupCheckoutService.executeCheckout(buyerId, paidReq);
+            });
+            var paidF2 = executor.submit(() -> {
+                paidBarrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                return groupCheckoutService.executeCheckout(buyerId, paidReq);
+            });
+
+            var pRes1 = paidF1.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            var pRes2 = paidF2.get(15, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(pRes1.response().groupId()).isEqualTo(pRes2.response().groupId());
+            assertThat(List.of(pRes1.isIdempotentReplay(), pRes2.isIdempotentReplay())).containsExactlyInAnyOrder(false, true);
+
+            UUID paidGroupId = pRes1.response().groupId();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.checkout_groups WHERE command_key = ?", Integer.class, paidKey)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT count(*) FROM og_compat.orders WHERE group_id = ?", Integer.class, paidGroupId)).isEqualTo(2);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM og_compat.inventory_reservations ir
+                    JOIN og_compat.order_items oi ON oi.order_item_id = ir.order_item_id
+                    JOIN og_compat.orders o ON o.order_id = oi.order_id WHERE o.group_id = ?""",
+                    Integer.class, paidGroupId)).isEqualTo(2);
+            assertThat(stock(pA)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+            assertThat(stock(pB)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+
+            // Sub-case B: 0-VND group (Voucher first + Coins second) with overlapping concurrent requests on same commandKey
+            Long zA = createActiveUc83Product(sellerA, "PR1 Conc Zero A", new BigDecimal("100000"), 5, true, false, "SELF_PICKUP");
+            Long zB = createActiveUc83Product(sellerB, "PR1 Conc Zero B", new BigDecimal("50000"), 5, true, false, "SELF_PICKUP");
+            String voucherCode = createOwnedFixedVoucher(buyerId, new BigDecimal("50000"), "ORDER_DISCOUNT");
+            creditBuyerCoins(buyerId, 200000L);
+            long coinsBefore = coinBalance(buyerId);
+            String zeroKey = "PR1-CONC-ZERO-" + UUID.randomUUID();
+            GroupCheckoutRequest zeroReq = new GroupCheckoutRequest(
+                    zeroKey, DEFAULT_ADDRESS, "SELF_PICKUP", null, "E_WALLET_MOCK",
+                    voucherCode, 100000L,
+                    List.of(new GroupCheckoutItemRequest(zA, 1, null), new GroupCheckoutItemRequest(zB, 1, null))
+            );
+
+            groupCheckoutService.setConfiguredMaxRedemptionPercentage("100");
+            groupCheckoutService.setConfiguredCanonicalPolicyCode("REWARD_CHECKOUT_STANDARD");
+            try (var ignored = SimulatedPoApprovalTestFixture.openScope(groupCheckoutService)) {
+                var zeroBarrier = new java.util.concurrent.CyclicBarrier(2);
+                var zeroF1 = executor.submit(() -> {
+                    zeroBarrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    return groupCheckoutService.executeCheckout(buyerId, zeroReq);
+                });
+                var zeroF2 = executor.submit(() -> {
+                    zeroBarrier.await(10, java.util.concurrent.TimeUnit.SECONDS);
+                    return groupCheckoutService.executeCheckout(buyerId, zeroReq);
+                });
+
+                var zRes1 = zeroF1.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                var zRes2 = zeroF2.get(15, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(zRes1.response().groupId()).isEqualTo(zRes2.response().groupId());
+                assertThat(List.of(zRes1.isIdempotentReplay(), zRes2.isIdempotentReplay())).containsExactlyInAnyOrder(false, true);
+                assertThat(zRes1.response().state()).isEqualTo(CheckoutGroupEntity.STATE_PAID);
+                assertThat(zRes1.response().expectedTotal()).isEqualByComparingTo("0");
+
+                UUID zeroGroupId = zRes1.response().groupId();
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM og_compat.checkout_groups WHERE command_key = ?", Integer.class, zeroKey)).isEqualTo(1);
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM og_compat.orders WHERE group_id = ?", Integer.class, zeroGroupId)).isEqualTo(2);
+                assertThat(jdbcTemplate.queryForObject("""
+                        SELECT count(*) FROM og_compat.inventory_reservations ir
+                        JOIN og_compat.order_items oi ON oi.order_item_id = ir.order_item_id
+                        JOIN og_compat.orders o ON o.order_id = oi.order_id WHERE o.group_id = ?""",
+                        Integer.class, zeroGroupId)).isEqualTo(2);
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM og_compat.checkout_redemptions WHERE group_id = ?", Integer.class, zeroGroupId)).isEqualTo(1);
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM og_compat.zero_checkout_confirmations WHERE group_id = ?", Integer.class, zeroGroupId)).isEqualTo(1);
+                assertThat(jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM og_compat.reward_ledger WHERE group_id = ? AND entry_type = 'DEBIT_CHECKOUT'", Integer.class, zeroGroupId)).isEqualTo(1);
+                assertThat(coinBalance(buyerId)).isEqualTo(coinsBefore - 100000L);
+                assertThat(stock(zA)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+                assertThat(stock(zB)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 4);
+            } finally {
+                groupCheckoutService.setConfiguredMaxRedemptionPercentage(null);
+                groupCheckoutService.setConfiguredCanonicalPolicyCode(null);
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
     private org.springframework.test.web.servlet.ResultActions lookupByCommandKey(Long userId, String commandKey) throws Exception {
         return mockMvc.perform(get("/api/v1/commerce/checkout/groups/by-command-key")
                 .param("commandKey", commandKey)

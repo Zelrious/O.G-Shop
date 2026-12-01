@@ -450,7 +450,81 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     });
   });
 
-  it('restores paymentMethod/voucher/coins on 404 (never reached backend), retries with same commandKey, and uses a new key after edit', async () => {
+  it('in-flight checkout held before commit: 404 keeps old commandKey locked without creating a new key, then recovers exact group once committed', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+
+    // Deterministic synchronization point (no sleep): hold POST #1 in-flight before commit
+    let releaseFirstPost!: (value: GroupCheckoutResponse) => void;
+    const firstPostDeferred = new Promise<GroupCheckoutResponse>((resolve) => {
+      releaseFirstPost = resolve;
+    });
+    vi.mocked(checkoutApi.groupCheckout).mockReturnValueOnce(firstPostDeferred);
+
+    const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1));
+    const firstKey = vi.mocked(checkoutApi.groupCheckout).mock.calls[0][0].commandKey;
+
+    // Reload while POST #1 has NOT committed yet
+    first.unmount();
+    vi.mocked(checkoutApi.previewGroupCheckout).mockClear();
+
+    const notFoundErr = new Error('Not found') as CheckoutApiError;
+    notFoundErr.status = 404;
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(notFoundErr);
+
+    renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('checkout-recovery-not-found')).toBeInTheDocument();
+
+    // Pending record & old commandKey MUST still be locked in sessionStorage with ZERO PII,
+    // and frontend MUST NOT call preview or allow generating a new commandKey!
+    const lockedRaw = sessionStorage.getItem('og_cart_checkout_pending_recovery') ?? '';
+    expect(lockedRaw).toContain(firstKey);
+    expect(lockedRaw).not.toMatch(/0900000000|Người Nhận|1 Đường A|HCM|Q1|P1/);
+    expect(screen.queryByTestId('submit-group-1')).not.toBeInTheDocument();
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+
+    // Now POST #1 commits on backend -> re-checking recovers the exact committed groupId
+    const committedGroup: GroupCheckoutResponse = {
+      groupId: 'g-in-flight-committed',
+      buyerId: 42,
+      commandKey: firstKey!,
+      state: 'READY',
+      paymentMethod: 'E_WALLET_MOCK',
+      expectedTotal: 130000,
+      groupSubtotal: 100000,
+      groupShippingFee: 30000,
+      groupVoucherDiscount: 0,
+      groupPointsDiscount: 0,
+      coinsUsed: 0,
+      orders: [
+        {
+          orderId: 555,
+          sellerId: 10,
+          totalAmount: 130000,
+          status: 'PAYMENT_PENDING',
+          items: [{ orderItemId: 1, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 100000 }],
+        },
+      ],
+    };
+    releaseFirstPost(committedGroup);
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockResolvedValueOnce(committedGroup);
+
+    fireEvent.click(screen.getByTestId('retry-recovery-lookup-btn'));
+    expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
+    // No second POST with a new commandKey was ever sent!
+    expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    });
+  });
+
+  it('on 404 (never reached backend), continues with exact same commandKey & content; only unlocks new key after a definitive 4xx outcome', async () => {
     localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
     const previewWithOffers: GroupCheckoutPreviewResponse = {
       ...singleItemPreview,
@@ -478,27 +552,37 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     fireEvent.click(await screen.findByTestId('submit-group-1'));
     expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
 
-    const firstKey = vi.mocked(checkoutApi.groupCheckout).mock.calls[0][0].commandKey;
+    const firstCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[0][0];
     first.unmount();
 
-    // Reload: lookup returns 404 (not created on backend)
+    // Reload: lookup returns 404 -> keeps pending lock (does NOT clear!)
     const notFoundErr = new Error('Not found') as CheckoutApiError;
     notFoundErr.status = 404;
     vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(notFoundErr);
-    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(new Error('Tạm dừng để kiểm tra khóa'));
+
+    // Continuing with old commandKey receives a definitive 409 refusal (price changed)
+    const conflictErr = new Error('Giá sản phẩm đã thay đổi') as CheckoutApiError;
+    conflictErr.status = 409;
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(conflictErr);
 
     const second = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
-    expect(await screen.findByTestId('checkout-recovery-notice')).toBeInTheDocument();
-    await screen.findByDisplayValue('Người Nhận');
-    // Payment method E_WALLET_MOCK was restored!
-    expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('E_WALLET_MOCK');
+    expect(await screen.findByTestId('checkout-recovery-not-found')).toBeInTheDocument();
+    // Wait for saved address to hydrate from profileApi so continue button can submit
+    await waitFor(() => expect(screen.getByTestId('continue-pending-checkout-btn')).not.toBeDisabled());
 
-    // Retry without changing anything -> reuses EXACT SAME commandKey
-    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    fireEvent.click(screen.getByTestId('continue-pending-checkout-btn'));
     await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2));
+
+    // Retry MUST use the EXACT SAME commandKey and confirmed content!
     const retryCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[1][0];
-    expect(retryCall.commandKey).toBe(firstKey);
+    expect(retryCall.commandKey).toBe(firstCall.commandKey);
     expect(retryCall.paymentMethod).toBe('E_WALLET_MOCK');
+    expect(retryCall.expectedTotal).toBe(firstCall.expectedTotal);
+    expect(retryCall.items).toEqual(firstCall.items);
+
+    // After definitive 409 outcome, UI clearly displays previous outcome and unlocks new checkout
+    expect(await screen.findByTestId('checkout-recovery-notice')).toHaveTextContent('Giá sản phẩm đã thay đổi');
+    expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('E_WALLET_MOCK');
 
     // Now Buyer edits payment method to BANK_TRANSFER_MOCK -> NEW commandKey!
     vi.mocked(checkoutApi.groupCheckout).mockResolvedValueOnce({
@@ -519,7 +603,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(3));
     const editedCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[2][0];
     expect(editedCall.paymentMethod).toBe('BANK_TRANSFER_MOCK');
-    expect(editedCall.commandKey).not.toBe(firstKey);
+    expect(editedCall.commandKey).not.toBe(firstCall.commandKey);
     second.unmount();
   });
 
