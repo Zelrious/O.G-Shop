@@ -38,22 +38,33 @@ const PENDING_RECOVERY_STORAGE_KEY = 'og_cart_checkout_pending_recovery';
 
 // Minimal, PII-free pending recovery metadata stored before POST /commerce/checkout/groups.
 // Never stores recipientName, phoneNumber, shipping address, or full request payload.
+interface PendingCheckoutItem {
+  productId: number;
+  quantity: number;
+  expectedReturnAllowed: boolean;
+  expectedUnitPrice: number;
+}
+
 interface PendingCheckoutRecovery {
   accountId: string | number;
   commandKey: string;
   fingerprint: string;
   deliveryMethod: 'CARRIER' | 'SELF_PICKUP' | 'SELF_DELIVERY';
+  carrier: string | null;
   paymentMethod: 'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK';
   voucherCode: string;
   coinsRequested: number;
+  expectedTotal: number;
   productIds: number[];
-  status: 'PENDING' | 'UNCONFIRMED';
+  items: PendingCheckoutItem[];
+  status: 'PENDING' | 'NOT_FOUND_YET' | 'UNCONFIRMED';
   updatedAt: string;
 }
 
 type RecoveryState =
   | { status: 'IDLE' }
   | { status: 'CHECKING'; pending: PendingCheckoutRecovery }
+  | { status: 'NOT_FOUND_YET'; pending: PendingCheckoutRecovery; message: string }
   | { status: 'UNCONFIRMED'; pending: PendingCheckoutRecovery; message: string };
 
 function loadPendingRecovery(): PendingCheckoutRecovery | null {
@@ -69,6 +80,19 @@ function loadPendingRecovery(): PendingCheckoutRecovery | null {
       parsed.accountId !== undefined &&
       parsed.accountId !== null
     ) {
+      const parsedItems: PendingCheckoutItem[] = Array.isArray(parsed.items)
+        ? parsed.items.filter(
+            (it): it is PendingCheckoutItem =>
+              Boolean(it) &&
+              typeof it.productId === 'number' &&
+              typeof it.quantity === 'number' &&
+              typeof it.expectedReturnAllowed === 'boolean' &&
+              typeof it.expectedUnitPrice === 'number'
+          )
+        : [];
+      const productIds = Array.isArray(parsed.productIds)
+        ? parsed.productIds.filter((id): id is number => typeof id === 'number')
+        : parsedItems.map((it) => it.productId);
       return {
         accountId: parsed.accountId,
         commandKey: parsed.commandKey,
@@ -77,14 +101,22 @@ function loadPendingRecovery(): PendingCheckoutRecovery | null {
           parsed.deliveryMethod === 'SELF_PICKUP' || parsed.deliveryMethod === 'SELF_DELIVERY'
             ? parsed.deliveryMethod
             : 'CARRIER',
+        carrier: typeof parsed.carrier === 'string' ? parsed.carrier : null,
         paymentMethod:
           parsed.paymentMethod === 'E_WALLET_MOCK' || parsed.paymentMethod === 'BANK_TRANSFER_MOCK'
             ? parsed.paymentMethod
             : 'VNPAY',
         voucherCode: typeof parsed.voucherCode === 'string' ? parsed.voucherCode : '',
         coinsRequested: typeof parsed.coinsRequested === 'number' && parsed.coinsRequested > 0 ? parsed.coinsRequested : 0,
-        productIds: Array.isArray(parsed.productIds) ? parsed.productIds.filter((id): id is number => typeof id === 'number') : [],
-        status: parsed.status === 'UNCONFIRMED' ? 'UNCONFIRMED' : 'PENDING',
+        expectedTotal: typeof parsed.expectedTotal === 'number' && parsed.expectedTotal >= 0 ? parsed.expectedTotal : 0,
+        productIds,
+        items: parsedItems,
+        status:
+          parsed.status === 'UNCONFIRMED'
+            ? 'UNCONFIRMED'
+            : parsed.status === 'NOT_FOUND_YET'
+              ? 'NOT_FOUND_YET'
+              : 'PENDING',
         updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
       };
     }
@@ -205,6 +237,7 @@ export const GroupCheckoutView: React.FC = () => {
   const [recoveryState, setRecoveryState] = useState<RecoveryState>({ status: 'IDLE' });
   const [recoveryResolved, setRecoveryResolved] = useState<boolean>(false);
   const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+  const [retryingPending, setRetryingPending] = useState<boolean>(false);
 
   useEffect(() => {
     profileApi
@@ -281,23 +314,31 @@ export const GroupCheckoutView: React.FC = () => {
       } catch (err) {
         const apiErr = err as CheckoutApiError | undefined;
         if (apiErr?.status === 404) {
-          // Backend confirmed no group was created for this commandKey: restore non-PII selections
-          // and keep the same commandKey under the confirmed fingerprint so retry reuses it.
+          // A 404 does NOT prove the previous in-flight request will never commit.
+          // Keep the pending attempt & old commandKey locked, restore non-PII selections,
+          // and let the Buyer re-check or continue the exact same attempt with the same key.
           const keys = loadCommandKeys();
           if (!keys[pending.fingerprint]) {
             saveCommandKeys({ ...keys, [pending.fingerprint]: pending.commandKey });
           }
-          clearPendingRecovery();
+          const notFoundPending: PendingCheckoutRecovery = {
+            ...pending,
+            status: 'NOT_FOUND_YET',
+            updatedAt: new Date().toISOString(),
+          };
+          savePendingRecovery(notFoundPending);
           setDeliveryMethod(pending.deliveryMethod);
           setPaymentMethod(pending.paymentMethod);
           setVoucherInput(pending.voucherCode);
           setAppliedVoucherCode(pending.voucherCode);
           setCoinsRequested(pending.coinsRequested);
-          setRecoveryState({ status: 'IDLE' });
-          setRecoveryNotice(
-            'Lượt đặt hàng trước chưa được tạo trên hệ thống. Các lựa chọn giao hàng, thanh toán, voucher và xu đã được khôi phục để bạn tiếp tục xác nhận.'
-          );
-          setRecoveryResolved(true);
+          setRecoveryState({
+            status: 'NOT_FOUND_YET',
+            pending: notFoundPending,
+            message:
+              'Chưa thấy nhóm đơn hàng cho mã thao tác trước trên hệ thống. Yêu cầu cũ có thể vẫn đang được xử lý hoặc chưa tới máy chủ. Hệ thống giữ nguyên mã thao tác cũ để tránh tạo trùng đơn.',
+          });
+          setLoading(false);
           return;
         }
         if (apiErr?.status === 403) {
@@ -488,10 +529,13 @@ export const GroupCheckoutView: React.FC = () => {
       commandKey,
       fingerprint,
       deliveryMethod: group.deliveryMethod,
+      carrier: group.deliveryMethod === 'CARRIER' ? group.carrier || 'GHN' : null,
       paymentMethod,
       voucherCode: voucherCode ?? '',
       coinsRequested: coins,
+      expectedTotal: group.expectedTotal,
       productIds: groupItems.map((i) => i.productId),
+      items: groupItems,
       status: 'PENDING',
       updatedAt: new Date().toISOString(),
     };
@@ -537,6 +581,80 @@ export const GroupCheckoutView: React.FC = () => {
       }
     } finally {
       setSubmittingGroupIndex(null);
+    }
+  };
+
+  const handleContinuePendingAttempt = async (pending: PendingCheckoutRecovery) => {
+    if (retryingPending) return;
+    if (pending.items.length === 0) {
+      setError('Không đủ thông tin món hàng đã xác nhận để tiếp tục lượt cũ. Vui lòng kiểm tra lại kết quả.');
+      return;
+    }
+    const shippingAddress = {
+      recipientName: recipientName.trim(),
+      phoneNumber: phoneNumber.trim(),
+      province: province.trim(),
+      district: district.trim(),
+      ward: ward.trim(),
+      detailAddress: detailAddress.trim(),
+    };
+    if (Object.values(shippingAddress).some((v) => !v)) {
+      setError('Vui lòng nhập đầy đủ địa chỉ nhận hàng để tiếp tục lượt cũ với cùng mã thao tác.');
+      return;
+    }
+
+    setRetryingPending(true);
+    setError(null);
+    const inFlightPending: PendingCheckoutRecovery = {
+      ...pending,
+      status: 'PENDING',
+      updatedAt: new Date().toISOString(),
+    };
+    savePendingRecovery(inFlightPending);
+
+    try {
+      const response = await checkoutApi.groupCheckout({
+        commandKey: pending.commandKey,
+        shippingAddress,
+        deliveryMethod: pending.deliveryMethod,
+        carrier: pending.deliveryMethod === 'CARRIER' ? pending.carrier || 'GHN' : null,
+        paymentMethod: pending.paymentMethod,
+        voucherCode: pending.voucherCode || null,
+        expectedTotal: pending.expectedTotal,
+        coinsRequested: pending.coinsRequested,
+        items: pending.items,
+        quickAuthResultId: quickAuthResultId,
+      });
+      applyResolvedGroup(response, pending.productIds, pending.fingerprint);
+    } catch (err) {
+      if (isLostResponseOrServerError(err)) {
+        const unconfirmed: PendingCheckoutRecovery = {
+          ...pending,
+          status: 'UNCONFIRMED',
+          updatedAt: new Date().toISOString(),
+        };
+        savePendingRecovery(unconfirmed);
+        setRecoveryState({
+          status: 'UNCONFIRMED',
+          pending: unconfirmed,
+          message:
+            'Mất kết nối khi tiếp tục lượt đặt hàng cũ. Hệ thống vẫn giữ mã thao tác cũ ở trạng thái chờ xác minh để tránh tạo trùng đơn.',
+        });
+      } else {
+        // Definitive backend outcome (4xx after acquiring commandKey lock):
+        // old attempt did NOT create a group; unlock checkout and clearly report the outcome.
+        const usedKeys = loadCommandKeys();
+        delete usedKeys[pending.fingerprint];
+        saveCommandKeys(usedKeys);
+        clearPendingRecovery();
+        setRecoveryState({ status: 'IDLE' });
+        setRecoveryNotice(
+          `Lượt đặt hàng trước không được tạo (${(err as Error).message || 'thông tin đơn đã thay đổi'}). Bạn có thể xem lại xem trước mới và xác nhận lượt mới.`
+        );
+        setRecoveryResolved(true);
+      }
+    } finally {
+      setRetryingPending(false);
     }
   };
 
@@ -626,6 +744,106 @@ export const GroupCheckoutView: React.FC = () => {
         <p style={{ color: 'var(--og-color-text-secondary)' }}>
           Hệ thống đang tra cứu trạng thái đơn hàng theo mã thao tác đã xác nhận để tránh tạo trùng đơn.
         </p>
+      </div>
+    );
+  }
+
+  if (recoveryState.status === 'NOT_FOUND_YET') {
+    const p = recoveryState.pending;
+    const addressComplete = [recipientName, phoneNumber, province, district, ward, detailAddress].every((v) => v.trim().length > 0);
+    return (
+      <div
+        data-testid="checkout-recovery-not-found"
+        style={{
+          maxWidth: 720,
+          margin: '48px auto',
+          padding: 28,
+          background: 'var(--og-color-surface)',
+          borderRadius: 16,
+          border: '1px solid #93c5fd',
+        }}
+      >
+        <h2 style={{ margin: '0 0 10px', color: '#1d4ed8' }}>Chưa thấy kết quả lượt đặt hàng trước — Đang giữ mã thao tác cũ</h2>
+        <p style={{ margin: '0 0 16px', color: 'var(--og-color-text-secondary)' }}>{recoveryState.message}</p>
+
+        <div
+          style={{
+            padding: 14,
+            borderRadius: 10,
+            background: 'var(--og-color-surface-subtle)',
+            marginBottom: 16,
+            fontSize: '0.9rem',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: 8,
+          }}
+        >
+          <div>
+            <span style={{ color: 'var(--og-color-text-muted)' }}>Giao hàng: </span>
+            <strong>{DELIVERY_LABELS[p.deliveryMethod] || p.deliveryMethod}</strong>
+          </div>
+          <div>
+            <span style={{ color: 'var(--og-color-text-muted)' }}>Thanh toán: </span>
+            <strong>{p.paymentMethod}</strong>
+          </div>
+          <div>
+            <span style={{ color: 'var(--og-color-text-muted)' }}>Tổng xác nhận: </span>
+            <strong>{formatVnd(p.expectedTotal)}</strong>
+          </div>
+          {p.voucherCode && (
+            <div>
+              <span style={{ color: 'var(--og-color-text-muted)' }}>Voucher: </span>
+              <strong>{p.voucherCode}</strong>
+            </div>
+          )}
+          {p.coinsRequested > 0 && (
+            <div>
+              <span style={{ color: 'var(--og-color-text-muted)' }}>Xu dùng: </span>
+              <strong>{p.coinsRequested} xu</strong>
+            </div>
+          )}
+        </div>
+
+        {!addressComplete && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, marginBottom: 16 }}>
+            <input aria-label="Tên người nhận" placeholder="Tên người nhận" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
+            <input aria-label="Số điện thoại" placeholder="Số điện thoại" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
+            <input aria-label="Tỉnh/Thành phố" placeholder="Tỉnh/Thành phố" value={province} onChange={(e) => setProvince(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
+            <input aria-label="Quận/Huyện" placeholder="Quận/Huyện" value={district} onChange={(e) => setDistrict(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
+            <input aria-label="Phường/Xã" placeholder="Phường/Xã" value={ward} onChange={(e) => setWard(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
+            <input aria-label="Địa chỉ chi tiết" placeholder="Địa chỉ chi tiết" value={detailAddress} onChange={(e) => setDetailAddress(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
+          </div>
+        )}
+
+        {error && (
+          <div role="alert" style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b' }}>
+            {error}
+          </div>
+        )}
+
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            data-testid="retry-recovery-lookup-btn"
+            className="og-button og-button--primary"
+            disabled={retryingPending}
+            onClick={() => void verifyPendingRecovery(p)}
+          >
+            Kiểm tra lại kết quả lượt mua trước
+          </button>
+          <button
+            type="button"
+            data-testid="continue-pending-checkout-btn"
+            className="og-button og-button--outline"
+            disabled={retryingPending || p.items.length === 0}
+            onClick={() => void handleContinuePendingAttempt(p)}
+          >
+            {retryingPending ? 'Đang gửi lại với mã cũ...' : 'Tiếp tục thử lại lượt cũ với cùng mã thao tác'}
+          </button>
+          <Link to="/orders" className="og-button og-button--outline">
+            Xem danh sách đơn mua
+          </Link>
+        </div>
       </div>
     );
   }

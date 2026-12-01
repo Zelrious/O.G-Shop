@@ -698,6 +698,11 @@ public class GroupCheckoutService {
 
         String requestDigest = computeRequestDigest(buyerId, request);
 
+        // 0. Serialize concurrent transactions sharing the exact same commandKey on PostgreSQL
+        // so that overlapping retries wait for commit and observe the created group instead of
+        // colliding on the unique constraint or creating duplicates.
+        acquireCommandKeyLock(normalizedKey);
+
         // 1. Check Idempotency via existing checkout group
         Optional<CheckoutGroupEntity> existingGroupOpt = checkoutGroupRepository.findByCommandKey(normalizedKey);
         if (existingGroupOpt.isPresent()) {
@@ -1245,6 +1250,22 @@ public class GroupCheckoutService {
         // Ledger debit and allocations occur strictly in T2 upon payment confirmation.
 
         return new GroupCheckoutExecutionResult(buildResponse(group), false);
+    }
+
+    private void acquireCommandKeyLock(String normalizedKey) {
+        if (jdbcTemplate == null || jdbcTemplate.getDataSource() == null) {
+            return;
+        }
+        jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) conn -> {
+            String product = conn.getMetaData().getDatabaseProductName();
+            if (product != null && product.toLowerCase(Locale.ROOT).contains("postgres")) {
+                try (var ps = conn.prepareStatement("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))")) {
+                    ps.setString(1, "og_group_checkout:" + normalizedKey);
+                    ps.execute();
+                }
+            }
+            return null;
+        });
     }
 
     private void finalizeZeroAmountGroup(
