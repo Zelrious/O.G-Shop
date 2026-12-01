@@ -145,6 +145,23 @@ public class GroupCheckoutService {
     }
 
     @Transactional(readOnly = true)
+    public GroupCheckoutResponse getCheckoutGroupByCommandKey(long buyerId, String commandKey) {
+        if (commandKey == null || commandKey.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "commandKey là bắt buộc.");
+        }
+        String normalizedKey = commandKey.trim();
+        if (normalizedKey.length() > 150) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "commandKey không được vượt quá 150 ký tự.");
+        }
+        CheckoutGroupEntity group = checkoutGroupRepository.findByCommandKey(normalizedKey)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy nhóm thanh toán cho mã thao tác này."));
+        if (!Objects.equals(group.getBuyerId(), buyerId)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Không có quyền xem nhóm thanh toán này.");
+        }
+        return buildResponse(group);
+    }
+
+    @Transactional(readOnly = true)
     public GroupCheckoutPreviewResponse previewCheckout(long buyerId, GroupCheckoutPreviewRequest request) {
         if (request == null || request.items() == null || request.items().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Danh sách sản phẩm không được để trống.");

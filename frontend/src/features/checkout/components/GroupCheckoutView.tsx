@@ -4,6 +4,7 @@ import { useCart } from '../../../shared/context';
 import { CART_CHECKOUT_SELECTION_KEY } from '../../../pages/CartPage';
 import {
   checkoutApi,
+  CheckoutApiError,
   createBuyNowCommandKey,
   GroupCheckoutItemIssue,
   GroupCheckoutPreviewItemInput,
@@ -33,6 +34,100 @@ const formatVnd = (value: number) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value || 0);
 
 const COMMAND_KEYS_STORAGE_KEY = 'og_cart_checkout_command_keys';
+const PENDING_RECOVERY_STORAGE_KEY = 'og_cart_checkout_pending_recovery';
+
+// Minimal, PII-free pending recovery metadata stored before POST /commerce/checkout/groups.
+// Never stores recipientName, phoneNumber, shipping address, or full request payload.
+interface PendingCheckoutRecovery {
+  accountId: string | number;
+  commandKey: string;
+  fingerprint: string;
+  deliveryMethod: 'CARRIER' | 'SELF_PICKUP' | 'SELF_DELIVERY';
+  paymentMethod: 'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK';
+  voucherCode: string;
+  coinsRequested: number;
+  productIds: number[];
+  status: 'PENDING' | 'UNCONFIRMED';
+  updatedAt: string;
+}
+
+type RecoveryState =
+  | { status: 'IDLE' }
+  | { status: 'CHECKING'; pending: PendingCheckoutRecovery }
+  | { status: 'UNCONFIRMED'; pending: PendingCheckoutRecovery; message: string };
+
+function loadPendingRecovery(): PendingCheckoutRecovery | null {
+  try {
+    const raw = sessionStorage.getItem(PENDING_RECOVERY_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingCheckoutRecovery>;
+    if (
+      parsed &&
+      typeof parsed.commandKey === 'string' &&
+      parsed.commandKey.trim().length > 0 &&
+      typeof parsed.fingerprint === 'string' &&
+      parsed.accountId !== undefined &&
+      parsed.accountId !== null
+    ) {
+      return {
+        accountId: parsed.accountId,
+        commandKey: parsed.commandKey,
+        fingerprint: parsed.fingerprint,
+        deliveryMethod:
+          parsed.deliveryMethod === 'SELF_PICKUP' || parsed.deliveryMethod === 'SELF_DELIVERY'
+            ? parsed.deliveryMethod
+            : 'CARRIER',
+        paymentMethod:
+          parsed.paymentMethod === 'E_WALLET_MOCK' || parsed.paymentMethod === 'BANK_TRANSFER_MOCK'
+            ? parsed.paymentMethod
+            : 'VNPAY',
+        voucherCode: typeof parsed.voucherCode === 'string' ? parsed.voucherCode : '',
+        coinsRequested: typeof parsed.coinsRequested === 'number' && parsed.coinsRequested > 0 ? parsed.coinsRequested : 0,
+        productIds: Array.isArray(parsed.productIds) ? parsed.productIds.filter((id): id is number => typeof id === 'number') : [],
+        status: parsed.status === 'UNCONFIRMED' ? 'UNCONFIRMED' : 'PENDING',
+        updatedAt: typeof parsed.updatedAt === 'string' ? parsed.updatedAt : new Date().toISOString(),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function savePendingRecovery(record: PendingCheckoutRecovery) {
+  try {
+    sessionStorage.setItem(PENDING_RECOVERY_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    // ignore
+  }
+}
+
+function clearPendingRecovery() {
+  try {
+    sessionStorage.removeItem(PENDING_RECOVERY_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function isLostResponseOrServerError(err: unknown): boolean {
+  const apiErr = err as CheckoutApiError | undefined;
+  if (typeof apiErr?.status === 'number') {
+    return apiErr.status >= 500;
+  }
+  if (err instanceof TypeError) {
+    return true;
+  }
+  if (err instanceof Error) {
+    if (err.name === 'AbortError' || err.name === 'NetworkError') {
+      return true;
+    }
+    if (/failed to fetch|network|timeout|abort|load failed|disconnect|econn/i.test(err.message)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 // The stored selection is newer than the history state, which survives reloads unchanged.
 function loadInitialSelection(stateSelection?: CartSelectionItem[]): CartSelectionItem[] {
@@ -74,7 +169,9 @@ export const GroupCheckoutView: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { items: cartItems, removeItems } = useCart();
-  const accountId = useContext(AuthContext)?.user?.userId ?? 'guest';
+  const authContext = useContext(AuthContext);
+  const authLoading = authContext?.isLoading ?? false;
+  const accountId = authContext?.user?.userId ?? 'guest';
 
   const routeState = (location.state as { cartSelection?: CartSelectionItem[] } | null) ?? null;
   // Only items still in the cart: ordered ones were removed from it and must not come back.
@@ -105,6 +202,10 @@ export const GroupCheckoutView: React.FC = () => {
   const [quickAuthModalOpen, setQuickAuthModalOpen] = useState(false);
   const [quickAuthResultId, setQuickAuthResultId] = useState<string | null>(null);
 
+  const [recoveryState, setRecoveryState] = useState<RecoveryState>({ status: 'IDLE' });
+  const [recoveryResolved, setRecoveryResolved] = useState<boolean>(false);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+
   useEffect(() => {
     profileApi
       .getAddresses()
@@ -123,6 +224,126 @@ export const GroupCheckoutView: React.FC = () => {
         // The Buyer can still type the address.
       });
   }, []);
+
+  const applyResolvedGroup = useCallback(
+    (response: GroupCheckoutResponse, fallbackProductIds: number[], fingerprint?: string) => {
+      clearPendingRecovery();
+      if (fingerprint) {
+        const usedKeys = loadCommandKeys();
+        delete usedKeys[fingerprint];
+        saveCommandKeys(usedKeys);
+      }
+      // A voucher, coin choice and face check belong to the group just created.
+      setVoucherInput('');
+      setAppliedVoucherCode('');
+      setCoinsRequested(0);
+      setQuickAuthResultId(null);
+      setRecoveryNotice(null);
+      setRecoveryState({ status: 'IDLE' });
+
+      // Only remove products that were actually created in orders
+      const orderedProductIds = response.orders.flatMap((o) =>
+        (o.items ?? []).map((it) => it.productId)
+      );
+      const idsToRemove = orderedProductIds.length > 0 ? orderedProductIds : fallbackProductIds;
+      if (idsToRemove.length > 0) {
+        removeItems(idsToRemove);
+        setSelectedItems((prev) => {
+          const remaining = prev.filter((i) => !idsToRemove.includes(i.productId));
+          try {
+            sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(remaining));
+          } catch {
+            // ignore
+          }
+          return remaining;
+        });
+      }
+
+      if (response.expectedTotal === 0 || response.state === 'PAID') {
+        setCompletedGroups((prev) => (prev.some((g) => g.groupId === response.groupId) ? prev : [...prev, response]));
+        setRecoveryResolved(true);
+      } else {
+        navigate(`/checkout/payment?groupId=${response.groupId}`, {
+          state: { groupCheckout: response },
+        });
+      }
+    },
+    [navigate, removeItems]
+  );
+
+  const verifyPendingRecovery = useCallback(
+    async (pending: PendingCheckoutRecovery) => {
+      setRecoveryState({ status: 'CHECKING', pending });
+      setError(null);
+      try {
+        const recovered = await checkoutApi.getCheckoutGroupByCommandKey(pending.commandKey);
+        applyResolvedGroup(recovered, pending.productIds, pending.fingerprint);
+      } catch (err) {
+        const apiErr = err as CheckoutApiError | undefined;
+        if (apiErr?.status === 404) {
+          // Backend confirmed no group was created for this commandKey: restore non-PII selections
+          // and keep the same commandKey under the confirmed fingerprint so retry reuses it.
+          const keys = loadCommandKeys();
+          if (!keys[pending.fingerprint]) {
+            saveCommandKeys({ ...keys, [pending.fingerprint]: pending.commandKey });
+          }
+          clearPendingRecovery();
+          setDeliveryMethod(pending.deliveryMethod);
+          setPaymentMethod(pending.paymentMethod);
+          setVoucherInput(pending.voucherCode);
+          setAppliedVoucherCode(pending.voucherCode);
+          setCoinsRequested(pending.coinsRequested);
+          setRecoveryState({ status: 'IDLE' });
+          setRecoveryNotice(
+            'Lượt đặt hàng trước chưa được tạo trên hệ thống. Các lựa chọn giao hàng, thanh toán, voucher và xu đã được khôi phục để bạn tiếp tục xác nhận.'
+          );
+          setRecoveryResolved(true);
+          return;
+        }
+        if (apiErr?.status === 403) {
+          // Owned by another account: never expose or reuse.
+          setRecoveryState({ status: 'IDLE' });
+          setRecoveryResolved(true);
+          return;
+        }
+        // Network error / 5xx: outcome still unknown — keep UNCONFIRMED to prevent duplicate creation.
+        const unconfirmed: PendingCheckoutRecovery = {
+          ...pending,
+          status: 'UNCONFIRMED',
+          updatedAt: new Date().toISOString(),
+        };
+        savePendingRecovery(unconfirmed);
+        setRecoveryState({
+          status: 'UNCONFIRMED',
+          pending: unconfirmed,
+          message:
+            'Chưa thể xác minh kết quả lượt đặt hàng trước do lỗi kết nối. Hệ thống giữ trạng thái chờ xác minh để tránh tạo trùng đơn.',
+        });
+        setLoading(false);
+      }
+    },
+    [applyResolvedGroup]
+  );
+
+  // Check for a pending checkout attempt for THIS buyer BEFORE running previewGroupCheckout.
+  useEffect(() => {
+    if (authLoading) {
+      return;
+    }
+    const pending = loadPendingRecovery();
+    if (!pending) {
+      setRecoveryState({ status: 'IDLE' });
+      setRecoveryResolved(true);
+      return;
+    }
+    if (String(pending.accountId) !== String(accountId)) {
+      // Another account's pending record: ignore and never query or expose it.
+      setRecoveryState({ status: 'IDLE' });
+      setRecoveryResolved(true);
+      return;
+    }
+    void verifyPendingRecovery(pending);
+  }, [accountId, authLoading, verifyPendingRecovery]);
 
   const fetchPreview = useCallback(async () => {
     if (selectedItems.length === 0) {
@@ -156,8 +377,11 @@ export const GroupCheckoutView: React.FC = () => {
   }, [selectedItems, deliveryMethod, appliedVoucherCode, coinsRequested]);
 
   useEffect(() => {
+    if (authLoading || !recoveryResolved || recoveryState.status !== 'IDLE') {
+      return;
+    }
     void fetchPreview();
-  }, [fetchPreview]);
+  }, [authLoading, recoveryResolved, recoveryState.status, fetchPreview]);
 
   const blockingIssues = useMemo(
     () => (preview?.issues ?? []).filter((i) => i.severity === 'BLOCKING'),
@@ -215,6 +439,7 @@ export const GroupCheckoutView: React.FC = () => {
 
   const handleSubmitGroup = async (group: PaymentGroupPreview) => {
     if (submittingGroupIndex !== null) return;
+    if (recoveryState.status !== 'IDLE') return;
     if (preview?.requiresReconfirmation && !reconfirmed) {
       setError('Có thay đổi về giá, tồn kho hoặc chính sách trả. Vui lòng tích xác nhận lại trước khi đặt hàng.');
       return;
@@ -256,8 +481,25 @@ export const GroupCheckoutView: React.FC = () => {
     const commandKey = commandKeys[fingerprint] ?? createBuyNowCommandKey(groupItems[0].productId);
     saveCommandKeys({ ...commandKeys, [fingerprint]: commandKey });
 
+    // Persist minimal, PII-free pending recovery record BEFORE sending POST /commerce/checkout/groups
+    // so that a page reload or dropped response can look up the outcome by commandKey first.
+    const pendingRecord: PendingCheckoutRecovery = {
+      accountId,
+      commandKey,
+      fingerprint,
+      deliveryMethod: group.deliveryMethod,
+      paymentMethod,
+      voucherCode: voucherCode ?? '',
+      coinsRequested: coins,
+      productIds: groupItems.map((i) => i.productId),
+      status: 'PENDING',
+      updatedAt: new Date().toISOString(),
+    };
+    savePendingRecovery(pendingRecord);
+
     setSubmittingGroupIndex(group.groupIndex);
     setError(null);
+    setRecoveryNotice(null);
     try {
       const response = await checkoutApi.groupCheckout({
         commandKey,
@@ -272,41 +514,27 @@ export const GroupCheckoutView: React.FC = () => {
         quickAuthResultId: group.requiresQuickAuth ? quickAuthResultId : null,
       });
 
-      const usedKeys = loadCommandKeys();
-      delete usedKeys[fingerprint];
-      saveCommandKeys(usedKeys);
-      // A voucher, coin choice and face check belong to the group just created.
-      setVoucherInput('');
-      setAppliedVoucherCode('');
-      setCoinsRequested(0);
-      setQuickAuthResultId(null);
-
-      // Only remove products that were actually created in orders
-      const orderedProductIds = response.orders.flatMap((o) =>
-        (o.items ?? []).map((it) => it.productId)
-      );
-      const idsToRemove = orderedProductIds.length > 0 ? orderedProductIds : groupItems.map((i) => i.productId);
-      removeItems(idsToRemove);
-
-      const remaining = selectedItems.filter((i) => !idsToRemove.includes(i.productId));
-      setSelectedItems(remaining);
-      try {
-        sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(remaining));
-      } catch {
-        // ignore
-      }
-
-      if (response.expectedTotal === 0 || response.state === 'PAID') {
-        setCompletedGroups((prev) => [...prev, response]);
-      } else {
-        navigate(`/checkout/payment?groupId=${response.groupId}`, {
-          state: { groupCheckout: response },
-        });
-      }
+      applyResolvedGroup(response, groupItems.map((i) => i.productId), fingerprint);
     } catch (err) {
-      // Show the current price, stock and offers so the Buyer can confirm again.
-      await fetchPreview();
-      setError((err as Error).message || 'Không thể tạo nhóm đơn hàng. Vui lòng kiểm tra lại.');
+      if (isLostResponseOrServerError(err)) {
+        const unconfirmed: PendingCheckoutRecovery = {
+          ...pendingRecord,
+          status: 'UNCONFIRMED',
+          updatedAt: new Date().toISOString(),
+        };
+        savePendingRecovery(unconfirmed);
+        setRecoveryState({
+          status: 'UNCONFIRMED',
+          pending: unconfirmed,
+          message:
+            'Mất kết nối hoặc chưa nhận được phản hồi từ hệ thống khi tạo đơn. Hệ thống đang giữ trạng thái chờ xác minh để tránh tạo trùng đơn.',
+        });
+      } else {
+        // Definitive refusal from backend: clear pending attempt and refresh preview so Buyer can confirm again.
+        clearPendingRecovery();
+        await fetchPreview();
+        setError((err as Error).message || 'Không thể tạo nhóm đơn hàng. Vui lòng kiểm tra lại.');
+      }
     } finally {
       setSubmittingGroupIndex(null);
     }
@@ -388,6 +616,52 @@ export const GroupCheckoutView: React.FC = () => {
           </div>
   ));
 
+  if (recoveryState.status === 'CHECKING') {
+    return (
+      <div
+        data-testid="checkout-recovery-checking"
+        style={{ maxWidth: 640, margin: '60px auto', padding: 32, textAlign: 'center', background: 'var(--og-color-surface)', borderRadius: 16 }}
+      >
+        <h2>Đang xác minh kết quả lượt đặt hàng trước...</h2>
+        <p style={{ color: 'var(--og-color-text-secondary)' }}>
+          Hệ thống đang tra cứu trạng thái đơn hàng theo mã thao tác đã xác nhận để tránh tạo trùng đơn.
+        </p>
+      </div>
+    );
+  }
+
+  if (recoveryState.status === 'UNCONFIRMED') {
+    return (
+      <div
+        data-testid="checkout-recovery-unconfirmed"
+        style={{
+          maxWidth: 680,
+          margin: '48px auto',
+          padding: 28,
+          background: 'var(--og-color-surface)',
+          borderRadius: 16,
+          border: '1px solid #fcd34d',
+        }}
+      >
+        <h2 style={{ margin: '0 0 10px', color: '#92400e' }}>Đang chờ xác minh lượt đặt hàng trước</h2>
+        <p style={{ margin: '0 0 16px', color: 'var(--og-color-text-secondary)' }}>{recoveryState.message}</p>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            data-testid="retry-recovery-lookup-btn"
+            className="og-button og-button--primary"
+            onClick={() => void verifyPendingRecovery(recoveryState.pending)}
+          >
+            Kiểm tra lại kết quả lượt mua trước
+          </button>
+          <Link to="/orders" className="og-button og-button--outline">
+            Xem danh sách đơn mua
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (completedGroups.length > 0 && selectedItems.length === 0) {
     return <div style={{ maxWidth: 820, margin: '36px auto', padding: '0 16px 60px' }}>{completedCards}</div>;
   }
@@ -421,6 +695,23 @@ export const GroupCheckoutView: React.FC = () => {
       </div>
 
       {completedCards}
+
+      {recoveryNotice && (
+        <div
+          data-testid="checkout-recovery-notice"
+          role="status"
+          style={{
+            padding: '12px 16px',
+            marginBottom: 16,
+            borderRadius: 10,
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            color: '#1e40af',
+          }}
+        >
+          {recoveryNotice}
+        </div>
+      )}
 
       {error && (
         <div role="alert" style={{ padding: '12px 16px', marginBottom: 16, borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b' }}>

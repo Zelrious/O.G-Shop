@@ -34,6 +34,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -703,6 +704,68 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         assertThat(buyNow.response().status()).isEqualTo(OrderEntity.STATUS_PAYMENT_PENDING);
         assertThat(buyNow.response().totalAmount()).isEqualByComparingTo("125000");
         assertThat(stock(pSingle)).containsEntry("quantity_held", 1).containsEntry("quantity_available", 1);
+    }
+
+    @Test
+    @DisplayName("7. Lost-response recovery lookup by commandKey: owner recovers paid & 0-VND group, missing returns 404, other buyer gets 403")
+    void recoveryLookupByCommandKey_enforcesOwnershipAndDistinguishesNotFound() throws Exception {
+        // Blank commandKey -> 400; unknown commandKey -> 404
+        lookupByCommandKey(buyerId, "   ").andExpect(status().isBadRequest());
+        lookupByCommandKey(buyerId, "PR1-MISSING-" + UUID.randomUUID()).andExpect(status().isNotFound());
+
+        // 1. Paid group recovery by commandKey
+        Long pPaid = createActiveUc83Product(sellerA, "PR1 Recover Paid", new BigDecimal("110000"), 3, true, false, "CARRIER");
+        String paidCmdKey = "PR1-RECOVER-PAID-" + UUID.randomUUID();
+        var paidCreated = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                paidCmdKey, DEFAULT_ADDRESS, "CARRIER", "GHN", "E_WALLET_MOCK",
+                null, 0L, List.of(new GroupCheckoutItemRequest(pPaid, 1, null))
+        ));
+
+        lookupByCommandKey(buyerId, paidCmdKey)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.groupId").value(paidCreated.response().groupId().toString()))
+                .andExpect(jsonPath("$.commandKey").value(paidCmdKey))
+                .andExpect(jsonPath("$.paymentMethod").value("E_WALLET_MOCK"))
+                .andExpect(jsonPath("$.state").value("READY"))
+                .andExpect(jsonPath("$.orders.length()").value(1));
+
+        // Another buyer must never view or recover this group
+        lookupByCommandKey(unverifiedBuyerId, paidCmdKey).andExpect(status().isForbidden());
+
+        // 2. 0-VND group (Voucher + Coins) recovery by commandKey
+        Long pZero = createActiveUc83Product(sellerB, "PR1 Recover Zero", new BigDecimal("80000"), 3, true, false, "SELF_PICKUP");
+        String voucherCode = createOwnedFixedVoucher(buyerId, new BigDecimal("30000"), "ORDER_DISCOUNT");
+        creditBuyerCoins(buyerId, 100000L);
+        String zeroCmdKey = "PR1-RECOVER-ZERO-" + UUID.randomUUID();
+
+        groupCheckoutService.setConfiguredMaxRedemptionPercentage("100");
+        groupCheckoutService.setConfiguredCanonicalPolicyCode("REWARD_CHECKOUT_STANDARD");
+        try (var ignored = SimulatedPoApprovalTestFixture.openScope(groupCheckoutService)) {
+            var zeroCreated = groupCheckoutService.executeCheckout(buyerId, new GroupCheckoutRequest(
+                    zeroCmdKey, DEFAULT_ADDRESS, "SELF_PICKUP", null, "E_WALLET_MOCK",
+                    voucherCode, 50000L, List.of(new GroupCheckoutItemRequest(pZero, 1, null))
+            ));
+
+            lookupByCommandKey(buyerId, zeroCmdKey)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.groupId").value(zeroCreated.response().groupId().toString()))
+                    .andExpect(jsonPath("$.state").value("PAID"))
+                    .andExpect(jsonPath("$.expectedTotal").value(0))
+                    .andExpect(jsonPath("$.groupVoucherDiscount").value(30000))
+                    .andExpect(jsonPath("$.groupPointsDiscount").value(50000))
+                    .andExpect(jsonPath("$.coinsUsed").value(50000));
+
+            lookupByCommandKey(unverifiedBuyerId, zeroCmdKey).andExpect(status().isForbidden());
+        } finally {
+            groupCheckoutService.setConfiguredMaxRedemptionPercentage(null);
+            groupCheckoutService.setConfiguredCanonicalPolicyCode(null);
+        }
+    }
+
+    private org.springframework.test.web.servlet.ResultActions lookupByCommandKey(Long userId, String commandKey) throws Exception {
+        return mockMvc.perform(get("/api/v1/commerce/checkout/groups/by-command-key")
+                .param("commandKey", commandKey)
+                .with(jwt().jwt(t -> t.subject(String.valueOf(userId))).authorities(new SimpleGrantedAuthority("ROLE_BUYER"))));
     }
 
     private Long address(Long userId, boolean isDefault) {
