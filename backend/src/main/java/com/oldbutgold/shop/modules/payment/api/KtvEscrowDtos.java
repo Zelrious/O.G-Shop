@@ -64,6 +64,7 @@ public final class KtvEscrowDtos {
             Long openCaseId,
             String openCaseType,
             String openCaseState,
+            String openCaseSource,
             boolean hasReleaseDecision,
             boolean releaseConfirmed,
             Instant updatedAt

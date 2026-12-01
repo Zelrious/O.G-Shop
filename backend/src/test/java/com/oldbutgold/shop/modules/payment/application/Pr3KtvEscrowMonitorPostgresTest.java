@@ -376,6 +376,102 @@ class Pr3KtvEscrowMonitorPostgresTest {
                 .andExpect(jsonPath("$.order.orderId").value(fx.orderId()));
     }
 
+    @Test
+    @DisplayName("Ca 7: KTV order/case/system-issue detail HTTP RBAC, 404, multi-case order, and Buyer/Seller order detail regression")
+    void case7_ktvNavigationEndpointsRbacAndBuyerSellerRegression() throws Exception {
+        Instant now = Instant.now().truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        doReturn(now).when(clock).instant();
+        var fx = createDeliveredOrderInGroup(UUID.randomUUID(), now.minus(Duration.ofHours(20)),
+                new BigDecimal("250000.00"), BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO);
+
+        // 1. Create a RETURN case on the order
+        var returnCase = returnCaseService.createReturnRequest(
+                buyerId,
+                fx.orderId(),
+                new ReturnCaseDtos.CreateReturnRequest(
+                        ReturnReasonCode.DAMAGED_OR_DEFECTIVE,
+                        "Lỗi sản phẩm test điều hướng KTV",
+                        List.of(
+                                new ReturnCaseDtos.EvidenceItemDto("IMAGE", "ret/nav-i1", null, "a".repeat(64), 100L, null),
+                                new ReturnCaseDtos.EvidenceItemDto("VIDEO", "ret/nav-v1", null, "b".repeat(64), 200L, 10)
+                        ),
+                        "PR3_NAV_RET_" + UUID.randomUUID()
+                )
+        );
+
+        // 2. Create a SYSTEM_ISSUE case linked to the SAME order (multi-case order!)
+        Long systemIssueId = jdbcTemplate.queryForObject("""
+                INSERT INTO og_compat.cases(case_type, order_id, created_by, state, description, command_key)
+                VALUES ('SYSTEM_ISSUE', ?, ?, 'OPEN', 'Khiếu nại sự cố thanh toán gắn đơn test PR3', ?)
+                RETURNING case_id
+                """, Long.class, fx.orderId(), buyerId, "PR3_NAV_SYS_" + UUID.randomUUID());
+
+        // 3. Escrow detail returns BOTH cases (RETURN + SYSTEM_ISSUE) and openCaseSource = CASE
+        mockMvc.perform(get("/api/v1/ktv/escrow/{orderId}", fx.orderId())
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(ktvId))).authorities(new SimpleGrantedAuthority("ROLE_KTV"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.order.orderId").value(fx.orderId()))
+                .andExpect(jsonPath("$.order.openCaseId").value(returnCase.caseId()))
+                .andExpect(jsonPath("$.order.openCaseSource").value("CASE"))
+                .andExpect(jsonPath("$.relatedCases.length()").value(2));
+
+        // 4. KTV can read RETURN case detail via /api/v1/ktv/cases/{caseId}
+        mockMvc.perform(get("/api/v1/ktv/cases/{caseId}", returnCase.caseId())
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(ktvId))).authorities(new SimpleGrantedAuthority("ROLE_KTV"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.caseId").value(returnCase.caseId()))
+                .andExpect(jsonPath("$.caseType").value("RETURN"))
+                .andExpect(jsonPath("$.orderId").value(fx.orderId()));
+
+        // 5. KTV can read SYSTEM_ISSUE detail via /api/v1/ktv/system-issues/{caseId}
+        mockMvc.perform(get("/api/v1/ktv/system-issues/{caseId}", systemIssueId)
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(ktvId))).authorities(new SimpleGrantedAuthority("ROLE_KTV"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.caseId").value(systemIssueId))
+                .andExpect(jsonPath("$.caseType").value("SYSTEM_ISSUE"))
+                .andExpect(jsonPath("$.orderId").value(fx.orderId()));
+
+        // 6. Non-existent order/case/system-issue -> 404 for KTV
+        for (String path : List.of("/api/v1/ktv/escrow/999999999", "/api/v1/ktv/cases/999999999", "/api/v1/ktv/system-issues/999999999")) {
+            mockMvc.perform(get(path)
+                            .with(jwt().jwt(t -> t.subject(String.valueOf(ktvId))).authorities(new SimpleGrantedAuthority("ROLE_KTV"))))
+                    .andExpect(status().isNotFound());
+        }
+
+        // 7. RBAC: Unauthenticated -> 401; Buyer/Seller -> 403 on KTV endpoints
+        for (String path : List.of(
+                "/api/v1/ktv/escrow/" + fx.orderId(),
+                "/api/v1/ktv/cases/" + returnCase.caseId(),
+                "/api/v1/ktv/system-issues/" + systemIssueId
+        )) {
+            mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
+            mockMvc.perform(get(path)
+                            .with(jwt().jwt(t -> t.subject(String.valueOf(buyerId))).authorities(new SimpleGrantedAuthority("ROLE_BUYER"))))
+                    .andExpect(status().isForbidden());
+            mockMvc.perform(get(path)
+                            .with(jwt().jwt(t -> t.subject(String.valueOf(sellerId))).authorities(new SimpleGrantedAuthority("ROLE_SELLER"))))
+                    .andExpect(status().isForbidden());
+        }
+
+        // 8. Assigned SYSTEM_ISSUE -> another KTV gets 403
+        Long otherKtvId = createUser("pr3_ktv_other");
+        grantRole(otherKtvId, "KTV");
+        jdbcTemplate.update("UPDATE og_compat.cases SET assigned_to = ?, state = 'REVIEWING' WHERE case_id = ?", ktvId, systemIssueId);
+        mockMvc.perform(get("/api/v1/ktv/system-issues/{caseId}", systemIssueId)
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(otherKtvId))).authorities(new SimpleGrantedAuthority("ROLE_KTV"))))
+                .andExpect(status().isForbidden());
+
+        // 9. Regression: Buyer & Seller still access their own order detail routes normally
+        mockMvc.perform(get("/api/v1/commerce/orders/{orderId}/detail", fx.orderId())
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(buyerId))).authorities(new SimpleGrantedAuthority("ROLE_BUYER"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(fx.orderId()));
+        mockMvc.perform(get("/api/v1/commerce/seller/orders/{orderId}/detail", fx.orderId())
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(sellerId))).authorities(new SimpleGrantedAuthority("ROLE_SELLER"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.orderId").value(fx.orderId()));
+    }
+
     // ---- Helpers ----
 
     private record OrderFx(Long orderId, UUID groupId, UUID cashComponentId, UUID subsidyComponentId) {}

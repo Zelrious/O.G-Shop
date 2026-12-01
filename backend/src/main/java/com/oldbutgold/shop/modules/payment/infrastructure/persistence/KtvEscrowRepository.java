@@ -66,15 +66,16 @@ public class KtvEscrowRepository {
                        order_id,
                        case_id,
                        case_type,
-                       state
+                       state,
+                       source
                 FROM (
-                    SELECT c.order_id, c.case_id, c.case_type, c.state, c.created_at
+                    SELECT c.order_id, c.case_id, c.case_type, c.state, 'CASE'::TEXT AS source, c.created_at
                     FROM og_compat.cases c
                     WHERE c.order_id IS NOT NULL
                       AND c.case_type IN ('RETURN', 'DISPUTE')
                       AND c.state NOT IN ('CLOSED', 'REJECTED')
                     UNION ALL
-                    SELECT d.order_id, d.dispute_id AS case_id, 'DISPUTE' AS case_type, d.status AS state, d.created_at
+                    SELECT d.order_id, d.dispute_id AS case_id, 'DISPUTE' AS case_type, d.status AS state, 'LEGACY_DISPUTE'::TEXT AS source, d.created_at
                     FROM public.dispute_cases d
                     WHERE d.status NOT IN ('RESOLVED_REFUND', 'RESOLVED_RELEASE')
                 ) all_open
@@ -133,6 +134,7 @@ public class KtvEscrowRepository {
                    oca.case_id AS open_case_id,
                    oca.case_type AS open_case_type,
                    oca.state AS open_case_state,
+                   oca.source AS open_case_source,
                    o.paid_confirmed_at,
                    o.valid_delivered_at,
                    o.early_completed_at,
@@ -541,6 +543,7 @@ public class KtvEscrowRepository {
                 openCaseId,
                 openCaseType,
                 openCaseState,
+                rs.getString("open_case_source"),
                 hasReleaseDecision,
                 hasConfirmedRelease && goodsRemainingHeld == 0 && pendingOpsCount == 0 && failedOpsCount == 0,
                 updatedAt

@@ -1,14 +1,26 @@
 import { PrivateEvidenceLink } from './PrivateEvidenceMedia';
 import { isPrivateEvidenceKey } from './privateEvidenceUrl';
 import React, { useCallback, useEffect, useState } from 'react';
-import { AdminAssigneeOption, ReturnCaseDetail, returnCaseApi } from './returnCaseApi';
+import { AdminAssigneeOption, ApiErrorWithStatus, ReturnCaseDetail, returnCaseApi } from './returnCaseApi';
 
-export const KtvUc83QueueSection: React.FC = () => {
+interface KtvUc83QueueSectionProps {
+  focusedCaseId?: number | null;
+  focusedCaseType?: string | null;
+  onClearFocusedCase?: () => void;
+}
+
+export const KtvUc83QueueSection: React.FC<KtvUc83QueueSectionProps> = ({
+  focusedCaseId = null,
+  focusedCaseType = null,
+  onClearFocusedCase,
+}) => {
   const [round, setRound] = useState<1 | 2>(1);
   const [scope, setScope] = useState<'AVAILABLE' | 'MY_CASES'>('AVAILABLE');
   const [cases, setCases] = useState<ReturnCaseDetail[]>([]);
   const [admins, setAdmins] = useState<AdminAssigneeOption[]>([]);
   const [loading, setLoading] = useState(false);
+  const [focusedLoading, setFocusedLoading] = useState(false);
+  const [focusedError, setFocusedError] = useState<string | null>(null);
   const [busyCaseId, setBusyCaseId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -34,9 +46,47 @@ export const KtvUc83QueueSection: React.FC = () => {
   }, [scope, round]);
 
   useEffect(() => {
-    setSelectedCase(null);
+    if (focusedCaseId === null) {
+      setSelectedCase(null);
+    }
     void loadQueue();
-  }, [loadQueue]);
+  }, [loadQueue, focusedCaseId]);
+
+  useEffect(() => {
+    if (focusedCaseId === null) {
+      setFocusedError(null);
+      setFocusedLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setFocusedLoading(true);
+    setFocusedError(null);
+    returnCaseApi
+      .getKtvCaseById(focusedCaseId)
+      .then((detail) => {
+        if (!cancelled) {
+          setSelectedCase(detail);
+        }
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setSelectedCase(null);
+        const apiErr = err as ApiErrorWithStatus;
+        if (apiErr?.status === 404) {
+          setFocusedError(`Không tìm thấy hồ sơ #${focusedCaseId} (404).`);
+        } else if (apiErr?.status === 403) {
+          setFocusedError(apiErr.message || `Bạn không có quyền truy cập hồ sơ #${focusedCaseId} (403).`);
+        } else {
+          setFocusedError(apiErr?.message || `Không thể tải chi tiết hồ sơ #${focusedCaseId}.`);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setFocusedLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [focusedCaseId]);
 
   useEffect(() => {
     if (typeof returnCaseApi.getKtvAdmins === 'function') {
@@ -180,11 +230,42 @@ export const KtvUc83QueueSection: React.FC = () => {
         </div>
       )}
 
+      {focusedLoading && focusedCaseId !== null && (
+        <div role="status" style={{ marginTop: 10, padding: 10, borderRadius: 8, background: '#f1f5f9', fontSize: '0.85rem' }}>
+          Đang tải chi tiết hồ sơ #{focusedCaseId}...
+        </div>
+      )}
+
+      {focusedError && (
+        <div role="alert" style={{ marginTop: 10, padding: '10px 12px', borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <span>{focusedError}</span>
+          {onClearFocusedCase && (
+            <button type="button" onClick={onClearFocusedCase} className="og-button og-button--secondary">
+              Đóng thông báo
+            </button>
+          )}
+        </div>
+      )}
+
       {selectedCase && (
-        <div style={{ marginTop: 14, padding: 14, borderRadius: 10, border: '1px solid #cbd5e1', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong>Xử lý Case #{selectedCase.caseId} (Đơn #{selectedCase.orderId} · Trạng thái {selectedCase.state})</strong>
-            <button type="button" onClick={() => setSelectedCase(null)} className="og-button og-button--secondary">Đóng</button>
+        <div
+          data-testid="uc83-case-detail-panel"
+          style={{ marginTop: 14, padding: 14, borderRadius: 10, border: '1px solid #cbd5e1', background: '#f8fafc', display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong>
+              Xử lý Case #{selectedCase.caseId} · Loại: {selectedCase.caseType || focusedCaseType || 'RETURN'} (Đơn #{selectedCase.orderId} · Trạng thái {selectedCase.state})
+            </strong>
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedCase(null);
+                onClearFocusedCase?.();
+              }}
+              className="og-button og-button--secondary"
+            >
+              Đóng
+            </button>
           </div>
           <p>{selectedCase.fullDescription || selectedCase.cleanDescription}</p>
           {selectedCase.returnShipment && <p>Vận đơn trả · {selectedCase.returnShipment.deliveryMethod} · {selectedCase.returnShipment.trackingNumber || 'Giao nhận trực tiếp'}</p>}

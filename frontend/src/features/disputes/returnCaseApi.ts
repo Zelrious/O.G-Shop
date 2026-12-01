@@ -101,10 +101,14 @@ export interface CaseCompensationResponse {
   message: string;
 }
 
+export type ApiErrorWithStatus = Error & { status?: number };
+
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string };
-    throw new Error(body.message || `Yêu cầu không thành công (${res.status}).`);
+    const err = new Error(body.message || `Yêu cầu không thành công (${res.status}).`) as ApiErrorWithStatus;
+    err.status = res.status;
+    throw err;
   }
   return res.json() as Promise<T>;
 }
@@ -504,5 +508,21 @@ export const returnCaseApi = {
       }),
     });
     return parseJsonOrThrow<CaseCompensationResponse>(res);
+  },
+
+  async getKtvCaseById(caseId: number): Promise<ReturnCaseDetail> {
+    const res = await authApi.authorizedFetch(`/ktv/cases/${caseId}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    return parseJsonOrThrow<ReturnCaseDetail>(res);
+  },
+
+  async getKtvSystemIssueById(caseId: number): Promise<ReturnCaseDetail> {
+    const res = await authApi.authorizedFetch(`/ktv/system-issues/${caseId}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    return parseJsonOrThrow<ReturnCaseDetail>(res);
   },
 };

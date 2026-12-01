@@ -90,6 +90,20 @@ public class KtvCaseController {
     }
 
     /**
+     * Endpoint 1b — Get UC83 Case Detail for KTV
+     * GET /api/v1/ktv/cases/{caseId}
+     */
+    @GetMapping("/cases/{caseId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('KTV')")
+    public ResponseEntity<ReturnCaseDtos.ReturnCaseDetailResponse> getCaseDetailForKtv(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long caseId
+    ) {
+        long ktvId = extractUserId(jwt);
+        return ResponseEntity.ok(returnCaseService.getReturnCaseById(ktvId, caseId));
+    }
+
+    /**
      * Endpoint 2 — Claim Case
      * POST /api/v1/ktv/cases/{caseId}/assign
      */
@@ -174,6 +188,15 @@ public class KtvCaseController {
     @GetMapping("/system-issues")
     public ResponseEntity<List<ReturnCaseDtos.ReturnCaseDetailResponse>> listSystemIssues(@AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.ok(requireGovernanceService().listSystemIssuesForKtv(extractUserId(jwt)));
+    }
+
+    @GetMapping("/system-issues/{caseId}")
+    @org.springframework.security.access.prepost.PreAuthorize("hasRole('KTV')")
+    public ResponseEntity<ReturnCaseDtos.ReturnCaseDetailResponse> getSystemIssueDetailForKtv(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable long caseId
+    ) {
+        return ResponseEntity.ok(requireGovernanceService().getSystemIssueForKtv(extractUserId(jwt), caseId));
     }
 
     @PostMapping("/cases/{caseId}/escalate")

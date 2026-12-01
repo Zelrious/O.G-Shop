@@ -40,6 +40,7 @@ import {
   SellerEkycPage,
   ModerationPage,
   KtvEscrowPage,
+  KtvEscrowOrderDetailPage,
   KtvUsersPage,
   KtvDisputesPage,
   KtvKycPage,
@@ -223,11 +224,13 @@ export function App() {
                   <Route path="/ktv/moderation" element={<ModerationPage />} />
                   <Route path="/moderation" element={<ModerationPage />} />
                   <Route path="/ktv/escrow" element={<KtvEscrowPage />} />
+                  <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
                   <Route path="/ktv/users" element={<KtvUsersPage />} />
                   <Route path="/ktv/notifications" element={<NotificationsPage />} />
                   <Route path="/ktv/disputes" element={<KtvDisputesPage />} />
                   <Route path="/ktv/kyc" element={<KtvKycPage />} />
                   <Route path="/ktv/complaints" element={<KtvComplaintsPage />} />
+                  <Route path="/ktv/complaints/:caseId" element={<KtvComplaintsPage />} />
                   <Route path="/ktv/vouchers" element={<KtvVouchersPage />} />
                   <Route path="/ktv/chat-moderation" element={<KtvChatModerationPage />} />
                 </Route>
