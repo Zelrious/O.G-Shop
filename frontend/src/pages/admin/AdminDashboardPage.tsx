@@ -115,6 +115,26 @@ export const AdminDashboardPage: React.FC = () => {
         limit: 5,
       });
       if (seq !== demandSeq.current) return;
+      if (!selectedList) {
+        const demandCats = new Set<string>();
+        [
+          ...res.mostSearched,
+          ...res.leastSearched,
+          ...res.mostInteracted,
+          ...res.leastInteracted,
+          ...res.mostPurchased,
+          ...res.leastPurchased,
+        ].forEach((row) => {
+          row.categories
+            .split(',')
+            .map((c) => c.trim())
+            .filter((c) => c.length > 0 && c !== 'Chưa phân loại')
+            .forEach((c) => demandCats.add(c));
+        });
+        if (demandCats.size > 0) {
+          setCategoryOptions((prev) => Array.from(new Set([...prev, ...demandCats])));
+        }
+      }
       setDemandReport(res);
     } catch (err) {
       if (seq !== demandSeq.current) return;
@@ -140,7 +160,8 @@ export const AdminDashboardPage: React.FC = () => {
       });
       if (seq !== returnsSeq.current) return;
       if (!selectedList) {
-        setCategoryOptions(res.categoryBreakdown.map((r) => r.category));
+        const retCats = res.categoryBreakdown.map((r) => r.category);
+        setCategoryOptions((prev) => Array.from(new Set([...prev, ...retCats])));
       }
       setAppliedCategories(selectedList);
       setReturnsReport(res);

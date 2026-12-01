@@ -446,6 +446,187 @@ class Pr2AdminReportsPostgresTest {
         assertThat(liveViews).isGreaterThanOrEqualTo(1);
     }
 
+    @Test
+    @DisplayName("3b. UC80 SOLD products: in-period SOLD keeps exact purchase count/rank (no multi-cat dup), out-of-period SOLD excluded, ACTIVE 0-count preserved")
+    void uc80_soldProductsInPeriodIncluded_outOfPeriodExcluded_activeZeroPreserved() throws Exception {
+        String catAlpha = "PR2_SoldA_" + UUID.randomUUID().toString().substring(0, 6);
+        String catBeta = "PR2_SoldB_" + UUID.randomUUID().toString().substring(0, 6);
+        Long catAlphaId = createCategory(catAlpha);
+        Long catBetaId = createCategory(catBeta);
+
+        Instant now = Instant.now();
+        LocalDate todayVn = LocalDate.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+        Instant createdEarlier = now.minus(java.time.Duration.ofDays(10));
+
+        // 1. Multi-category product (catAlpha + catBeta) that will transition ACTIVE -> SOLD after full qty=5 is consumed
+        Long pSoldInPeriod = createActiveProduct(sellerId, catAlphaId, "UC80 Sold In Period", new BigDecimal("110000"), createdEarlier);
+        jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pSoldInPeriod, catBetaId);
+
+        // 2. ACTIVE runner-up with qty=2 purchased in period
+        Long pActiveRunnerUp = createActiveProduct(sellerId, catAlphaId, "UC80 Active RunnerUp", new BigDecimal("120000"), createdEarlier);
+
+        // 3. ACTIVE 0-purchase product
+        Long pActiveZero = createActiveProduct(sellerId, catAlphaId, "UC80 Active Zero", new BigDecimal("90000"), createdEarlier);
+
+        // Create PAID_HELD orders (reservation FUNDED, NOT yet CONSUMED -> pSoldInPeriod is still ACTIVE!)
+        Instant paidAt = now.minusSeconds(30);
+        Long soldOrderId = insertPaidHeldOrderWithoutConsuming(pSoldInPeriod, 5, paidAt);
+        insertPaidHeldOrderWithoutConsuming(pActiveRunnerUp, 2, paidAt);
+
+        String statusBefore = jdbcTemplate.queryForObject("SELECT status FROM og_compat.products WHERE product_id = ?", String.class, pSoldInPeriod);
+        assertThat(statusBefore).isEqualTo("ACTIVE");
+
+        Instant cutoff = Instant.now().plusSeconds(120);
+        // Query while pSoldInPeriod is still ACTIVE
+        var reportWhileActive = adminDashboardService.getItemDemandReport(
+                todayVn, todayVn, "Asia/Ho_Chi_Minh", List.of(catAlpha, catBeta), 10, cutoff);
+        assertThat(reportWhileActive.mostPurchased()).hasSize(2);
+        assertThat(reportWhileActive.mostPurchased().get(0).productId()).isEqualTo(pSoldInPeriod);
+        assertThat(reportWhileActive.mostPurchased().get(0).purchaseCount()).isEqualTo(5L);
+        assertThat(reportWhileActive.mostPurchased().get(1).productId()).isEqualTo(pActiveRunnerUp);
+        assertThat(reportWhileActive.mostPurchased().get(1).purchaseCount()).isEqualTo(2L);
+
+        // Legitimately transition pSoldInPeriod from ACTIVE -> SOLD via SELLER_CONFIRMED + reservation CONSUMED
+        transactionTemplate.executeWithoutResult(st -> {
+            jdbcTemplate.update("UPDATE og_compat.orders SET status = 'SELLER_CONFIRMED' WHERE order_id = ?", soldOrderId);
+            jdbcTemplate.update("""
+                    UPDATE og_compat.inventory_reservations
+                    SET state = 'CONSUMED'
+                    WHERE order_item_id IN (SELECT order_item_id FROM og_compat.order_items WHERE order_id = ?)
+                    """, soldOrderId);
+        });
+        String statusAfter = jdbcTemplate.queryForObject("SELECT status FROM og_compat.products WHERE product_id = ?", String.class, pSoldInPeriod);
+        assertThat(statusAfter).isEqualTo("SOLD");
+
+        // Re-query same period, filters, and cutoffAt -> pSoldInPeriod MUST keep exact count=5, rank #1, and appear only once!
+        var reportAfterSold = adminDashboardService.getItemDemandReport(
+                todayVn, todayVn, "Asia/Ho_Chi_Minh", List.of(catAlpha, catBeta), 10, cutoff);
+        assertThat(reportAfterSold.mostPurchased()).hasSize(2);
+        assertThat(reportAfterSold.mostPurchased()).extracting("productId").containsExactly(pSoldInPeriod, pActiveRunnerUp);
+        assertThat(reportAfterSold.mostPurchased().get(0).purchaseCount()).isEqualTo(5L);
+        assertThat(reportAfterSold.mostPurchased().get(1).purchaseCount()).isEqualTo(2L);
+
+        // Search & Interaction rankings remain independent (only ACTIVE products)
+        assertThat(reportAfterSold.leastSearched()).extracting("productId").doesNotContain(pSoldInPeriod);
+        assertThat(reportAfterSold.leastInteracted()).extracting("productId").doesNotContain(pSoldInPeriod);
+
+        // ACTIVE 0-purchase product remains in leastPurchased
+        assertThat(reportAfterSold.leastPurchased()).anyMatch(r -> r.productId() == pActiveZero && r.purchaseCount() == 0L);
+
+        // Out-of-period check: query [todayVn - 5d, todayVn - 2d] -> SOLD product has NO in-period purchases so MUST be excluded,
+        // while ACTIVE 0-count product created 10 days ago MUST still appear in leastPurchased!
+        var outOfPeriodReport = adminDashboardService.getItemDemandReport(
+                todayVn.minusDays(5), todayVn.minusDays(2), "Asia/Ho_Chi_Minh", List.of(catAlpha, catBeta), 10, cutoff);
+        assertThat(outOfPeriodReport.mostPurchased()).isEmpty();
+        assertThat(outOfPeriodReport.leastPurchased()).extracting("productId").doesNotContain(pSoldInPeriod);
+        assertThat(outOfPeriodReport.leastPurchased()).anyMatch(r -> r.productId() == pActiveZero && r.purchaseCount() == 0L);
+
+        // HTTP API & CSV parity check for the in-period report (same productId, purchaseCount, and rank order)
+        mockMvc.perform(get("/api/v1/admin/dashboard/item-demand-report")
+                        .param("fromDate", todayVn.toString())
+                        .param("toDate", todayVn.toString())
+                        .param("timezone", "Asia/Ho_Chi_Minh")
+                        .param("categories", catAlpha, catBeta)
+                        .param("limit", "10")
+                        .param("cutoffAt", cutoff.toString())
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(adminId))).authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.mostPurchased[0].productId").value(pSoldInPeriod))
+                .andExpect(jsonPath("$.mostPurchased[0].purchaseCount").value(5))
+                .andExpect(jsonPath("$.mostPurchased[1].productId").value(pActiveRunnerUp))
+                .andExpect(jsonPath("$.mostPurchased[1].purchaseCount").value(2));
+
+        byte[] csvBytes = mockMvc.perform(get("/api/v1/admin/dashboard/export/searches")
+                        .param("fromDate", todayVn.toString())
+                        .param("toDate", todayVn.toString())
+                        .param("timezone", "Asia/Ho_Chi_Minh")
+                        .param("categories", catAlpha, catBeta)
+                        .param("limit", "10")
+                        .param("cutoffAt", cutoff.toString())
+                        .with(jwt().jwt(t -> t.subject(String.valueOf(adminId))).authorities(new SimpleGrantedAuthority("ROLE_ADMIN"))))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        String csv = new String(csvBytes, 3, csvBytes.length - 3, StandardCharsets.UTF_8);
+        String soldCsvLine = "NHIỀU NHẤT,MUA," + pSoldInPeriod + ",";
+        String runnerCsvLine = "NHIỀU NHẤT,MUA," + pActiveRunnerUp + ",";
+        assertThat(csv).contains(soldCsvLine);
+        assertThat(csv).contains(runnerCsvLine);
+        assertThat(csv.indexOf(soldCsvLine)).isLessThan(csv.indexOf(runnerCsvLine));
+    }
+
+    private Long insertPaidHeldOrderWithoutConsuming(Long productId, int qty, Instant paidAt) {
+        return transactionTemplate.execute(st -> {
+            BigDecimal unitPrice = jdbcTemplate.queryForObject(
+                    "SELECT listed_price FROM og_compat.products WHERE product_id = ?",
+                    BigDecimal.class, productId);
+            BigDecimal totalAmount = unitPrice.multiply(BigDecimal.valueOf(qty));
+            UUID gid = UUID.randomUUID();
+            Instant dueAt = paidAt.plusSeconds(3600);
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.checkout_groups(group_id, buyer_id, command_key, request_digest, address_snapshot, delivery_method, payment_method, expected_total, created_at, payment_due_at)
+                    VALUES (?, ?, ?, repeat('a', 64), '{"recipient_name":"Buyer","phone_number":"0900000000","province":"P","district":"D","ward":"W","detail_address":"A"}'::jsonb, 'SELF_PICKUP', 'BANK_TRANSFER_MOCK', ?, ?, ?)
+                    """, gid, buyerId, "PR2_CG_" + UUID.randomUUID(), totalAmount, Timestamp.from(paidAt), Timestamp.from(dueAt));
+            Long orderId = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.orders(
+                        checkout_group_id, group_id, buyer_id, seller_id,
+                        subtotal, shipping_fee, total_amount, buyer_system_fee, seller_system_fee, seller_proceeds,
+                        shipping_recipient_name, shipping_phone_number, shipping_province, shipping_district, shipping_ward, shipping_detail_address,
+                        payment_due_at, workflow_model, return_allowed, delivery_method, handover_day, voucher_discount_amount,
+                        created_at
+                    ) VALUES (
+                        ?, ?, ?, ?,
+                        ?, 0, ?, 0, 0, ?,
+                        'Buyer', '0900000000', 'P', 'D', 'W', 'A',
+                        ?, 'UC83', true, 'SELF_PICKUP', CURRENT_DATE, 0,
+                        ?
+                    ) RETURNING order_id
+                    """, Long.class, gid, gid, buyerId, sellerId, totalAmount, totalAmount, totalAmount,
+                    Timestamp.from(dueAt), Timestamp.from(paidAt));
+            Long revId = jdbcTemplate.queryForObject("SELECT current_revision_id FROM og_compat.products WHERE product_id = ?", Long.class, productId);
+            Long itemId = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.order_items(
+                        order_id, product_id, product_title, quantity, listed_price, agreed_price,
+                        buyer_system_fee, seller_system_fee, buyer_line_total, seller_line_proceeds,
+                        workflow_model, product_revision_id, return_allowed, voucher_allocation
+                    ) VALUES (?, ?, 'Item', ?, ?, ?, 0, 0, ?, ?, 'UC83', ?, true, 0)
+                    RETURNING order_item_id
+                    """, Long.class, orderId, productId, qty, unitPrice, unitPrice, totalAmount, totalAmount, revId);
+            UUID resId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.inventory_reservations(reservation_id, order_item_id, product_id, quantity, expires_at, command_key)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """, resId, itemId, productId, qty, Timestamp.from(dueAt), "PR2_RES_" + UUID.randomUUID());
+            UUID intentId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.payment_intents(intent_id, purpose, group_id, expected_amount, payment_method, deadline, command_key)
+                    VALUES (?, 'CHECKOUT_GROUP', ?, ?, 'BANK_TRANSFER_MOCK', ?, ?)
+                    """, intentId, gid, totalAmount, Timestamp.from(dueAt), "PR2_PI_" + UUID.randomUUID());
+            Long attId = jdbcTemplate.queryForObject("""
+                    INSERT INTO og_compat.payment_attempts(intent_id, txn_ref, amount, provider)
+                    VALUES (?, ?, ?, 'BANK_TRANSFER_MOCK') RETURNING attempt_id
+                    """, Long.class, intentId, "PR2_TXN_" + UUID.randomUUID(), totalAmount);
+            UUID confId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.payment_confirmations(confirmation_id, intent_id, attempt_id, provider, provider_transaction_id, amount)
+                    VALUES (?, ?, ?, 'BANK_TRANSFER_MOCK', ?, ?)
+                    """, confId, intentId, attId, "PR2_PROV_" + UUID.randomUUID(), totalAmount);
+            UUID allocId = UUID.randomUUID();
+            jdbcTemplate.update("""
+                    INSERT INTO og_compat.payment_allocations(allocation_id, intent_id, confirmation_id, order_id, amount)
+                    VALUES (?, ?, ?, ?, ?)
+                    """, allocId, intentId, confId, orderId, totalAmount);
+            jdbcTemplate.update("""
+                    UPDATE og_compat.orders SET status = 'PAID_HELD',
+                        paid_confirmed_at = (SELECT confirmed_at FROM og_compat.payment_confirmations WHERE confirmation_id = ?),
+                        seller_accept_due_at = (SELECT confirmed_at + INTERVAL '2 days' FROM og_compat.payment_confirmations WHERE confirmation_id = ?)
+                    WHERE order_id = ?
+                    """, confId, confId, orderId);
+            jdbcTemplate.update("UPDATE og_compat.inventory_reservations SET state = 'FUNDED' WHERE reservation_id = ?", resId);
+            jdbcTemplate.update("UPDATE og_compat.checkout_groups SET state = 'PAID' WHERE group_id = ?", gid);
+            return orderId;
+        });
+    }
+
     private void insertEvents(Long productId, String type, int count, Instant at) {
         for (int i = 0; i < count; i++) {
             jdbcTemplate.update(
