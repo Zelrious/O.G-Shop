@@ -24,11 +24,13 @@ async function handleResponse<T>(res: Response): Promise<T> {
 }
 
 export function createBuyNowCommandKey(productId: number): string {
-  const randomPart =
-    typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function'
-      ? globalThis.crypto.randomUUID()
-      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  return `BUY-NOW-${productId}-${randomPart}`;
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return `BUY-NOW-${productId}-${globalThis.crypto.randomUUID()}`;
+  }
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `BUY-NOW-${productId}-${hex}`;
 }
 
 export interface GroupCheckoutInput {
