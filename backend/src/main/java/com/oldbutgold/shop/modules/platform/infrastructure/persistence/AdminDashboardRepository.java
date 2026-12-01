@@ -20,9 +20,9 @@ public class AdminDashboardRepository {
     private final JdbcTemplate jdbc;
 
     private static final String PAID_ORDER_STATUSES =
-            "'PAID_HELD','SELLER_ACCEPTED','SHIPPING','DELIVERED','COMPLETED','RETURN_REQUESTED','DISPUTED','PAID','SHIPPED'";
+            "'PAID_HELD','SELLER_CONFIRMED','SELLER_ACCEPTED','SHIPPING','SHIPPED','DELIVERED','COMPLETED','RETURN_REQUESTED','DISPUTED','UNDER_REVIEW','PAID'";
     private static final String ESCROW_HELD_STATUSES =
-            "'PAID_HELD','SELLER_ACCEPTED','SHIPPING','DELIVERED','RETURN_REQUESTED','DISPUTED','PAID','SHIPPED'";
+            "'PAID_HELD','SELLER_CONFIRMED','SELLER_ACCEPTED','SHIPPING','SHIPPED','DELIVERED','RETURN_REQUESTED','DISPUTED','UNDER_REVIEW','PAID'";
 
     public AdminDashboardRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
@@ -408,14 +408,34 @@ public class AdminDashboardRepository {
         );
 
         StringBuilder sql = new StringBuilder("""
-                WITH scoped_products AS (
-                    SELECT DISTINCT p.product_id, p.title
+                WITH purchase_counts AS (
+                    SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0)::BIGINT AS cnt
+                    FROM og_compat.order_items oi
+                    JOIN og_compat.orders o ON o.order_id = oi.order_id
+                    WHERE o.status IN (""" + PAID_ORDER_STATUSES + """
+                    )
+                      AND COALESCE(o.paid_confirmed_at, o.created_at) >= ?
+                      AND COALESCE(o.paid_confirmed_at, o.created_at) < ?
+                      AND COALESCE(o.paid_confirmed_at, o.created_at) <= ?
+                    GROUP BY oi.product_id
+                ),
+                scoped_products AS (
+                    SELECT DISTINCT p.product_id, p.title, p.status
                     FROM og_compat.products p
-                    WHERE p.status = 'ACTIVE'
-                      AND p.deleted_at IS NULL
+                    LEFT JOIN purchase_counts puc ON puc.product_id = p.product_id
+                    WHERE p.deleted_at IS NULL
                       AND p.created_at <= ?
+                      AND (
+                          p.status = 'ACTIVE'
+                          OR (p.status = 'SOLD' AND COALESCE(puc.cnt, 0) > 0)
+                      )
                 """);
         List<Object> params = new ArrayList<>();
+        // purchase params
+        params.add(Timestamp.from(fromInstant));
+        params.add(Timestamp.from(toExclusiveInstant));
+        params.add(Timestamp.from(cutoffAt));
+        // scoped_products cutoff
         params.add(Timestamp.from(cutoffAt));
 
         if (!normalizedCats.isEmpty()) {
@@ -479,20 +499,10 @@ public class AdminDashboardRepository {
                       AND ie.occurred_at < ?
                       AND ie.occurred_at <= ?
                     GROUP BY ie.product_id
-                ),
-                purchase_counts AS (
-                    SELECT oi.product_id, COALESCE(SUM(oi.quantity), 0)::BIGINT AS cnt
-                    FROM og_compat.order_items oi
-                    JOIN og_compat.orders o ON o.order_id = oi.order_id
-                    WHERE o.status IN (""" + PAID_ORDER_STATUSES + """
-                    )
-                      AND COALESCE(o.paid_confirmed_at, o.created_at) >= ?
-                      AND COALESCE(o.paid_confirmed_at, o.created_at) < ?
-                      AND COALESCE(o.paid_confirmed_at, o.created_at) <= ?
-                    GROUP BY oi.product_id
                 )
                 SELECT sp.product_id,
                        sp.title,
+                       sp.status,
                        pc.categories,
                        COALESCE(sc.cnt, 0) AS search_count,
                        COALESCE(ic.cnt, 0) AS interaction_count,
@@ -513,50 +523,58 @@ public class AdminDashboardRepository {
         params.add(Timestamp.from(fromInstant));
         params.add(Timestamp.from(toExclusiveInstant));
         params.add(Timestamp.from(cutoffAt));
-        // purchase params
-        params.add(Timestamp.from(fromInstant));
-        params.add(Timestamp.from(toExclusiveInstant));
-        params.add(Timestamp.from(cutoffAt));
 
-        List<ItemDemandRow> rows = jdbc.query(
+        record ScopedItemDemandRow(ItemDemandRow row, String status) {}
+        List<ScopedItemDemandRow> scopedRows = jdbc.query(
                 sql.toString(),
-                (rs, rowNum) -> new ItemDemandRow(
-                        rs.getLong("product_id"),
-                        rs.getString("title"),
-                        rs.getString("categories"),
-                        rs.getLong("search_count"),
-                        rs.getLong("interaction_count"),
-                        rs.getLong("purchase_count")
+                (rs, rowNum) -> new ScopedItemDemandRow(
+                        new ItemDemandRow(
+                                rs.getLong("product_id"),
+                                rs.getString("title"),
+                                rs.getString("categories"),
+                                rs.getLong("search_count"),
+                                rs.getLong("interaction_count"),
+                                rs.getLong("purchase_count")
+                        ),
+                        rs.getString("status")
                 ),
                 params.toArray()
         );
 
-        List<ItemDemandRow> mostSearched = rows.stream()
+        List<ItemDemandRow> activeRows = scopedRows.stream()
+                .filter(r -> "ACTIVE".equals(r.status()))
+                .map(ScopedItemDemandRow::row)
+                .toList();
+        List<ItemDemandRow> purchaseRows = scopedRows.stream()
+                .map(ScopedItemDemandRow::row)
+                .toList();
+
+        List<ItemDemandRow> mostSearched = activeRows.stream()
                 .filter(r -> r.searchCount() > 0)
                 .sorted(Comparator.comparingLong(ItemDemandRow::searchCount).reversed().thenComparingLong(ItemDemandRow::productId))
                 .limit(effectiveLimit)
                 .toList();
-        List<ItemDemandRow> leastSearched = rows.stream()
+        List<ItemDemandRow> leastSearched = activeRows.stream()
                 .sorted(Comparator.comparingLong(ItemDemandRow::searchCount).thenComparingLong(ItemDemandRow::productId))
                 .limit(effectiveLimit)
                 .toList();
 
-        List<ItemDemandRow> mostInteracted = rows.stream()
+        List<ItemDemandRow> mostInteracted = activeRows.stream()
                 .filter(r -> r.interactionCount() > 0)
                 .sorted(Comparator.comparingLong(ItemDemandRow::interactionCount).reversed().thenComparingLong(ItemDemandRow::productId))
                 .limit(effectiveLimit)
                 .toList();
-        List<ItemDemandRow> leastInteracted = rows.stream()
+        List<ItemDemandRow> leastInteracted = activeRows.stream()
                 .sorted(Comparator.comparingLong(ItemDemandRow::interactionCount).thenComparingLong(ItemDemandRow::productId))
                 .limit(effectiveLimit)
                 .toList();
 
-        List<ItemDemandRow> mostPurchased = rows.stream()
+        List<ItemDemandRow> mostPurchased = purchaseRows.stream()
                 .filter(r -> r.purchaseCount() > 0)
                 .sorted(Comparator.comparingLong(ItemDemandRow::purchaseCount).reversed().thenComparingLong(ItemDemandRow::productId))
                 .limit(effectiveLimit)
                 .toList();
-        List<ItemDemandRow> leastPurchased = rows.stream()
+        List<ItemDemandRow> leastPurchased = purchaseRows.stream()
                 .sorted(Comparator.comparingLong(ItemDemandRow::purchaseCount).thenComparingLong(ItemDemandRow::productId))
                 .limit(effectiveLimit)
                 .toList();
@@ -569,10 +587,10 @@ public class AdminDashboardRepository {
                 normalizedCats,
                 effectiveLimit,
                 dataTrackingSince,
-                "Nhóm 'Ít nhất' bao gồm các sản phẩm đang hoạt động (ACTIVE) tạo trước thời điểm chốt có 0 lượt trong kỳ, sắp xếp tăng dần theo chỉ số đang xét rồi theo product_id. Mỗi sản phẩm thuộc nhiều danh mục chỉ tính 1 lần trong cùng chỉ số.",
+                "Nhóm 'Ít nhất' bao gồm các sản phẩm đang hoạt động (ACTIVE) tạo trước thời điểm chốt có 0 lượt trong kỳ, sắp xếp tăng dần theo chỉ số đang xét rồi theo product_id. Sản phẩm SOLD chỉ xuất hiện ở xếp hạng lượt mua khi có giao dịch mua hợp lệ trong kỳ. Mỗi sản phẩm thuộc nhiều danh mục chỉ tính 1 lần trong cùng chỉ số.",
                 "Lượt tìm kiếm: số sự kiện SEARCH trong interaction_events gắn với product_id trong kỳ (ghi nhận từ tìm kiếm trên sàn).",
                 "Lượt tương tác: số sự kiện VIEW (xem chi tiết sản phẩm) trong interaction_events gắn với product_id trong kỳ.",
-                "Lượt mua: tổng số lượng sản phẩm (SUM(quantity)) trên các đơn hàng đã thanh toán thành công trong kỳ (không tính đơn chờ/hủy và không tính phí đăng tin).",
+                "Lượt mua: tổng số lượng sản phẩm (SUM(quantity)) trên các đơn hàng đã thanh toán thành công trong kỳ (bao gồm sản phẩm đã chuyển sang SOLD có giao dịch hợp lệ trong kỳ; không tính đơn chờ/hủy và không tính phí đăng tin).",
                 mostSearched,
                 leastSearched,
                 mostInteracted,
