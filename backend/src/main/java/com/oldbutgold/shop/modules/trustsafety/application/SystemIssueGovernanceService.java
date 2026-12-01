@@ -260,6 +260,23 @@ public class SystemIssueGovernanceService {
     }
 
     @Transactional(readOnly = true)
+    public ReturnCaseDtos.ReturnCaseDetailResponse getSystemIssueForKtv(long ktvId, long caseId) {
+        CaseEntity c = caseRepository.findById(caseId)
+                .filter(item -> CaseEntity.TYPE_SYSTEM_ISSUE.equals(item.getCaseType()))
+                .orElseThrow(() -> new TrustSafetyBusinessException(
+                        HttpStatus.NOT_FOUND, "NOT_FOUND", "Không tìm thấy khiếu nại hệ thống #" + caseId));
+        if (c.getAssignedTo() != null && !c.getAssignedTo().equals(ktvId)) {
+            throw new org.springframework.security.access.AccessDeniedException(
+                    "Bạn không có quyền truy cập khiếu nại hệ thống #" + caseId + " vì hồ sơ đang do KTV khác phụ trách.");
+        }
+        return c.getAssignedTo() != null
+                ? mapSystemCaseDetail(c)
+                : new ReturnCaseDtos.ReturnCaseDetailResponse(
+                        c.getId(), c.getOrderId(), c.getCaseType(), c.getState(), null, null, null, null,
+                        c.getCreatedAt(), null, null, null, null, null, List.of(), List.of(), null, List.of(), null);
+    }
+
+    @Transactional(readOnly = true)
     public List<ReturnCaseDtos.ReturnCaseDetailResponse> listSystemIssuesForAdmin(Long adminId) {
         List<Long> caseIds = jdbc.queryForList("""
                 SELECT c.case_id

@@ -4,6 +4,8 @@ import { Select } from '../../shared/components/Select/Select';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import { formatVnd } from '../../shared/utils/currency';
 import {
+  buildKtvCaseTargetUrl,
+  buildKtvOrderDetailUrl,
   EscrowListResponse,
   EscrowMonitorStatus,
   EscrowOrderDetailResponse,
@@ -155,12 +157,12 @@ export const KtvEscrowPage: React.FC = () => {
     setStatusFilter(val);
   };
 
-  const navigateToCase = (caseType: string | null | undefined) => {
-    if (caseType === 'SYSTEM_ISSUE') {
-      navigate('/ktv/complaints');
-    } else {
-      navigate('/ktv/disputes');
-    }
+  const navigateToCase = (
+    caseId: number,
+    caseType: string | null | undefined,
+    source?: string | null
+  ) => {
+    navigate(buildKtvCaseTargetUrl(caseId, caseType, source));
   };
 
   const summary = listData?.summary;
@@ -452,10 +454,17 @@ export const KtvEscrowPage: React.FC = () => {
                         >
                           Chi tiết đối soát
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => navigate(buildKtvOrderDetailUrl(item.orderId))}
+                          className="og-button og-button--outline og-button--sm"
+                        >
+                          Mở đơn
+                        </button>
                         {item.hasOpenBlockingCase && item.openCaseId && (
                           <button
                             type="button"
-                            onClick={() => navigateToCase(item.openCaseType)}
+                            onClick={() => navigateToCase(item.openCaseId!, item.openCaseType, item.openCaseSource)}
                             className="og-button og-button--sm"
                             style={{ background: '#fee2e2', color: '#991b1b', border: '1px solid #fecaca' }}
                           >
@@ -576,7 +585,7 @@ export const KtvEscrowPage: React.FC = () => {
                     <button
                       type="button"
                       className="og-button og-button--outline og-button--sm"
-                      onClick={() => navigate(`/orders/${detailData.order.orderId}`)}
+                      onClick={() => navigate(buildKtvOrderDetailUrl(detailData.order.orderId))}
                     >
                       Mở đơn hàng
                     </button>
@@ -584,7 +593,13 @@ export const KtvEscrowPage: React.FC = () => {
                       <button
                         type="button"
                         className="og-button og-button--primary og-button--sm"
-                        onClick={() => navigateToCase(detailData.relatedCases[0].caseType)}
+                        onClick={() =>
+                          navigateToCase(
+                            detailData.relatedCases[0].caseId,
+                            detailData.relatedCases[0].caseType,
+                            detailData.relatedCases[0].source
+                          )
+                        }
                       >
                         Mở hồ sơ #{detailData.relatedCases[0].caseId}
                       </button>
@@ -735,9 +750,9 @@ export const KtvEscrowPage: React.FC = () => {
                           <button
                             type="button"
                             className="og-button og-button--outline og-button--sm"
-                            onClick={() => navigateToCase(rc.caseType)}
+                            onClick={() => navigateToCase(rc.caseId, rc.caseType, rc.source)}
                           >
-                            Mở hồ sơ
+                            Mở hồ sơ #{rc.caseId}
                           </button>
                         </div>
                       ))}

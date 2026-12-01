@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react';
-import { returnCaseApi, type AdminAssigneeOption, type ReturnCaseDetail } from '../../features/disputes/returnCaseApi';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import {
+  returnCaseApi,
+  type AdminAssigneeOption,
+  type ApiErrorWithStatus,
+  type ReturnCaseDetail,
+} from '../../features/disputes/returnCaseApi';
 import { parseCaseEventAction } from '../../features/disputes/caseEventMeta';
 import { Button } from '../../shared/components';
 
@@ -31,7 +37,9 @@ function CaseReview({ issue, admins, reload }: { issue: ReturnCaseDetail; admins
     } catch (ex) { setError((ex as Error).message); } finally { setBusy(false); }
   }
   return <article className="og-account-detail" aria-label={'Hồ sơ #' + issue.caseId}>
-    <h2>Hồ sơ #{issue.caseId} · {labels[issue.state] || issue.state}</h2><p>{issue.fullDescription}</p>
+    <h2>Hồ sơ #{issue.caseId} · {issue.caseType || 'SYSTEM_ISSUE'} · {labels[issue.state] || issue.state}</h2>
+    {issue.orderId ? <p>Đơn hàng liên quan: <strong>ORD-{issue.orderId}</strong></p> : null}
+    <p>{issue.fullDescription}</p>
     {issue.evidence?.map(e => <p key={e.evidenceId}>{e.textContent}</p>)}
     {issue.events?.filter(e => e.eventType === 'SUPPLEMENTED').map(e => <p key={e.eventId}>{e.reason}</p>)}
     {issue.decisions?.map((d, i) => <p key={i}>{issue.state === 'REJECTED' ? 'Đã từ chối' : 'Đã chấp nhận'} · {d.reason}</p>)}
@@ -51,24 +59,74 @@ function CaseReview({ issue, admins, reload }: { issue: ReturnCaseDetail; admins
 }
 
 export function KtvComplaintsPage() {
+  const params = useParams<{ caseId?: string }>();
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const rawCaseId = params.caseId ?? searchParams.get('caseId');
+  const hasCaseParam = rawCaseId !== null && rawCaseId !== undefined && rawCaseId.trim() !== '';
+  const focusedCaseId = hasCaseParam && /^\d+$/.test(rawCaseId.trim()) ? Number(rawCaseId.trim()) : null;
+
   const [rows, setRows] = useState<ReturnCaseDetail[]>([]);
+  const [focusedIssue, setFocusedIssue] = useState<ReturnCaseDetail | null>(null);
   const [admins, setAdmins] = useState<AdminAssigneeOption[]>([]);
   const [error, setError] = useState('');
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
-  async function load() {
-    setError(''); setLoading(true);
-    try { setRows(await returnCaseApi.getKtvSystemIssues()); }
-    catch (ex) { setError((ex as Error).message); } finally { setLoading(false); }
-  }
+
+  const load = useCallback(async () => {
+    setError('');
+    setErrorStatus(null);
+    setLoading(true);
+    try {
+      if (hasCaseParam) {
+        if (focusedCaseId === null) {
+          setFocusedIssue(null);
+          setErrorStatus(404);
+          setError(`Mã hồ sơ khiếu nại không hợp lệ (${rawCaseId}).`);
+          return;
+        }
+        const detail = await returnCaseApi.getKtvSystemIssueById(focusedCaseId);
+        setFocusedIssue(detail);
+        setRows([detail]);
+      } else {
+        setFocusedIssue(null);
+        setRows(await returnCaseApi.getKtvSystemIssues());
+      }
+    } catch (ex) {
+      const err = ex as ApiErrorWithStatus;
+      setFocusedIssue(null);
+      setRows([]);
+      setErrorStatus(err.status ?? null);
+      if (err.status === 404) {
+        setError(`Không tìm thấy khiếu nại hệ thống #${focusedCaseId ?? rawCaseId} (404).`);
+      } else if (err.status === 403) {
+        setError(err.message || 'Bạn không có quyền truy cập khiếu nại hệ thống này (403).');
+      } else {
+        setError(err.message || 'Không thể tải danh sách khiếu nại hệ thống.');
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [hasCaseParam, focusedCaseId, rawCaseId]);
+
   useEffect(() => {
     void load();
-    returnCaseApi.getKtvAdmins().then(setAdmins).catch(ex => setError(ex.message));
-  }, []);
+    returnCaseApi.getKtvAdmins().then(setAdmins).catch(ex => setError((ex as Error).message));
+  }, [load]);
+
   return <main><h1>Tiếp nhận &amp; Xử lý khiếu nại</h1>
-    <Button disabled={loading} onClick={() => void load()}>Cập nhật danh sách</Button>
-    {error && <p role="alert">{error}</p>}
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+      <Button disabled={loading} onClick={() => void load()}>Cập nhật danh sách</Button>
+      {hasCaseParam && (
+        <Button onClick={() => navigate('/ktv/complaints')}>Xem tất cả khiếu nại</Button>
+      )}
+    </div>
+    {error && <p role="alert" data-status={errorStatus ?? ''}>{error}</p>}
     {loading && <p role="status">Đang tải hồ sơ…</p>}
-    {!loading && !error && rows.length === 0 && <p>Chưa có hồ sơ cần xử lý.</p>}
-    {rows.map(row => <CaseReview key={row.caseId} issue={row} admins={admins} reload={load} />)}
+    {!loading && !error && !hasCaseParam && rows.length === 0 && <p>Chưa có hồ sơ cần xử lý.</p>}
+    {!loading && !error && hasCaseParam && focusedIssue && (
+      <CaseReview key={focusedIssue.caseId} issue={focusedIssue} admins={admins} reload={load} />
+    )}
+    {!loading && !error && !hasCaseParam && rows.map(row => <CaseReview key={row.caseId} issue={row} admins={admins} reload={load} />)}
   </main>;
 }

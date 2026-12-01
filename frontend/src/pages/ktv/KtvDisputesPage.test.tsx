@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, afterEach, describe, it, expect, vi } from 'vitest';
 import { KtvDisputesPage } from './KtvDisputesPage';
 import { disputeApi } from '../../features/disputes/disputeApi';
@@ -74,7 +75,7 @@ describe('KtvDisputesPage Component', () => {
   });
 
   it('renders dispute table with data from real API', async () => {
-    render(<KtvDisputesPage />);
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
 
     expect(screen.getByText('Phân xử tranh chấp & Khiếu nại giao dịch')).toBeInTheDocument();
     await waitFor(() => {
@@ -86,7 +87,7 @@ describe('KtvDisputesPage Component', () => {
   });
 
   it('opens 2-way visual evidence inspection modal and displays buyer & seller evidence', async () => {
-    render(<KtvDisputesPage />);
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getByText('ORD-1001')).toBeInTheDocument());
 
@@ -112,7 +113,7 @@ describe('KtvDisputesPage Component', () => {
       message: 'Đã chấp thuận',
     });
 
-    render(<KtvDisputesPage />);
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getByText('ORD-1001')).toBeInTheDocument());
 
@@ -147,7 +148,7 @@ describe('KtvDisputesPage Component', () => {
   });
 
   it('filters disputes and shows dynamic badge count on status tabs', async () => {
-    render(<KtvDisputesPage />);
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getByText('ORD-1001')).toBeInTheDocument());
 
@@ -166,7 +167,7 @@ describe('KtvDisputesPage Component', () => {
   });
 
   it('supports search input with debouncing, clear button and left-aligned menu', async () => {
-    render(<KtvDisputesPage />);
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getByText('ORD-1001')).toBeInTheDocument());
 

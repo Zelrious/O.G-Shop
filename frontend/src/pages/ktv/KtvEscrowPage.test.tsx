@@ -1,19 +1,32 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { KtvEscrowPage } from './KtvEscrowPage';
+import { KtvEscrowOrderDetailPage } from './KtvEscrowOrderDetailPage';
 import {
   EscrowListResponse,
   EscrowOrderDetailResponse,
+  KtvApiError,
   ktvEscrowApi,
 } from '../../features/management/ktvEscrowApi';
 
-vi.mock('../../features/management/ktvEscrowApi', () => ({
-  ktvEscrowApi: {
-    listEscrowOrders: vi.fn(),
-    getEscrowOrderDetail: vi.fn(),
-  },
-}));
+vi.mock('../../features/management/ktvEscrowApi', async () => {
+  const actual = await vi.importActual<typeof import('../../features/management/ktvEscrowApi')>(
+    '../../features/management/ktvEscrowApi'
+  );
+  return {
+    ...actual,
+    ktvEscrowApi: {
+      listEscrowOrders: vi.fn(),
+      getEscrowOrderDetail: vi.fn(),
+    },
+  };
+});
+
+function LocationEcho() {
+  const loc = useLocation();
+  return <div data-testid="location-echo">{`${loc.pathname}${loc.search}`}</div>;
+}
 
 const mockListResponse: EscrowListResponse = {
   summary: {
@@ -248,6 +261,91 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('ktv-escrow-error')).toHaveTextContent('Lỗi kết nối DB ký quỹ');
+    });
+  });
+
+  it('navigates Mở đơn to /ktv/escrow/orders/:orderId and Mở hồ sơ to exact case URLs for multi-case order', async () => {
+    vi.mocked(ktvEscrowApi.listEscrowOrders).mockResolvedValueOnce(mockListResponse);
+    vi.mocked(ktvEscrowApi.getEscrowOrderDetail).mockResolvedValueOnce({
+      ...mockDetailResponse,
+      relatedCases: [
+        {
+          caseId: 9001,
+          source: 'CASE',
+          caseType: 'RETURN',
+          state: 'OPEN',
+          createdAt: '2026-11-30T10:00:00Z',
+          closedAt: null,
+          latestDecisionOutcome: null,
+          summary: 'Lỗi màn hình',
+        },
+        {
+          caseId: 9002,
+          source: 'CASE',
+          caseType: 'SYSTEM_ISSUE',
+          state: 'OPEN',
+          createdAt: '2026-11-30T11:00:00Z',
+          closedAt: null,
+          latestDecisionOutcome: null,
+          summary: 'Khiếu nại lỗi hệ thống thanh toán',
+        },
+      ],
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/ktv/escrow']}>
+        <Routes>
+          <Route path="/ktv/escrow" element={<KtvEscrowPage />} />
+          <Route path="/ktv/escrow/orders/:orderId" element={<LocationEcho />} />
+          <Route path="/ktv/disputes" element={<LocationEcho />} />
+          <Route path="/ktv/complaints/:caseId" element={<LocationEcho />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => expect(screen.getByText('ORD-501')).toBeInTheDocument());
+
+    // Open detail modal and verify multi-case navigation for SYSTEM_ISSUE #9002
+    fireEvent.click(screen.getAllByRole('button', { name: 'Chi tiết đối soát' })[0]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Mở hồ sơ #9002' })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Mở hồ sơ #9002' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('location-echo')).toHaveTextContent('/ktv/complaints/9002');
+    });
+  });
+
+  it('KtvEscrowOrderDetailPage loads KTV order detail and handles 404/403 cleanly', async () => {
+    vi.mocked(ktvEscrowApi.getEscrowOrderDetail).mockResolvedValueOnce(mockDetailResponse);
+
+    render(
+      <MemoryRouter initialEntries={['/ktv/escrow/orders/501']}>
+        <Routes>
+          <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
+          <Route path="/ktv/disputes" element={<LocationEcho />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Chi tiết đơn hàng ORD-501')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Mở hồ sơ #77' })).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mở hồ sơ #77' }));
+    await waitFor(() => {
+      expect(screen.getByTestId('location-echo')).toHaveTextContent('/ktv/disputes?caseId=77&source=CASE&type=RETURN');
+    });
+
+    vi.mocked(ktvEscrowApi.getEscrowOrderDetail).mockRejectedValueOnce(new KtvApiError('Not found', 404));
+    render(
+      <MemoryRouter initialEntries={['/ktv/escrow/orders/999999']}>
+        <Routes>
+          <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Không tìm thấy đơn hàng #999999');
     });
   });
 });

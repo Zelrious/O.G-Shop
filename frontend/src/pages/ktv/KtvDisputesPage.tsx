@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../shared/components';
 import { Select } from '../../shared/components/Select/Select';
 import { MediaLightboxModal } from '../../shared/components/MediaLightboxModal';
@@ -72,6 +73,15 @@ const matchesSearch = (item: UnifiedDisputeItem, q: string) => {
 };
 
 export const KtvDisputesPage: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawCaseId = searchParams.get('caseId');
+  const caseSource = (searchParams.get('source') || 'CASE').toUpperCase();
+  const caseTypeParam = searchParams.get('type');
+  const hasCaseParam = rawCaseId !== null && rawCaseId.trim() !== '';
+  const parsedCaseId = hasCaseParam && /^\d+$/.test(rawCaseId.trim()) ? Number(rawCaseId.trim()) : null;
+  const focusedUc83CaseId = caseSource !== 'LEGACY_DISPUTE' ? parsedCaseId : null;
+  const focusedLegacyDisputeId = caseSource === 'LEGACY_DISPUTE' ? parsedCaseId : null;
+
   const { disputes: mockDisputes, resolveDispute: mockResolveDispute } = useManagementStore();
   const mockDisputesRef = useRef(mockDisputes);
 
@@ -101,6 +111,42 @@ export const KtvDisputesPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+
+  const clearFocusedCaseParams = useCallback(() => {
+    const next = new URLSearchParams(searchParams);
+    next.delete('caseId');
+    next.delete('source');
+    next.delete('type');
+    setSearchParams(next, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (!hasCaseParam) return;
+    if (parsedCaseId === null) {
+      setActionError(`Mã hồ sơ không hợp lệ (${rawCaseId}).`);
+      return;
+    }
+    if (focusedLegacyDisputeId === null) return;
+    let cancelled = false;
+    setActionError(null);
+    disputeApi
+      .getDisputeDetail(focusedLegacyDisputeId)
+      .then((detail) => {
+        if (!cancelled) {
+          setSelectedDispute(detail);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setSelectedDispute(null);
+          const msg = err instanceof Error ? err.message : `Không thể tải hồ sơ tranh chấp #${focusedLegacyDisputeId}.`;
+          setActionError(msg);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasCaseParam, parsedCaseId, rawCaseId, focusedLegacyDisputeId]);
 
   // Lightbox modal state for 2-way visual evidence inspection
   const [lightboxMedia, setLightboxMedia] = useState<{
@@ -469,7 +515,11 @@ export const KtvDisputesPage: React.FC = () => {
         description="Kiểm tra đối soát 2 chiều (Video mở kiện của Người mua vs Ảnh đóng gói của Người bán), phân xử giải ngân Escrow hoặc hoàn tiền theo UC62, UC71, UC75, UC83."
       />
 
-      <KtvUc83QueueSection />
+      <KtvUc83QueueSection
+        focusedCaseId={focusedUc83CaseId}
+        focusedCaseType={caseTypeParam}
+        onClearFocusedCase={clearFocusedCaseParams}
+      />
 
       {actionError && (
         <div

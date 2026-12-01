@@ -55,6 +55,7 @@ export interface EscrowOrderItemSummary {
   openCaseId: number | null;
   openCaseType: string | null;
   openCaseState: string | null;
+  openCaseSource?: string | null;
   hasReleaseDecision: boolean;
   releaseConfirmed: boolean;
   updatedAt: string | null;
@@ -143,6 +144,36 @@ export interface EscrowOrderDetailResponse {
   reconciliationNote: string;
 }
 
+export class KtvApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'KtvApiError';
+    this.status = status;
+  }
+}
+
+export function buildKtvOrderDetailUrl(orderId: number): string {
+  return `/ktv/escrow/orders/${orderId}`;
+}
+
+export function buildKtvCaseTargetUrl(
+  caseId: number,
+  caseType?: string | null,
+  source?: string | null
+): string {
+  const normalizedType = (caseType || '').toUpperCase();
+  const normalizedSource = (source || '').toUpperCase();
+  if (normalizedType === 'SYSTEM_ISSUE') {
+    return `/ktv/complaints/${caseId}`;
+  }
+  if (normalizedSource === 'LEGACY_DISPUTE') {
+    return `/ktv/disputes?caseId=${caseId}&source=LEGACY_DISPUTE&type=DISPUTE`;
+  }
+  return `/ktv/disputes?caseId=${caseId}&source=CASE&type=${encodeURIComponent(normalizedType || 'RETURN')}`;
+}
+
 async function fetchJson<T>(path: string, fallbackErr: string): Promise<T> {
   const res = await authApi.authorizedFetch(path, {
     method: 'GET',
@@ -150,7 +181,7 @@ async function fetchJson<T>(path: string, fallbackErr: string): Promise<T> {
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { message?: string };
-    throw new Error(body.message || `${fallbackErr} (${res.status}).`);
+    throw new KtvApiError(body.message || `${fallbackErr} (${res.status}).`, res.status);
   }
   return res.json() as Promise<T>;
 }
