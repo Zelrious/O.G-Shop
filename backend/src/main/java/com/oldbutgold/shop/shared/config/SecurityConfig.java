@@ -77,7 +77,7 @@ public class SecurityConfig {
                                 "/api/v1/payments/vnpay-ipn",
                                 "/api/v1/shipping/master-data/**").permitAll()
                         .requestMatchers("/api/v1/admin/payments/**").hasAnyRole("ADMIN", "KTV")
-                        .requestMatchers("/api/v1/admin/dashboard/**").hasAnyRole("ADMIN", "KTV")
+                        .requestMatchers("/api/v1/admin/dashboard/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/cases/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/fulfillment/**").hasRole("ADMIN")
                         .requestMatchers("/api/v1/admin/vouchers/**").hasRole("ADMIN")

@@ -1,6 +1,9 @@
 package com.oldbutgold.shop.modules.catalog.api;
 
 import com.oldbutgold.shop.modules.catalog.application.CatalogService;
+import com.oldbutgold.shop.modules.catalog.application.InteractionEventRecorder;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -17,9 +20,15 @@ import java.util.List;
 @RequestMapping("/api/v1")
 public class CatalogController {
     private final CatalogService catalogService;
+    private InteractionEventRecorder interactionEventRecorder;
 
     public CatalogController(CatalogService catalogService) {
         this.catalogService = catalogService;
+    }
+
+    @Autowired(required = false)
+    public void setInteractionEventRecorder(InteractionEventRecorder interactionEventRecorder) {
+        this.interactionEventRecorder = interactionEventRecorder;
     }
 
     @GetMapping("/categories")
@@ -39,7 +48,8 @@ public class CatalogController {
             @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
-            @RequestParam(defaultValue = "newest") String sort
+            @RequestParam(defaultValue = "newest") String sort,
+            HttpServletRequest httpRequest
     ) {
         Long buyerId = jwt != null ? Long.parseLong(jwt.getSubject()) : null;
         List<Long> targetCategoryIds = new java.util.ArrayList<>();
@@ -58,29 +68,51 @@ public class CatalogController {
             targetConditions.add(condition.trim());
         }
 
+        CatalogDtos.PageResponse<CatalogDtos.ProductSummaryResponse> response;
         if (targetCategoryIds.size() <= 1 && targetConditions.size() <= 1) {
-            return ResponseEntity.ok(catalogService.searchProducts(
+            response = catalogService.searchProducts(
                     query,
                     targetCategoryIds.isEmpty() ? null : targetCategoryIds.get(0),
                     targetConditions.isEmpty() ? null : targetConditions.get(0),
                     minPrice, maxPrice, page, size, sort, buyerId
-            ));
+            );
+        } else {
+            response = catalogService.searchProductsMulti(
+                    query,
+                    targetCategoryIds.isEmpty() ? null : targetCategoryIds,
+                    targetConditions.isEmpty() ? null : targetConditions,
+                    minPrice, maxPrice, page, size, sort, buyerId
+            );
         }
 
-        return ResponseEntity.ok(catalogService.searchProductsMulti(
-                query,
-                targetCategoryIds.isEmpty() ? null : targetCategoryIds,
-                targetConditions.isEmpty() ? null : targetConditions,
-                minPrice, maxPrice, page, size, sort, buyerId
-        ));
+        if (interactionEventRecorder != null && query != null && !query.isBlank() && page == 0) {
+            List<Long> matchedIds = response.items() != null
+                    ? response.items().stream().map(CatalogDtos.ProductSummaryResponse::productId).toList()
+                    : List.of();
+            interactionEventRecorder.recordProductSearch(buyerId, guestFingerprint(httpRequest), query, matchedIds);
+        }
+
+        return ResponseEntity.ok(response);
     }
 
     @GetMapping("/products/{productId}")
     public ResponseEntity<CatalogDtos.ProductDetailResponse> getProductDetail(
             @PathVariable long productId,
-            @AuthenticationPrincipal Jwt jwt
+            @AuthenticationPrincipal Jwt jwt,
+            HttpServletRequest httpRequest
     ) {
         Long buyerId = jwt != null ? Long.parseLong(jwt.getSubject()) : null;
-        return ResponseEntity.ok(catalogService.getProductDetail(productId, buyerId));
+        CatalogDtos.ProductDetailResponse detail = catalogService.getProductDetail(productId, buyerId);
+        if (interactionEventRecorder != null) {
+            interactionEventRecorder.recordProductView(buyerId, guestFingerprint(httpRequest), productId);
+        }
+        return ResponseEntity.ok(detail);
+    }
+
+    private static String guestFingerprint(HttpServletRequest req) {
+        if (req == null) return "anonymous";
+        String ip = req.getRemoteAddr() != null ? req.getRemoteAddr() : "";
+        String ua = req.getHeader("User-Agent") != null ? req.getHeader("User-Agent") : "";
+        return ip + "|" + ua;
     }
 }

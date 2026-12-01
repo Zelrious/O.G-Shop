@@ -1,122 +1,110 @@
 package com.oldbutgold.shop.modules.platform.application;
 
-import com.oldbutgold.shop.modules.platform.api.AdminDashboardDtos.DashboardStatsResponse;
+import com.oldbutgold.shop.modules.platform.api.AdminDashboardDtos.*;
 import com.oldbutgold.shop.modules.platform.infrastructure.persistence.AdminDashboardRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AdminDashboardServiceTest {
 
     private AdminDashboardRepository repository;
     private AdminDashboardService service;
+    private final Instant fixedNow = Instant.parse("2026-11-15T10:00:00Z");
 
     @BeforeEach
     void setUp() {
         repository = Mockito.mock(AdminDashboardRepository.class);
         service = new AdminDashboardService(repository);
-
-        // Default mock behaviors
-        when(repository.getTotalPlatformRevenue()).thenReturn(254_750_000L);
-        when(repository.getTotalGmv()).thenReturn(10_190_000_000L);
-        when(repository.getEscrowBalance()).thenReturn(1_850_000_000L);
-        when(repository.getTotalUsers()).thenReturn(3890);
-        when(repository.getNewUsersThisMonth()).thenReturn(210);
-        when(repository.getDisputeRate()).thenReturn(2.7);
-        when(repository.getDisputeCount()).thenReturn(28);
-
-        AdminDashboardRepository realRepo = new AdminDashboardRepository(null);
-        when(repository.getMonthlyRevenue()).thenReturn(realRepo.getMonthlyRevenue());
-        when(repository.getMonthlyUserGrowth()).thenReturn(realRepo.getMonthlyUserGrowth());
-        when(repository.getTopSearchedItems()).thenReturn(realRepo.getTopSearchedItems());
-        when(repository.getLeastSearchedItems()).thenReturn(realRepo.getLeastSearchedItems());
-        when(repository.getCategoryReturns()).thenReturn(realRepo.getCategoryReturns());
+        service.setClock(Clock.fixed(fixedNow, ZoneOffset.UTC));
     }
 
     @Test
-    void testGetDashboardStats() {
-        DashboardStatsResponse stats = service.getDashboardStats();
+    void testUsersReportAndCsvExportIncludeMetadataAndNoFakeBaseline() {
+        UsersReportResponse mockReport = new UsersReportResponse(
+                fixedNow, "Asia/Ho_Chi_Minh", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15), "MONTH",
+                3, 2, 1, 1, 1, 0, 1,
+                Instant.parse("2026-10-01T00:00:00Z"),
+                "History starts at V20.",
+                List.of(
+                        new UserRoleSlice("BUYER_ONLY", "Chỉ Người mua (Buyer)", 1, 33.3),
+                        new UserRoleSlice("SELLER_ONLY", "Chỉ Người bán (Seller)", 1, 33.3),
+                        new UserRoleSlice("BOTH_BUYER_AND_SELLER", "Kiêm Buyer & Seller (đếm 1 lần)", 1, 33.3)
+                ),
+                List.of(new UserTimeSeriesPoint("2026-11", 2, 3))
+        );
+        when(repository.queryUsersReport(any(), any(), eq(fixedNow), eq("Asia/Ho_Chi_Minh"),
+                eq(LocalDate.of(2026, 11, 1)), eq(LocalDate.of(2026, 11, 15)), eq("MONTH")))
+                .thenReturn(mockReport);
 
-        assertNotNull(stats);
-        assertEquals(254_750_000L, stats.totalRevenueVnd());
-        assertEquals(10_190_000_000L, stats.totalGmvVnd());
-        assertEquals(1_850_000_000L, stats.escrowBalanceVnd());
-        assertEquals(3890, stats.totalUsers());
-        assertEquals(210, stats.newUsersThisMonth());
-        assertEquals(2.7, stats.disputeRate());
-        assertEquals(28, stats.disputeCount());
-
-        // Trend calculation: (20.5 - 47.25) / 47.25 * 100 = -56.61%
-        assertEquals(-56.6, stats.revenueChangePercent());
-        assertTrue(stats.trendLabel().contains("Giảm 56,6%"));
-
-        assertEquals(10, stats.monthlyRevenue().size());
-        assertEquals(10, stats.userGrowth().size());
-        assertEquals(5, stats.topSearchedItems().size());
-        assertEquals(5, stats.leastSearchedItems().size());
-        assertEquals(5, stats.categoryReturns().size());
+        byte[] csv = service.exportUsersReportCsv(99L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15), "Asia/Ho_Chi_Minh", "MONTH", fixedNow);
+        assertEquals((byte) 0xEF, csv[0]);
+        assertEquals((byte) 0xBB, csv[1]);
+        assertEquals((byte) 0xBF, csv[2]);
+        String body = new String(csv, 3, csv.length - 3, StandardCharsets.UTF_8);
+        assertTrue(body.contains("2026-11-15T10:00:00Z,Asia/Ho_Chi_Minh,2026-11-01,2026-11-15,MONTH,3,2,1,1,1,0,1"));
+        assertTrue(body.contains("2026-11,2,3"));
+        verify(repository).recordExportRun(eq(99L), eq("USERS"), anyString(), eq("Asia/Ho_Chi_Minh"), eq(fixedNow));
     }
 
     @Test
-    void testExportRevenueCsv() {
-        byte[] csvBytes = service.exportRevenueCsv();
-        assertNotNull(csvBytes);
-        assertTrue(csvBytes.length > 3);
+    void testRevenueReportAndCsvExportSeparateFeeRevenueFromGmvAndEscrow() {
+        RevenueReportResponse mockRev = new RevenueReportResponse(
+                fixedNow, "Asia/Ho_Chi_Minh", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15), "DAY",
+                35000, 20000, 15000, 2, 500000, 300000, 2,
+                0.0, "0,0%", "Only confirmed receipts.",
+                List.of(new RevenueSeriesPoint("2026-11-10", 20000, 15000, 35000, 2, 500000, 2))
+        );
+        when(repository.queryRevenueReport(any(), any(), eq(fixedNow), eq("Asia/Ho_Chi_Minh"),
+                eq(LocalDate.of(2026, 11, 1)), eq(LocalDate.of(2026, 11, 15)), eq("DAY")))
+                .thenReturn(mockRev);
 
-        // Check BOM
-        assertEquals((byte) 0xEF, csvBytes[0]);
-        assertEquals((byte) 0xBB, csvBytes[1]);
-        assertEquals((byte) 0xBF, csvBytes[2]);
-
-        String content = new String(csvBytes, 3, csvBytes.length - 3, StandardCharsets.UTF_8);
-        assertTrue(content.contains("Tháng,Tổng GMV (₫),Doanh thu phí sàn Escrow (₫),Số đơn hoàn tất"));
-        assertTrue(content.contains("Tháng 1/2026,450000000,11250000,140"));
-        assertTrue(content.contains("Tháng 10/2026,820000000,20500000,240"));
+        byte[] csv = service.exportRevenueReportCsv(99L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15), "Asia/Ho_Chi_Minh", "DAY", fixedNow);
+        String body = new String(csv, 3, csv.length - 3, StandardCharsets.UTF_8);
+        assertTrue(body.contains("35000,20000,15000,2,500000,300000,2"));
+        assertTrue(body.contains("2026-11-10,20000,15000,35000,2,500000,2"));
+        verify(repository).recordExportRun(eq(99L), eq("LISTING_REVENUE"), anyString(), eq("Asia/Ho_Chi_Minh"), eq(fixedNow));
     }
 
     @Test
-    void testExportUserGrowthCsv() {
-        byte[] csvBytes = service.exportUserGrowthCsv();
-        assertNotNull(csvBytes);
+    void testItemDemandReportAndCsvExportKeepThreeMetricsSeparate() {
+        ItemDemandRow p1 = new ItemDemandRow(101L, "Máy ảnh Film", "Máy ảnh, Vintage", 5, 2, 1);
+        ItemDemandRow p2 = new ItemDemandRow(102L, "Đồng hồ cơ", "Đồng hồ", 0, 0, 0);
+        ItemDemandReportResponse mockDemand = new ItemDemandReportResponse(
+                fixedNow, "Asia/Ho_Chi_Minh", LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15),
+                List.of(), 5, fixedNow, "Zero rule", "Search def", "View def", "Purchase def",
+                List.of(p1), List.of(p2), List.of(p1), List.of(p2), List.of(p1), List.of(p2)
+        );
+        when(repository.queryItemDemandReport(any(), any(), eq(fixedNow), eq("Asia/Ho_Chi_Minh"),
+                eq(LocalDate.of(2026, 11, 1)), eq(LocalDate.of(2026, 11, 15)), isNull(), eq(5)))
+                .thenReturn(mockDemand);
 
-        String content = new String(csvBytes, 3, csvBytes.length - 3, StandardCharsets.UTF_8);
-        assertTrue(content.contains("Tháng,Người dùng mới,Người dùng hoạt động,Tổng người dùng tích lũy"));
-        assertTrue(content.contains("Tháng 1/2026,120,540,1200"));
-        assertTrue(content.contains("Tháng 10/2026,210,1750,3890"));
+        byte[] csv = service.exportItemDemandReportCsv(99L, LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 15), "Asia/Ho_Chi_Minh", null, 5, fixedNow);
+        String body = new String(csv, 3, csv.length - 3, StandardCharsets.UTF_8);
+        assertTrue(body.contains("NHIỀU NHẤT,TIM_KIEM,101,Máy ảnh Film,\"Máy ảnh, Vintage\",5,2,1"));
+        assertTrue(body.contains("ÍT NHẤT,MUA,102,Đồng hồ cơ,Đồng hồ,0,0,0"));
     }
 
     @Test
-    void testExportSearchTrendsCsv() {
-        byte[] csvBytes = service.exportSearchTrendsCsv();
-        assertNotNull(csvBytes);
-
-        String content = new String(csvBytes, 3, csvBytes.length - 3, StandardCharsets.UTF_8);
-        assertTrue(content.contains("Phân loại,Tên mặt hàng / Từ khóa,Lượt tìm kiếm trong tháng,Lượt mua hoàn tất,Tỷ lệ chuyển đổi,Ghi chú"));
-        assertTrue(content.contains("TOP NHIỀU,iPhone 13 / 14 cũ 99%,14850,312,2.1%"));
-        assertTrue(content.contains("TOP ÍT,Băng đĩa cassette cũ,42,1,2.4%"));
-    }
-
-    @Test
-    void testExportCategoryReturnsCsvWithFilter() {
-        // Without filter: all 5 categories
-        byte[] allBytes = service.exportCategoryReturnsCsv(null);
-        String allContent = new String(allBytes, 3, allBytes.length - 3, StandardCharsets.UTF_8);
-        assertTrue(allContent.contains("Điện thoại & Máy tính bảng"));
-        assertTrue(allContent.contains("Máy ảnh & Quang học"));
-        assertTrue(allContent.contains("Thời trang & Túi vintage"));
-
-        // With filter: only selected categories
-        byte[] filteredBytes = service.exportCategoryReturnsCsv(List.of("Điện thoại & Máy tính bảng"));
-        String filteredContent = new String(filteredBytes, 3, filteredBytes.length - 3, StandardCharsets.UTF_8);
-        assertTrue(filteredContent.contains("Điện thoại & Máy tính bảng"));
-        assertFalse(filteredContent.contains("Máy ảnh & Quang học"));
-        assertFalse(filteredContent.contains("Thời trang & Túi vintage"));
+    void testValidationRejectsInvalidDateRangeAndTimezone() {
+        assertThrows(IllegalArgumentException.class, () ->
+                service.getUsersReport(LocalDate.of(2026, 11, 20), LocalDate.of(2026, 11, 10), "Asia/Ho_Chi_Minh", "MONTH", fixedNow));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.getRevenueReport(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10), "Invalid/Zone", "MONTH", fixedNow));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.getUsersReport(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10), "Asia/Ho_Chi_Minh", "INVALID", fixedNow));
     }
 
     @Test
