@@ -204,4 +204,25 @@ export const marketplaceApi = {
     }
     return FALLBACK_PRODUCTS[0];
   },
+
+  /**
+   * Strict live product fetch for UC23 cart re-validation.
+   * Never falls back to mock data: returns UNAVAILABLE on 404 and throws on network/5xx errors.
+   */
+  async fetchLiveProductStatus(
+    productId: number | string
+  ): Promise<{ state: 'ACTIVE'; product: ProductDetail } | { state: 'UNAVAILABLE' }> {
+    const res = await authApi.authorizedFetch(`/products/${productId}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (res.status === 404) {
+      return { state: 'UNAVAILABLE' };
+    }
+    if (!res.ok) {
+      throw new Error(`Không thể kiểm tra sản phẩm #${productId} (${res.status}).`);
+    }
+    const product = (await res.json()) as ProductDetail;
+    return { state: 'ACTIVE', product };
+  },
 };

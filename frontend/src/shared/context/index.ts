@@ -12,4 +12,4 @@ export { useDemo } from './useDemo';
 export type { UserRole, DeviceMode } from './demoContext';
 
 export { CartProvider, useCart } from './CartContext';
-export type { CartItem } from './CartContext';
+export type { CartItem, CartItemLiveSnapshot, CartItemLiveStatus } from './CartContext';

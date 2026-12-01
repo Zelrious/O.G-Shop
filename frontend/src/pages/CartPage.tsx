@@ -1,7 +1,8 @@
 import { Icon } from '../shared/components/Icon/Icon';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useContext } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useCart } from '../shared/context';
+import { useCart, type CartItemLiveSnapshot } from '../shared/context';
+import { AuthContext } from '../features/auth/context';
 
 const CONDITION_MAP: Record<string, string> = {
   LIKE_NEW: 'Như mới',
@@ -13,50 +14,131 @@ const CONDITION_MAP: Record<string, string> = {
 
 export const CART_CHECKOUT_SELECTION_KEY = 'og_cart_checkout_selection';
 
+function isItemUnavailable(snap?: CartItemLiveSnapshot): boolean {
+  return snap?.status === 'OUT_OF_STOCK' || snap?.status === 'UNAVAILABLE';
+}
+
 export const CartPage: React.FC = () => {
-  const { items, totalCount, updateQuantity, removeFromCart, clearCart } = useCart();
+  const {
+    items,
+    totalCount,
+    ownerKey,
+    isCartReady,
+    liveByProductId,
+    refreshStatus,
+    refreshError,
+    updateQuantity,
+    removeFromCart,
+    clearCart,
+    refreshCartItems,
+    acknowledgePriceChange,
+    syncQuantityToStock,
+  } = useCart();
+  const authContext = useContext(AuthContext);
+  const currentAccountId = authContext?.user?.userId ?? 'guest';
   const navigate = useNavigate();
 
-  // State: các sản phẩm được chọn (mặc định chọn tất cả)
-  const [selectedProductIds, setSelectedProductIds] = useState<Set<number>>(() => new Set(items.map((i) => i.productId)));
+  // State: các sản phẩm được chọn (reset ngay khi đổi tài khoản / đăng xuất)
+  const [selectedProductIds, setSelectedProductIds] = useState<Set<number>>(
+    () => new Set(items.map((i) => i.productId))
+  );
 
-  // Đồng bộ khi số lượng items thay đổi
+  // Reset lựa chọn mỗi khi đổi chủ sở hữu giỏ hàng (ownerKey)
+  useEffect(() => {
+    setSelectedProductIds(new Set(items.map((i) => i.productId)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerKey]);
+
+  // Tự động kiểm tra lại giá & tồn kho từ API khi mở giỏ hàng hoặc khi đổi tài khoản xong
+  const itemIdsKey = useMemo(() => items.map((i) => i.productId).sort((a, b) => a - b).join(','), [items]);
+  useEffect(() => {
+    if (!isCartReady) return;
+    if (items.length === 0) return;
+    void refreshCartItems();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCartReady, ownerKey, itemIdsKey]);
+
+  // Đồng bộ lựa chọn khi danh sách món hoặc trạng thái khả dụng thay đổi (bỏ chọn món hết hàng/ngừng bán nhưng giữ trong giỏ)
   useEffect(() => {
     setSelectedProductIds((prev) => {
-      const validIds = new Set<number>();
-      for (const item of items) {
-        if (prev.has(item.productId)) {
-          validIds.add(item.productId);
-        } else if (prev.size === 0) {
-          validIds.add(item.productId);
+      const next = new Set<number>();
+      const availableItems = items.filter((item) => !isItemUnavailable(liveByProductId[item.productId]));
+      for (const item of availableItems) {
+        if (prev.has(item.productId) || prev.size === 0) {
+          next.add(item.productId);
         }
       }
-      return validIds.size > 0 ? validIds : new Set(items.map((i) => i.productId));
+      return next;
     });
-  }, [items]);
+  }, [items, liveByProductId]);
+
+  const selectableItems = useMemo(
+    () => items.filter((item) => !isItemUnavailable(liveByProductId[item.productId])),
+    [items, liveByProductId]
+  );
 
   const selectedItems = useMemo(
-    () => items.filter((item) => selectedProductIds.has(item.productId)),
-    [items, selectedProductIds]
+    () => selectableItems.filter((item) => selectedProductIds.has(item.productId)),
+    [selectableItems, selectedProductIds]
   );
 
   const selectedCount = selectedItems.length;
+
+  const getEffectiveUnitPrice = (productId: number, fallbackPrice: number): number => {
+    const snap = liveByProductId[productId];
+    return snap && snap.livePrice !== null ? snap.livePrice : fallbackPrice || 0;
+  };
+
   const selectedAmount = useMemo(
-    () => selectedItems.reduce((sum, item) => sum + (item.price || 0) * Math.max(1, item.quantity ?? 1), 0),
-    [selectedItems]
+    () =>
+      selectedItems.reduce(
+        (sum, item) => sum + getEffectiveUnitPrice(item.productId, item.price) * Math.max(1, item.quantity ?? 1),
+        0
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedItems, liveByProductId]
   );
 
-  const isAllSelected = totalCount > 0 && selectedCount === totalCount;
+  const affectedSelectedIssues = useMemo(() => {
+    const insufficient: number[] = [];
+    const priceChanged: number[] = [];
+    for (const item of selectedItems) {
+      const snap = liveByProductId[item.productId];
+      if (!snap || isItemUnavailable(snap)) continue;
+      const qty = Math.max(1, item.quantity ?? 1);
+      if (snap.quantityAvailable > 0 && qty > snap.quantityAvailable) {
+        insufficient.push(item.productId);
+      } else if (snap.livePrice !== null && snap.livePrice !== item.price) {
+        priceChanged.push(item.productId);
+      }
+    }
+    return { insufficient, priceChanged };
+  }, [selectedItems, liveByProductId]);
+
+  const unavailableItems = useMemo(
+    () => items.filter((item) => isItemUnavailable(liveByProductId[item.productId])),
+    [items, liveByProductId]
+  );
+
+  const hasBlockingCheckoutIssue =
+    selectedCount === 0 ||
+    refreshStatus === 'loading' ||
+    refreshStatus === 'error' ||
+    affectedSelectedIssues.insufficient.length > 0 ||
+    affectedSelectedIssues.priceChanged.length > 0;
+
+  const isAllSelected = selectableItems.length > 0 && selectedCount === selectableItems.length;
 
   const handleToggleSelectAll = () => {
     if (isAllSelected) {
       setSelectedProductIds(new Set());
     } else {
-      setSelectedProductIds(new Set(items.map((i) => i.productId)));
+      setSelectedProductIds(new Set(selectableItems.map((i) => i.productId)));
     }
   };
 
   const handleToggleItem = (productId: number) => {
+    if (isItemUnavailable(liveByProductId[productId])) return;
     setSelectedProductIds((prev) => {
       const next = new Set(prev);
       if (next.has(productId)) {
@@ -77,20 +159,26 @@ export const CartPage: React.FC = () => {
   };
 
   const handleCheckoutSelected = () => {
-    if (selectedCount === 0) return;
+    if (hasBlockingCheckoutIssue) return;
     if (selectedCount === 1 && Math.max(1, selectedItems[0].quantity ?? 1) === 1) {
       navigate(`/checkout?productId=${selectedItems[0].productId}`);
       return;
     }
-    const selectionPayload = selectedItems.map((item) => ({
-      productId: item.productId,
-      quantity: Math.max(1, item.quantity ?? 1),
-      expectedUnitPrice: item.price,
-      expectedReturnAllowed: item.returnAllowed ?? null,
-      title: item.title,
-    }));
+    const selectionPayload = selectedItems.map((item) => {
+      const snap = liveByProductId[item.productId];
+      return {
+        productId: item.productId,
+        quantity: Math.max(1, item.quantity ?? 1),
+        expectedUnitPrice: getEffectiveUnitPrice(item.productId, item.price),
+        expectedReturnAllowed: snap?.returnAllowed ?? item.returnAllowed ?? null,
+        title: snap?.title || item.title,
+      };
+    });
     try {
-      sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(selectionPayload));
+      sessionStorage.setItem(
+        CART_CHECKOUT_SELECTION_KEY,
+        JSON.stringify({ accountId: currentAccountId, items: selectionPayload })
+      );
     } catch {
       // ignore storage errors
     }
@@ -112,10 +200,10 @@ export const CartPage: React.FC = () => {
       </div>
 
       {/* Page Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
         <div>
           <h1 style={{ fontSize: '1.75rem', fontWeight: 800, margin: '0 0 6px', color: 'var(--og-color-text-primary)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span> Giỏ Hàng Của Bạn</span>
+            <span>Giỏ Hàng Của Bạn</span>
             {totalCount > 0 && (
               <span style={{ fontSize: '0.9rem', fontWeight: 700, padding: '2px 10px', borderRadius: '12px', background: 'var(--og-color-primary-light)', color: 'var(--og-color-primary)' }}>
                 {totalCount} món
@@ -123,32 +211,104 @@ export const CartPage: React.FC = () => {
             )}
           </h1>
           <p style={{ margin: 0, color: 'var(--og-color-text-secondary)', fontSize: '0.92rem' }}>
-            Quản lý những món đồ bạn đang dự định mua. Mỗi sản phẩm second-hand là độc bản!
+            Giỏ hàng gắn riêng theo tài khoản của bạn. Thêm vào giỏ chưa giữ hàng hay cố định giá; hệ thống tự kiểm lại giá và tồn kho khi mở giỏ.
           </p>
         </div>
 
-        {/* Link to Orders (Đơn đã mua) to clearly distinguish */}
-        <Link
-          to="/orders"
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {totalCount > 0 && (
+            <button
+              type="button"
+              className="og-button og-button--outline og-button--sm"
+              onClick={() => void refreshCartItems()}
+              disabled={refreshStatus === 'loading'}
+            >
+              {refreshStatus === 'loading' ? 'Đang kiểm tra giá & tồn…' : 'Kiểm tra lại giá & tồn'}
+            </button>
+          )}
+          <Link
+            to="/orders"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '8px 16px',
+              borderRadius: 'var(--og-radius-md)',
+              border: '1px solid var(--og-color-border)',
+              background: 'var(--og-color-surface)',
+              color: 'var(--og-color-text-primary)',
+              fontSize: '0.88rem',
+              fontWeight: 600,
+              textDecoration: 'none',
+              boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+            }}
+          >
+            <span><Icon name="package" style={{ width: '1em', height: '1em' }} /></span>
+            <span>Xem các đơn đã mua</span>
+          </Link>
+        </div>
+      </div>
+
+      {/* API Error Banner */}
+      {refreshStatus === 'error' && refreshError && (
+        <div
+          role="alert"
+          data-testid="cart-refresh-error"
           style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            padding: '8px 16px',
+            padding: '14px 18px',
+            marginBottom: '18px',
             borderRadius: 'var(--og-radius-md)',
-            border: '1px solid var(--og-color-border)',
-            background: 'var(--og-color-surface)',
-            color: 'var(--og-color-text-primary)',
-            fontSize: '0.88rem',
-            fontWeight: 600,
-            textDecoration: 'none',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
           }}
         >
-          <span><Icon name="package" style={{ width: '1em', height: '1em' }} /></span>
-          <span>Xem các đơn đã mua</span>
-        </Link>
-      </div>
+          <div>
+            <strong>Chưa kiểm tra được giá và tồn kho hiện tại:</strong> {refreshError}
+          </div>
+          <button
+            type="button"
+            className="og-button og-button--outline og-button--sm"
+            onClick={() => void refreshCartItems()}
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
+
+      {/* Summary Notice for Changed/Unavailable Items */}
+      {refreshStatus === 'ready' &&
+        (unavailableItems.length > 0 ||
+          affectedSelectedIssues.insufficient.length > 0 ||
+          affectedSelectedIssues.priceChanged.length > 0) && (
+          <div
+            role="status"
+            data-testid="cart-validation-summary"
+            style={{
+              padding: '12px 16px',
+              marginBottom: '18px',
+              borderRadius: 'var(--og-radius-md)',
+              background: '#fffbeb',
+              border: '1px solid #fde68a',
+              color: '#92400e',
+              fontSize: '0.88rem',
+              lineHeight: 1.5,
+            }}
+          >
+            <strong>Một số sản phẩm trong giỏ vừa có thay đổi:</strong>{' '}
+            {affectedSelectedIssues.priceChanged.length > 0 &&
+              `${affectedSelectedIssues.priceChanged.length} món thay đổi giá. `}
+            {affectedSelectedIssues.insufficient.length > 0 &&
+              `${affectedSelectedIssues.insufficient.length} món có tồn kho thấp hơn số lượng bạn chọn. `}
+            {unavailableItems.length > 0 &&
+              `${unavailableItems.length} món đã hết hàng hoặc không còn mở bán (vẫn được giữ trong giỏ để bạn xem và gỡ).`}
+          </div>
+        )}
 
       {/* Escrow Guarantee Banner */}
       <div
@@ -169,9 +329,14 @@ export const CartPage: React.FC = () => {
         </div>
       </div>
 
-      {totalCount === 0 ? (
+      {!isCartReady ? (
+        <div role="status" style={{ padding: 40, textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
+          Đang tải giỏ hàng theo phiên đăng nhập…
+        </div>
+      ) : totalCount === 0 ? (
         /* Empty State */
         <div
+          data-testid="cart-empty-state"
           style={{
             textAlign: 'center',
             padding: '80px 20px',
@@ -193,14 +358,14 @@ export const CartPage: React.FC = () => {
               className="og-button og-button--primary"
               style={{ textDecoration: 'none', padding: '10px 24px' }}
             >
-               Khám phá Chợ Đồ Cũ
+              Khám phá Chợ Đồ Cũ
             </Link>
             <Link
               to="/orders"
               className="og-button og-button--ghost"
               style={{ textDecoration: 'none', padding: '10px 20px' }}
             >
-               Xem đơn hàng đã mua
+              Xem đơn hàng đã mua
             </Link>
           </div>
         </div>
@@ -226,10 +391,11 @@ export const CartPage: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={isAllSelected}
+                    disabled={selectableItems.length === 0}
                     onChange={handleToggleSelectAll}
-                    style={{ width: '18px', height: '18px', accentColor: 'var(--og-color-primary)', cursor: 'pointer' }}
+                    style={{ width: '18px', height: '18px', accentColor: 'var(--og-color-primary)', cursor: selectableItems.length === 0 ? 'not-allowed' : 'pointer' }}
                   />
-                  <span>Chọn tất cả ({totalCount} món)</span>
+                  <span>Chọn tất cả khả dụng ({selectableItems.length} / {totalCount} món)</span>
                 </label>
 
                 {selectedCount > 0 && (
@@ -253,162 +419,247 @@ export const CartPage: React.FC = () => {
                 )}
               </div>
 
-              {items.map((item) => (
-                <div
-                  key={item.productId}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '16px',
-                    padding: '16px',
-                    background: 'var(--og-color-surface)',
-                    borderRadius: 'var(--og-radius-md)',
-                    border: selectedProductIds.has(item.productId)
-                      ? '1px solid var(--og-color-primary)'
-                      : '1px solid var(--og-color-border)',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-                    transition: 'border-color 0.15s ease',
-                  }}
-                >
-                  {/* Item Selection Checkbox */}
-                  <label style={{ display: 'flex', alignItems: 'center', cursor: 'pointer', flexShrink: 0 }}>
-                    <input
-                      type="checkbox"
-                      checked={selectedProductIds.has(item.productId)}
-                      onChange={() => handleToggleItem(item.productId)}
-                      aria-label={`Chọn sản phẩm ${item.title}`}
-                      style={{ width: '18px', height: '18px', accentColor: 'var(--og-color-primary)', cursor: 'pointer' }}
-                    />
-                  </label>
+              {items.map((item) => {
+                const snap = liveByProductId[item.productId];
+                const unavailable = isItemUnavailable(snap);
+                const qty = Math.max(1, item.quantity ?? 1);
+                const livePrice = getEffectiveUnitPrice(item.productId, item.price);
+                const priceChanged = Boolean(snap && snap.livePrice !== null && snap.livePrice !== item.price);
+                const insufficientStock = Boolean(
+                  snap && !unavailable && snap.quantityAvailable > 0 && qty > snap.quantityAvailable
+                );
+                const effectiveMaxQty =
+                  snap && snap.quantityAvailable > 0
+                    ? snap.quantityAvailable
+                    : item.maxQuantity ?? null;
 
-                  {/* Thumbnail */}
-                  <Link
-                    to={`/products/${item.productId}`}
+                return (
+                  <div
+                    key={item.productId}
+                    data-testid={`cart-item-${item.productId}`}
                     style={{
-                      width: '90px',
-                      height: '90px',
-                      borderRadius: 'var(--og-radius-sm)',
-                      overflow: 'hidden',
-                      flexShrink: 0,
-                      background: 'var(--og-color-bg-subtle)',
                       display: 'flex',
                       alignItems: 'center',
-                      justifyContent: 'center',
+                      gap: '16px',
+                      padding: '16px',
+                      background: unavailable ? '#f8fafc' : 'var(--og-color-surface)',
+                      opacity: unavailable ? 0.85 : 1,
+                      borderRadius: 'var(--og-radius-md)',
+                      border: unavailable || insufficientStock
+                        ? '1px solid #f87171'
+                        : priceChanged
+                          ? '1px solid #f59e0b'
+                          : selectedProductIds.has(item.productId)
+                            ? '1px solid var(--og-color-primary)'
+                            : '1px solid var(--og-color-border)',
+                      boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                      transition: 'border-color 0.15s ease',
                     }}
                   >
-                    {item.thumbnailUrl ? (
-                      <img
-                        src={item.thumbnailUrl}
-                        alt={item.title}
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    {/* Item Selection Checkbox */}
+                    <label style={{ display: 'flex', alignItems: 'center', cursor: unavailable ? 'not-allowed' : 'pointer', flexShrink: 0 }}>
+                      <input
+                        type="checkbox"
+                        checked={!unavailable && selectedProductIds.has(item.productId)}
+                        disabled={unavailable}
+                        onChange={() => handleToggleItem(item.productId)}
+                        aria-label={`Chọn sản phẩm ${item.title}`}
+                        style={{ width: '18px', height: '18px', accentColor: 'var(--og-color-primary)', cursor: unavailable ? 'not-allowed' : 'pointer' }}
                       />
-                    ) : (
-                      <span style={{ fontSize: '2rem' }}><Icon name="package" style={{ width: '1em', height: '1em' }} /></span>
-                    )}
-                  </Link>
+                    </label>
 
-                  {/* Details */}
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      <span
-                        style={{
-                          fontSize: '0.75rem',
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          background: 'var(--og-color-primary-light)',
-                          color: 'var(--og-color-primary)',
-                          fontWeight: 600,
-                        }}
-                      >
-                        {CONDITION_MAP[item.condition] || item.condition}
-                      </span>
-                      {item.location && (
-                        <span style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>
-                           {item.location}
-                        </span>
-                      )}
-                    </div>
-
+                    {/* Thumbnail */}
                     <Link
                       to={`/products/${item.productId}`}
                       style={{
-                        fontSize: '1rem',
-                        fontWeight: 700,
-                        color: 'var(--og-color-text-primary)',
-                        textDecoration: 'none',
-                        display: '-webkit-box',
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: 'vertical',
+                        width: '90px',
+                        height: '90px',
+                        borderRadius: 'var(--og-radius-sm)',
                         overflow: 'hidden',
-                        marginBottom: '6px',
+                        flexShrink: 0,
+                        background: 'var(--og-color-bg-subtle)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
-                      {item.title}
+                      {item.thumbnailUrl ? (
+                        <img
+                          src={item.thumbnailUrl}
+                          alt={item.title}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <span style={{ fontSize: '2rem' }}><Icon name="package" style={{ width: '1em', height: '1em' }} /></span>
+                      )}
                     </Link>
 
-                    {item.sellerName && (
-                      <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', marginBottom: '8px' }}>
-                        Người bán: <strong>{item.sellerName}</strong>
+                    {/* Details */}
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
+                        <span
+                          style={{
+                            fontSize: '0.75rem',
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            background: 'var(--og-color-primary-light)',
+                            color: 'var(--og-color-primary)',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {CONDITION_MAP[item.condition] || item.condition}
+                        </span>
+                        {snap && !unavailable && (
+                          <span style={{ fontSize: '0.76rem', color: 'var(--og-color-text-secondary)' }}>
+                            Còn <strong>{snap.quantityAvailable}</strong> sản phẩm
+                          </span>
+                        )}
+                        {item.location && (
+                          <span style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>
+                            {item.location}
+                          </span>
+                        )}
                       </div>
-                    )}
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                      <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
-                        {formatPrice(item.price * Math.max(1, item.quantity ?? 1))}
+                      <Link
+                        to={`/products/${item.productId}`}
+                        style={{
+                          fontSize: '1rem',
+                          fontWeight: 700,
+                          color: 'var(--og-color-text-primary)',
+                          textDecoration: 'none',
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                          marginBottom: '6px',
+                        }}
+                      >
+                        {snap?.title || item.title}
+                      </Link>
+
+                      {item.sellerName && (
+                        <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', marginBottom: '8px' }}>
+                          Người bán: <strong>{item.sellerName}</strong>
+                        </div>
+                      )}
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: unavailable ? '#64748b' : 'var(--og-color-primary)' }}>
+                            {formatPrice(livePrice * qty)}
+                          </div>
+                          {priceChanged && (
+                            <span style={{ fontSize: '0.84rem', color: '#94a3b8', textDecoration: 'line-through' }}>
+                              {formatPrice(item.price * qty)}
+                            </span>
+                          )}
+                        </div>
+
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', border: '1px solid var(--og-color-border)', borderRadius: '8px', padding: '2px 6px' }}>
+                          <button
+                            type="button"
+                            aria-label={`Giảm số lượng ${item.title}`}
+                            disabled={unavailable || qty <= 1}
+                            onClick={() => updateQuantity(item.productId, Math.max(1, qty - 1))}
+                            style={{ border: 'none', background: 'none', cursor: unavailable || qty <= 1 ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: unavailable || qty <= 1 ? 0.4 : 1 }}
+                          >
+                            −
+                          </button>
+                          <span data-testid={`cart-qty-${item.productId}`} style={{ fontSize: '0.88rem', fontWeight: 700, minWidth: '20px', textAlign: 'center' }}>
+                            {qty}
+                          </span>
+                          <button
+                            type="button"
+                            aria-label={`Tăng số lượng ${item.title}`}
+                            disabled={unavailable || (effectiveMaxQty !== null && qty >= effectiveMaxQty)}
+                            onClick={() => updateQuantity(item.productId, qty + 1)}
+                            style={{ border: 'none', background: 'none', cursor: unavailable || (effectiveMaxQty !== null && qty >= effectiveMaxQty) ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: unavailable || (effectiveMaxQty !== null && qty >= effectiveMaxQty) ? 0.4 : 1 }}
+                          >
+                            +
+                          </button>
+                        </div>
+
+                        {(snap?.returnAllowed ?? item.returnAllowed) !== undefined && (
+                          <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', background: (snap?.returnAllowed ?? item.returnAllowed) ? 'rgba(22,163,74,0.12)' : 'rgba(234,88,12,0.12)', color: (snap?.returnAllowed ?? item.returnAllowed) ? '#15803d' : '#c2410c' }}>
+                            {(snap?.returnAllowed ?? item.returnAllowed) ? 'Cho phép trả hàng' : 'Không cho trả hàng'}
+                          </span>
+                        )}
                       </div>
-                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', border: '1px solid var(--og-color-border)', borderRadius: '8px', padding: '2px 6px' }}>
-                        <button
-                          type="button"
-                          aria-label={`Giảm số lượng ${item.title}`}
-                          disabled={(item.quantity ?? 1) <= 1}
-                          onClick={() => updateQuantity(item.productId, Math.max(1, (item.quantity ?? 1) - 1))}
-                          style={{ border: 'none', background: 'none', cursor: (item.quantity ?? 1) <= 1 ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: (item.quantity ?? 1) <= 1 ? 0.4 : 1 }}
+
+                      {/* Per-item Live Validation Banners */}
+                      {unavailable && (
+                        <div
+                          data-testid={`cart-issue-${item.productId}`}
+                          style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: '#fee2e2', color: '#991b1b', fontSize: '0.82rem', fontWeight: 600 }}
                         >
-                          −
-                        </button>
-                        <span data-testid={`cart-qty-${item.productId}`} style={{ fontSize: '0.88rem', fontWeight: 700, minWidth: '20px', textAlign: 'center' }}>
-                          {Math.max(1, item.quantity ?? 1)}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Tăng số lượng ${item.title}`}
-                          disabled={item.maxQuantity != null && (item.quantity ?? 1) >= item.maxQuantity}
-                          onClick={() => updateQuantity(item.productId, (item.quantity ?? 1) + 1)}
-                          style={{ border: 'none', background: 'none', cursor: item.maxQuantity != null && (item.quantity ?? 1) >= item.maxQuantity ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: item.maxQuantity != null && (item.quantity ?? 1) >= item.maxQuantity ? 0.4 : 1 }}
+                          {snap?.status === 'OUT_OF_STOCK'
+                            ? 'Sản phẩm đã hết hàng. Bạn có thể gỡ khỏi giỏ.'
+                            : 'Tin đăng không còn mở bán (đã ẩn, đã bán hoặc bị gỡ). Bạn có thể xem và gỡ khỏi giỏ.'}
+                        </div>
+                      )}
+
+                      {insufficientStock && snap && (
+                        <div
+                          data-testid={`cart-issue-${item.productId}`}
+                          style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: '#fee2e2', color: '#991b1b', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
                         >
-                          +
-                        </button>
-                      </div>
-                      {item.returnAllowed !== undefined && (
-                        <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', background: item.returnAllowed ? 'rgba(22,163,74,0.12)' : 'rgba(234,88,12,0.12)', color: item.returnAllowed ? '#15803d' : '#c2410c' }}>
-                          {item.returnAllowed ? 'Cho phép trả hàng' : 'Không cho trả hàng'}
-                        </span>
+                          <span>
+                            <strong>Tồn kho giảm:</strong> Chỉ còn <strong>{snap.quantityAvailable}</strong> sản phẩm (đang chọn {qty}).
+                          </span>
+                          <button
+                            type="button"
+                            className="og-button og-button--outline og-button--sm"
+                            onClick={() => syncQuantityToStock(item.productId)}
+                          >
+                            Giảm về {snap.quantityAvailable}
+                          </button>
+                        </div>
+                      )}
+
+                      {priceChanged && !unavailable && snap && snap.livePrice !== null && (
+                        <div
+                          data-testid={`cart-price-changed-${item.productId}`}
+                          style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: '#fef3c7', color: '#92400e', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
+                        >
+                          <span>
+                            <strong>Giá đã thay đổi:</strong> {formatPrice(item.price)} → <strong>{formatPrice(snap.livePrice)}</strong> / món.
+                          </span>
+                          <button
+                            type="button"
+                            className="og-button og-button--outline og-button--sm"
+                            onClick={() => acknowledgePriceChange(item.productId)}
+                          >
+                            Xác nhận giá mới
+                          </button>
+                        </div>
                       )}
                     </div>
-                  </div>
 
-                  {/* Item Actions */}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0 }}>
-                    <button
-                      type="button"
-                      className="og-button og-button--primary og-button--sm"
-                      onClick={() => navigate(`/checkout?productId=${item.productId}`)}
-                      style={{ whiteSpace: 'nowrap' }}
-                    >
-                       Mua ngay
-                    </button>
-                    <button
-                      type="button"
-                      className="og-button og-button--ghost og-button--sm"
-                      onClick={() => removeFromCart(item.productId)}
-                      style={{ color: '#ef4444', borderColor: 'transparent' }}
-                      title="Xóa khỏi giỏ hàng"
-                    >
-                      ✕ Bỏ món này
-                    </button>
+                    {/* Item Actions */}
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0 }}>
+                      <button
+                        type="button"
+                        className="og-button og-button--primary og-button--sm"
+                        disabled={unavailable || insufficientStock || priceChanged || refreshStatus === 'error'}
+                        onClick={() => navigate(`/checkout?productId=${item.productId}`)}
+                        style={{ whiteSpace: 'nowrap', opacity: unavailable || insufficientStock || priceChanged || refreshStatus === 'error' ? 0.5 : 1 }}
+                      >
+                        Mua ngay
+                      </button>
+                      <button
+                        type="button"
+                        className="og-button og-button--ghost og-button--sm"
+                        onClick={() => removeFromCart(item.productId)}
+                        style={{ color: '#ef4444', borderColor: 'transparent' }}
+                        title="Xóa khỏi giỏ hàng"
+                      >
+                        ✕ Bỏ món này
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
                 <Link
@@ -472,8 +723,8 @@ export const CartPage: React.FC = () => {
                   alignItems: 'baseline',
                 }}
               >
-                <span style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--og-color-text-primary)' }}>Tổng tiền tạm tính:</span>
-                <span style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
+                <span style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--og-color-text-primary)' }}>Tổng tiền tham khảo:</span>
+                <span data-testid="cart-reference-total" style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
                   {formatPrice(selectedAmount)}
                 </span>
               </div>
@@ -481,8 +732,9 @@ export const CartPage: React.FC = () => {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <button
                   type="button"
+                  data-testid="cart-checkout-btn"
                   className="og-button og-button--primary"
-                  disabled={selectedCount === 0}
+                  disabled={hasBlockingCheckoutIssue}
                   onClick={handleCheckoutSelected}
                   style={{
                     width: '100%',
@@ -493,9 +745,9 @@ export const CartPage: React.FC = () => {
                     alignItems: 'center',
                     justifyContent: 'center',
                     gap: '8px',
-                    boxShadow: selectedCount > 0 ? '0 4px 12px rgba(0,0,0,0.15)' : 'none',
-                    cursor: selectedCount > 0 ? 'pointer' : 'not-allowed',
-                    opacity: selectedCount > 0 ? 1 : 0.6,
+                    boxShadow: !hasBlockingCheckoutIssue ? '0 4px 12px rgba(0,0,0,0.15)' : 'none',
+                    cursor: !hasBlockingCheckoutIssue ? 'pointer' : 'not-allowed',
+                    opacity: !hasBlockingCheckoutIssue ? 1 : 0.6,
                   }}
                 >
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -504,8 +756,19 @@ export const CartPage: React.FC = () => {
                   <span>Mua hàng ({selectedCount} món đã chọn)</span>
                 </button>
 
+                {affectedSelectedIssues.insufficient.length > 0 && (
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#b91c1c', fontWeight: 600 }}>
+                    Vui lòng giảm số lượng về mức tồn kho còn lại trước khi đặt hàng.
+                  </p>
+                )}
+                {affectedSelectedIssues.priceChanged.length > 0 && (
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#92400e', fontWeight: 600 }}>
+                    Vui lòng xác nhận giá mới của sản phẩm trước khi chuyển sang đặt hàng.
+                  </p>
+                )}
+
                 <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--og-color-text-muted)', lineHeight: 1.4 }}>
-                   Hệ thống tự động gom các món cùng người bán &amp; cùng chính sách trả thành một đơn, và gom các đơn đủ điều kiện vào cùng nhóm thanh toán.
+                  Hệ thống tự động gom các món cùng người bán &amp; cùng chính sách trả thành một đơn, và gom các đơn đủ điều kiện vào cùng nhóm thanh toán.
                 </p>
                 <Link
                   to="/marketplace"
