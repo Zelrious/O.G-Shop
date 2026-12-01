@@ -676,4 +676,109 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(screen.queryByTestId('checkout-recovery-unconfirmed')).not.toBeInTheDocument();
     expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('VNPAY');
   });
+
+  it('404 -> 409 COMMAND_KEY_CONFLICT (manual address vs default address): keeps old key locked, survives temporary lookup error, and recovers original group without issuing a new key', async () => {
+    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
+
+    // Deterministic synchronization point (no sleep): hold POST #1 in-flight before commit
+    let releaseFirstPost!: (value: GroupCheckoutResponse) => void;
+    const firstPostDeferred = new Promise<GroupCheckoutResponse>((resolve) => {
+      releaseFirstPost = resolve;
+    });
+    vi.mocked(checkoutApi.groupCheckout).mockReturnValueOnce(firstPostDeferred);
+
+    const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    await screen.findByDisplayValue('Người Nhận');
+
+    // Buyer types a MANUAL shipping address different from the saved default address
+    fireEvent.change(screen.getByPlaceholderText('Tên người nhận'), { target: { value: 'Người Nhập Tay' } });
+    fireEvent.change(screen.getByPlaceholderText('Số điện thoại'), { target: { value: '0988777666' } });
+    fireEvent.change(screen.getByPlaceholderText('Địa chỉ chi tiết'), { target: { value: '999 Đường Nhập Tay' } });
+    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+
+    fireEvent.click(await screen.findByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1));
+    const firstCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[0][0];
+    expect(firstCall.shippingAddress.recipientName).toBe('Người Nhập Tay');
+    expect(firstCall.shippingAddress.detailAddress).toBe('999 Đường Nhập Tay');
+
+    // Verify stored pending recovery contains ZERO PII (neither manual nor default address)
+    const pendingBeforeReload = sessionStorage.getItem('og_cart_checkout_pending_recovery') ?? '';
+    expect(pendingBeforeReload).toContain(firstCall.commandKey);
+    expect(pendingBeforeReload).not.toMatch(/Người Nhập Tay|0988777666|999 Đường Nhập Tay|Người Nhận|0900000000|1 Đường A/);
+
+    // Reload while POST #1 is still in-flight -> lookup returns 404, default address hydrates from profileApi
+    first.unmount();
+    vi.mocked(checkoutApi.previewGroupCheckout).mockClear();
+
+    const notFoundErr = new Error('Not found') as CheckoutApiError;
+    notFoundErr.status = 404;
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey).mockRejectedValueOnce(notFoundErr);
+
+    renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
+    expect(await screen.findByTestId('checkout-recovery-not-found')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('continue-pending-checkout-btn')).not.toBeDisabled());
+
+    // Now POST #1 commits on backend with the manual address; continuing with reloaded default address
+    // returns 409 COMMAND_KEY_CONFLICT!
+    const committedGroup: GroupCheckoutResponse = {
+      groupId: 'g-manual-addr-original',
+      buyerId: 42,
+      commandKey: firstCall.commandKey!,
+      state: 'PAID',
+      paymentMethod: 'E_WALLET_MOCK',
+      expectedTotal: 0,
+      groupSubtotal: 100000,
+      groupShippingFee: 0,
+      groupVoucherDiscount: 50000,
+      groupPointsDiscount: 50000,
+      coinsUsed: 50000,
+      orders: [
+        {
+          orderId: 777,
+          sellerId: 10,
+          totalAmount: 0,
+          status: 'PAID_HELD',
+          items: [{ orderItemId: 1, productId: 101, productTitle: 'Món 101', quantity: 1, agreedPrice: 100000, buyerLineTotal: 0 }],
+        },
+      ],
+    };
+    releaseFirstPost(committedGroup);
+
+    const conflictErr = new Error(
+      'Mã thao tác (commandKey) đã được sử dụng với thông tin đặt hàng khác (COMMAND_KEY_CONFLICT)'
+    ) as CheckoutApiError;
+    conflictErr.status = 409;
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(conflictErr);
+
+    // First post-409 lookup temporarily fails with network error -> MUST stay UNCONFIRMED and NOT unlock new key!
+    vi.mocked(checkoutApi.getCheckoutGroupByCommandKey)
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(committedGroup);
+
+    fireEvent.click(screen.getByTestId('continue-pending-checkout-btn'));
+
+    // Must stay locked in UNCONFIRMED after temporary post-409 lookup failure; NO preview, NO submit-group-1, NO new key!
+    expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
+    expect(screen.queryByTestId('submit-group-1')).not.toBeInTheDocument();
+    expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery')).toContain(firstCall.commandKey);
+
+    // Verify retry POST used the SAME commandKey (and reloaded default address)
+    expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
+    const secondCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[1][0];
+    expect(secondCall.commandKey).toBe(firstCall.commandKey);
+    expect(secondCall.shippingAddress.recipientName).toBe('Người Nhận');
+
+    // Now Buyer retries lookup -> recovers exact original group without ever creating a new commandKey!
+    fireEvent.click(screen.getByTestId('retry-recovery-lookup-btn'));
+    expect(await screen.findByTestId('zero-amount-group-success')).toBeInTheDocument();
+    expect(screen.getByText(/g-manual-addr-original/)).toBeInTheDocument();
+    expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
+    await waitFor(() => {
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+    });
+  });
 });
