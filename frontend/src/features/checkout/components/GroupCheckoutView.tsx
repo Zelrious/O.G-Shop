@@ -173,9 +173,26 @@ function isCommandKeyConflict(err: unknown): boolean {
 }
 
 // The stored selection is newer than the history state, which survives reloads unchanged.
-function loadInitialSelection(stateSelection?: CartSelectionItem[]): CartSelectionItem[] {
+// Scoped by accountId so Buyer A's selection never leaks into Buyer B's session.
+function loadInitialSelection(
+  currentAccountId: string | number,
+  stateSelection?: CartSelectionItem[]
+): CartSelectionItem[] {
   try {
     const parsed = JSON.parse(sessionStorage.getItem(CART_CHECKOUT_SELECTION_KEY) ?? 'null') as unknown;
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      !Array.isArray(parsed) &&
+      'accountId' in parsed &&
+      'items' in parsed
+    ) {
+      const envelope = parsed as { accountId: string | number; items: unknown };
+      if (String(envelope.accountId) === String(currentAccountId) && Array.isArray(envelope.items)) {
+        return envelope.items as CartSelectionItem[];
+      }
+      return stateSelection ?? [];
+    }
     if (Array.isArray(parsed)) {
       return parsed as CartSelectionItem[];
     }
@@ -185,24 +202,44 @@ function loadInitialSelection(stateSelection?: CartSelectionItem[]): CartSelecti
   return stateSelection ?? [];
 }
 
+function saveCartSelection(currentAccountId: string | number, items: CartSelectionItem[]) {
+  try {
+    sessionStorage.setItem(
+      CART_CHECKOUT_SELECTION_KEY,
+      JSON.stringify({ accountId: currentAccountId, items })
+    );
+  } catch {
+    // ignore
+  }
+}
+
 // Only a hash of the confirmed content is stored, never the address or phone number itself.
 async function hashFingerprint(content: unknown): Promise<string> {
   const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(content)));
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// Command keys survive a reload so that a repeated confirmation replays the same order.
-function loadCommandKeys(): Record<string, string> {
+// Command keys survive a reload so that a repeated confirmation replays the same order,
+// scoped per accountId so one Buyer's keys never leak into another Buyer's session.
+function commandKeysStorageKey(currentAccountId: string | number): string {
+  return `${COMMAND_KEYS_STORAGE_KEY}:${currentAccountId}`;
+}
+
+function loadCommandKeys(currentAccountId: string | number): Record<string, string> {
   try {
-    return JSON.parse(sessionStorage.getItem(COMMAND_KEYS_STORAGE_KEY) ?? '{}') as Record<string, string>;
+    const scoped = sessionStorage.getItem(commandKeysStorageKey(currentAccountId));
+    if (scoped) {
+      return JSON.parse(scoped) as Record<string, string>;
+    }
+    return {};
   } catch {
     return {};
   }
 }
 
-function saveCommandKeys(keys: Record<string, string>) {
+function saveCommandKeys(currentAccountId: string | number, keys: Record<string, string>) {
   try {
-    sessionStorage.setItem(COMMAND_KEYS_STORAGE_KEY, JSON.stringify(keys));
+    sessionStorage.setItem(commandKeysStorageKey(currentAccountId), JSON.stringify(keys));
   } catch {
     // ignore
   }
@@ -219,8 +256,21 @@ export const GroupCheckoutView: React.FC = () => {
   const routeState = (location.state as { cartSelection?: CartSelectionItem[] } | null) ?? null;
   // Only items still in the cart: ordered ones were removed from it and must not come back.
   const [selectedItems, setSelectedItems] = useState<CartSelectionItem[]>(() =>
-    loadInitialSelection(routeState?.cartSelection).filter((s) => cartItems.some((c) => c.productId === s.productId))
+    loadInitialSelection(accountId, routeState?.cartSelection).filter((s) =>
+      cartItems.some((c) => c.productId === s.productId)
+    )
   );
+
+  // Sync selectedItems if authenticated account changes (never retain another Buyer's selection)
+  useEffect(() => {
+    if (authLoading) return;
+    setSelectedItems(
+      loadInitialSelection(accountId, routeState?.cartSelection).filter((s) =>
+        cartItems.some((c) => c.productId === s.productId)
+      )
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [accountId, authLoading]);
 
   const [deliveryMethod, setDeliveryMethod] = useState<'CARRIER' | 'SELF_PICKUP' | 'SELF_DELIVERY'>('CARRIER');
   const [paymentMethod, setPaymentMethod] = useState<'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK'>('VNPAY');
@@ -273,9 +323,9 @@ export const GroupCheckoutView: React.FC = () => {
     (response: GroupCheckoutResponse, fallbackProductIds: number[], fingerprint?: string) => {
       clearPendingRecovery();
       if (fingerprint) {
-        const usedKeys = loadCommandKeys();
+        const usedKeys = loadCommandKeys(accountId);
         delete usedKeys[fingerprint];
-        saveCommandKeys(usedKeys);
+        saveCommandKeys(accountId, usedKeys);
       }
       // A voucher, coin choice and face check belong to the group just created.
       setVoucherInput('');
@@ -294,11 +344,7 @@ export const GroupCheckoutView: React.FC = () => {
         removeItems(idsToRemove);
         setSelectedItems((prev) => {
           const remaining = prev.filter((i) => !idsToRemove.includes(i.productId));
-          try {
-            sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(remaining));
-          } catch {
-            // ignore
-          }
+          saveCartSelection(accountId, remaining);
           return remaining;
         });
       }
@@ -312,7 +358,7 @@ export const GroupCheckoutView: React.FC = () => {
         });
       }
     },
-    [navigate, removeItems]
+    [accountId, navigate, removeItems]
   );
 
   const verifyPendingRecovery = useCallback(
@@ -328,9 +374,9 @@ export const GroupCheckoutView: React.FC = () => {
           // A 404 does NOT prove the previous in-flight request will never commit.
           // Keep the pending attempt & old commandKey locked, restore non-PII selections,
           // and let the Buyer re-check or continue the exact same attempt with the same key.
-          const keys = loadCommandKeys();
+          const keys = loadCommandKeys(accountId);
           if (!keys[pending.fingerprint]) {
-            saveCommandKeys({ ...keys, [pending.fingerprint]: pending.commandKey });
+            saveCommandKeys(accountId, { ...keys, [pending.fingerprint]: pending.commandKey });
           }
           const notFoundPending: PendingCheckoutRecovery = {
             ...pending,
@@ -374,7 +420,7 @@ export const GroupCheckoutView: React.FC = () => {
         setLoading(false);
       }
     },
-    [applyResolvedGroup]
+    [accountId, applyResolvedGroup]
   );
 
   // Check for a pending checkout attempt for THIS buyer BEFORE running previewGroupCheckout.
@@ -451,11 +497,7 @@ export const GroupCheckoutView: React.FC = () => {
   const handleRemoveItemFromSelection = (productId: number) => {
     setSelectedItems((prev) => {
       const next = prev.filter((i) => i.productId !== productId);
-      try {
-        sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveCartSelection(accountId, next);
       return next;
     });
   };
@@ -480,11 +522,7 @@ export const GroupCheckoutView: React.FC = () => {
               : item.expectedReturnAllowed,
         };
       });
-      try {
-        sessionStorage.setItem(CART_CHECKOUT_SELECTION_KEY, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveCartSelection(accountId, next);
       return next;
     });
   };
@@ -529,9 +567,9 @@ export const GroupCheckoutView: React.FC = () => {
     // One key per account and per confirmed content: a lost response is retried with the same key,
     // while a re-confirmed (changed) checkout gets a new one.
     const fingerprint = await hashFingerprint([accountId, group.deliveryMethod, paymentMethod, shippingAddress, groupItems, voucherCode, coins, group.expectedTotal]);
-    const commandKeys = loadCommandKeys();
+    const commandKeys = loadCommandKeys(accountId);
     const commandKey = commandKeys[fingerprint] ?? createBuyNowCommandKey(groupItems[0].productId);
-    saveCommandKeys({ ...commandKeys, [fingerprint]: commandKey });
+    saveCommandKeys(accountId, { ...commandKeys, [fingerprint]: commandKey });
 
     // Persist minimal, PII-free pending recovery record BEFORE sending POST /commerce/checkout/groups
     // so that a page reload or dropped response can look up the outcome by commandKey first.
@@ -665,9 +703,9 @@ export const GroupCheckoutView: React.FC = () => {
       } else {
         // Definitive backend outcome (4xx other than COMMAND_KEY_CONFLICT after acquiring commandKey lock):
         // old attempt did NOT create a group; unlock checkout and clearly report the outcome.
-        const usedKeys = loadCommandKeys();
+        const usedKeys = loadCommandKeys(accountId);
         delete usedKeys[pending.fingerprint];
-        saveCommandKeys(usedKeys);
+        saveCommandKeys(accountId, usedKeys);
         clearPendingRecovery();
         setRecoveryState({ status: 'IDLE' });
         setRecoveryNotice(

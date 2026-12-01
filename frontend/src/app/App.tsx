@@ -85,8 +85,8 @@ export function App() {
       <ThemeProvider>
         <I18nProvider>
           <DemoProvider>
-            <CartProvider>
-              <AuthProvider>
+            <AuthProvider>
+              <CartProvider>
                 <ChatProvider>
                 <RouteExperience />
                 <Routes>
@@ -260,9 +260,9 @@ export function App() {
                 <Route path="*" element={<NotFoundPage />} />
               </Routes>
                 </ChatProvider>
+              </CartProvider>
             </AuthProvider>
-          </CartProvider>
-        </DemoProvider>
+          </DemoProvider>
       </I18nProvider>
     </ThemeProvider>
     </BrowserRouter>

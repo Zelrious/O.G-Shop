@@ -37,7 +37,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
   it('displays price/stock/eKYC issues, requires reconfirmation, and removes only ordered items on 0-VND success', async () => {
     localStorage.setItem(
-      'og_cart_items',
+      'og_cart_items:guest',
       JSON.stringify([
         { productId: 101, title: 'Áo Vintage', price: 100000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString() },
         { productId: 102, title: 'Giày Cổ Điển', price: 50000, quantity: 1, condition: 'GOOD', addedAt: new Date().toISOString() },
@@ -206,7 +206,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     // Verify ONLY 101 & 102 were removed from cart, while unselected 999 remains
     // The cart is persisted in an effect, so wait for the write
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:guest') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
   });
@@ -251,7 +251,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
   it('does not bring back already-ordered or unselected items after a reload', async () => {
     // 101 was ordered (gone from the cart) but is still in the browser history state
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(999)]));
+    localStorage.setItem('og_cart_items:guest', JSON.stringify([cartItem(999)]));
     sessionStorage.setItem('og_cart_checkout_selection', '[]');
 
     renderView([{ productId: 101, quantity: 1 }]);
@@ -261,7 +261,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   });
 
   it('sends what the Buyer confirmed, reloads the preview on refusal and reuses the command key after a reload', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    localStorage.setItem('og_cart_items:guest', JSON.stringify([cartItem(101)]));
     vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
     vi.mocked(checkoutApi.groupCheckout).mockRejectedValue(new Error('Giá hoặc ưu đãi đã thay đổi'));
 
@@ -282,7 +282,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(a.expectedTotal).toBe(130000);
     expect(a.items).toEqual([{ productId: 101, quantity: 1, expectedReturnAllowed: true, expectedUnitPrice: 100000 }]);
     expect(b.commandKey).toBe(a.commandKey);
-    expect(sessionStorage.getItem('og_cart_checkout_command_keys')).not.toMatch(/0900000000|Người Nhận/);
+    expect(sessionStorage.getItem('og_cart_checkout_command_keys:guest')).not.toMatch(/0900000000|Người Nhận/);
 
     // After the price changed and the Buyer confirmed the new total, a new key is used
     const repriced = structuredClone(singleItemPreview);
@@ -300,7 +300,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   });
 
   it('opens the existing payment route for a group that still has money to pay', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    localStorage.setItem('og_cart_items:guest', JSON.stringify([cartItem(101)]));
     vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
     vi.mocked(checkoutApi.groupCheckout).mockResolvedValue({
       groupId: 'g-paid', buyerId: 1, commandKey: 'k', state: 'READY', expectedTotal: 130000, groupSubtotal: 100000,
@@ -339,7 +339,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     );
 
   it('recovers an already-created paid group by commandKey BEFORE preview on reload and stores zero PII', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101), cartItem(999)]));
     vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
     // Simulate dropped response (network TypeError) after backend already committed the group
     vi.mocked(checkoutApi.groupCheckout).mockRejectedValueOnce(new TypeError('Failed to fetch'));
@@ -394,14 +394,14 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     // Only ordered product 101 removed; unselected 999 remains in cart
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
     expect(sessionStorage.getItem('og_cart_checkout_pending_recovery')).toBeNull();
   });
 
   it('recovers an already-created 0-VND group by commandKey on reload, skips payment gateway, and keeps unselected items', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101), cartItem(999)]));
     sessionStorage.setItem(
       'og_cart_checkout_pending_recovery',
       JSON.stringify({
@@ -445,13 +445,13 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
 
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
   });
 
   it('in-flight checkout held before commit: 404 keeps old commandKey locked without creating a new key, then recovers exact group once committed', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101), cartItem(999)]));
     vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
 
     // Deterministic synchronization point (no sleep): hold POST #1 in-flight before commit
@@ -519,13 +519,13 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     // No second POST with a new commandKey was ever sent!
     expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1);
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
   });
 
   it('on 404 (never reached backend), continues with exact same commandKey & content; only unlocks new key after a definitive 4xx outcome', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101)]));
     const previewWithOffers: GroupCheckoutPreviewResponse = {
       ...singleItemPreview,
       buyerCoinBalance: 50000,
@@ -608,7 +608,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   });
 
   it('keeps UNCONFIRMED state when lookup fails with network error and recovers on retry button click', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101)]));
     sessionStorage.setItem(
       'og_cart_checkout_pending_recovery',
       JSON.stringify({
@@ -650,7 +650,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   });
 
   it('does not query, restore, or expose another account pending checkout after account switch', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101)]));
+    localStorage.setItem('og_cart_items:user:99', JSON.stringify([cartItem(101)]));
     sessionStorage.setItem(
       'og_cart_checkout_pending_recovery',
       JSON.stringify({
@@ -678,7 +678,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   });
 
   it('404 -> 409 COMMAND_KEY_CONFLICT (manual address vs default address): keeps old key locked, survives temporary lookup error, and recovers original group without issuing a new key', async () => {
-    localStorage.setItem('og_cart_items', JSON.stringify([cartItem(101), cartItem(999)]));
+    localStorage.setItem('og_cart_items:user:42', JSON.stringify([cartItem(101), cartItem(999)]));
     vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(singleItemPreview);
 
     // Deterministic synchronization point (no sleep): hold POST #1 in-flight before commit
@@ -777,7 +777,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(screen.getByText(/g-manual-addr-original/)).toBeInTheDocument();
     expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items') || '[]') as Array<{ productId: number }>;
+      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
       expect(remainingCart.map((i) => i.productId)).toEqual([999]);
     });
   });
