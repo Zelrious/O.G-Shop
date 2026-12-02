@@ -9,6 +9,10 @@ import {
   PhoneAvailabilityResult,
   PhoneOtpChallengeResponse,
   PhoneVerificationVerifyPayload,
+  TwoFactorConfirmRequest,
+  TwoFactorOtpRequest,
+  TwoFactorOtpResponse,
+  TwoFactorStatusResponse,
   UpdateAddressPayload,
   UpdateBankPayload,
   UpdateProfilePayload,
@@ -92,6 +96,38 @@ export const profileApi = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    });
+    return parseResponse<void>(res);
+  },
+
+  async getTwoFactorStatus(): Promise<TwoFactorStatusResponse> {
+    const res = await authApi.authorizedFetch('/profile/security/2fa');
+    return parseResponse<TwoFactorStatusResponse>(res);
+  },
+
+  async requestTwoFactorOtp(payload: TwoFactorOtpRequest): Promise<TwoFactorOtpResponse> {
+    const res = await authApi.authorizedFetch('/profile/security/2fa/otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseResponse<TwoFactorOtpResponse>(res);
+  },
+
+  async confirmTwoFactorChange(payload: TwoFactorConfirmRequest): Promise<TwoFactorStatusResponse> {
+    const res = await authApi.authorizedFetch('/profile/security/2fa/confirm', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return parseResponse<TwoFactorStatusResponse>(res);
+  },
+
+  async cancelTwoFactorOtp(challengeId: string): Promise<void> {
+    const res = await authApi.authorizedFetch('/profile/security/2fa/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ challengeId }),
     });
     return parseResponse<void>(res);
   },
