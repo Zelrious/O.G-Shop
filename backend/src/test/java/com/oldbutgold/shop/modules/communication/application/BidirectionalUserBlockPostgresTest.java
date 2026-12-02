@@ -203,7 +203,10 @@ class BidirectionalUserBlockPostgresTest {
                 .isInstanceOf(CommunicationException.class);
 
         // Purchase is still allowed when scope is CHAT only
-        var order = checkout.buyNow(pureBuyer, new BuyNowRequest(sellerProduct, buyerAddress, null, null));
+        var order = checkout.buyNow(
+                pureBuyer,
+                new BuyNowRequest(sellerProduct, buyerAddress, null, null, "v71-chat-only-" + UUID.randomUUID())
+        );
         assertThat(order.orderId()).isPositive();
 
         // Open order obligation reopens chat for this product
