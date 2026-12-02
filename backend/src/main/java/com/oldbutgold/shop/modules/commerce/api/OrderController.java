@@ -88,6 +88,14 @@ public class OrderController {
 
     // --- Seller Endpoints ---
 
+    @GetMapping("/seller/dashboard-summary")
+    public ResponseEntity<OrderManagementDtos.SellerDashboardSummaryResponse> getSellerDashboardSummary(
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        long sellerId = extractUserId(jwt);
+        return ResponseEntity.ok(orderManagementService.getSellerDashboardSummary(sellerId));
+    }
+
     @GetMapping("/seller/orders")
     public ResponseEntity<Page<OrderManagementDtos.OrderSummaryResponse>> getSellerOrders(
             @AuthenticationPrincipal Jwt jwt,

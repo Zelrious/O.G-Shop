@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.platform.application;
 
+import com.oldbutgold.shop.modules.communication.application.NegotiatedCheckoutFacade;
 import com.oldbutgold.shop.modules.platform.api.PublicSellerDtos.*;
 import com.oldbutgold.shop.modules.platform.api.PublicSellerProfileController;
 import org.junit.jupiter.api.BeforeEach;
@@ -8,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 import java.sql.Timestamp;
 import java.time.Clock;
@@ -202,6 +204,50 @@ class PublicSellerProfileServiceTest {
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.content").isEmpty())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath("$.totalElements").value(8));
+    }
+
+    @Test
+    @DisplayName("Quan hệ chặn 2 chiều mức PURCHASE/ALL ẩn toàn bộ hồ sơ, sản phẩm và đánh giá người bán (404), khách vãng lai & tự xem vẫn 200")
+    void testPublicProfileProductsAndReviewsHiddenWhenPurchaseBlockedBidirectionally() {
+        NegotiatedCheckoutFacade blockFacade = mock(NegotiatedCheckoutFacade.class);
+        when(blockFacade.isPurchaseBlockedBetween(77L, 10L)).thenReturn(true);
+        when(blockFacade.isPurchaseBlockedBetween(88L, 10L)).thenReturn(false);
+
+        PublicSellerProfileService guardedService =
+                new PublicSellerProfileService(jdbc, Clock.fixed(NOW, ZoneOffset.UTC), blockFacade);
+        PublicSellerProfileController guardedController = new PublicSellerProfileController(guardedService);
+
+        when(jdbc.queryForList(contains("FROM public.users u"), eq(10L)))
+                .thenReturn(List.of(activeSellerRow(10L, false, null)));
+        when(jdbc.queryForList(contains("GROUP BY r.rating"), eq(10L), eq(10L)))
+                .thenReturn(List.of());
+        when(jdbc.queryForObject(contains("FROM public.products p"), eq(Long.class), eq(10L)))
+                .thenReturn(2L);
+        when(jdbc.queryForObject(contains("FROM public.orders o"), eq(Long.class), eq(10L)))
+                .thenReturn(3L);
+
+        var buyerRole = List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_BUYER"));
+        var sellerRole = List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_SELLER"));
+        var blockedViewerAuth = new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(
+                Jwt.withTokenValue("tok-77").header("alg", "none").subject("77").build(), buyerRole);
+        var allowedViewerAuth = new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(
+                Jwt.withTokenValue("tok-88").header("alg", "none").subject("88").build(), buyerRole);
+        var selfSellerAuth = new org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken(
+                Jwt.withTokenValue("tok-10").header("alg", "none").subject("10").build(), sellerRole);
+
+        assertThat(guardedController.getPublicProfile(10L, blockedViewerAuth).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(guardedController.getPublicProducts(10L, 0, 12, "newest", blockedViewerAuth).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        assertThat(guardedController.getPublicReviews(10L, 0, 10, null, blockedViewerAuth).getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+
+        assertThat(guardedController.getPublicProfile(10L, allowedViewerAuth).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(guardedController.getPublicProfile(10L, null).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(guardedController.getPublicProfile(10L, selfSellerAuth).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
     }
 }
 

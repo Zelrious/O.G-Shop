@@ -82,3 +82,13 @@ export interface PageResponse<T> {
   size: number;
   number: number;
 }
+
+export interface SellerDashboardSummary {
+  escrowHeldAmount: number;
+  disputedAmount: number;
+  ordersToPackCount: number;
+  shippingOrdersCount: number;
+  completedOrdersCount: number;
+  disputedOrdersCount: number;
+  recentOrdersToShip: OrderSummary[];
+}

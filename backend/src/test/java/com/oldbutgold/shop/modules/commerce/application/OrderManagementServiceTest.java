@@ -1288,6 +1288,85 @@ class OrderManagementServiceTest {
         assertThat(result.failedOrderIds()).isEmpty();
     }
 
+    @Test
+    @DisplayName("TASK-0129: getSellerDashboardSummary aggregates real escrow held, counts, and recent orders")
+    void getSellerDashboardSummary_aggregatesRealCountsAndRecentOrders() {
+        Long sellerId = 20L;
+        order.markPaidHeld(now);
+        when(orderRepository.sumSellerProceedsBySellerIdAndStatusIn(
+                eq(sellerId),
+                eq(List.of(
+                        OrderEntity.STATUS_PAID_HELD,
+                        OrderEntity.STATUS_SELLER_CONFIRMED,
+                        OrderEntity.STATUS_SHIPPED,
+                        OrderEntity.STATUS_DELIVERED,
+                        OrderEntity.STATUS_DISPUTED
+                ))
+        )).thenReturn(new BigDecimal("14850000"));
+        when(orderRepository.sumSellerProceedsBySellerIdAndStatusIn(
+                eq(sellerId),
+                eq(List.of(OrderEntity.STATUS_DISPUTED))
+        )).thenReturn(new BigDecimal("1200000"));
+        when(orderRepository.countBySellerIdAndStatusIn(
+                eq(sellerId),
+                eq(List.of(OrderEntity.STATUS_PAID_HELD, OrderEntity.STATUS_SELLER_CONFIRMED))
+        )).thenReturn(3L);
+        when(orderRepository.countBySellerIdAndStatusIn(
+                eq(sellerId),
+                eq(List.of(OrderEntity.STATUS_SHIPPED))
+        )).thenReturn(2L);
+        when(orderRepository.countBySellerIdAndStatusIn(
+                eq(sellerId),
+                eq(List.of(OrderEntity.STATUS_COMPLETED))
+        )).thenReturn(12L);
+        when(orderRepository.countBySellerIdAndStatusIn(
+                eq(sellerId),
+                eq(List.of(OrderEntity.STATUS_DISPUTED))
+        )).thenReturn(1L);
+        when(orderRepository.findBySellerIdAndStatusInOrderByCreatedAtDescIdDesc(
+                eq(sellerId),
+                eq(List.of(OrderEntity.STATUS_PAID_HELD, OrderEntity.STATUS_SELLER_CONFIRMED)),
+                any()
+        )).thenReturn(new org.springframework.data.domain.PageImpl<>(List.of(order)));
+        when(orderItemRepository.findByOrderId(1L)).thenReturn(List.of(orderItem));
+        when(paymentRepository.findByOrderId(1L)).thenReturn(Optional.empty());
+        when(identityCommerceFacade.getUserSummary(100L))
+                .thenReturn(Optional.of(new IdentityCommerceFacade.UserSummary(100L, "Người Mua A", "buyer@test.com", "0901234567")));
+        when(catalogCommerceFacade.getActiveProduct(anyLong())).thenReturn(Optional.empty());
+
+        OrderManagementDtos.SellerDashboardSummaryResponse summary = service.getSellerDashboardSummary(sellerId);
+
+        assertThat(summary.escrowHeldAmount()).isEqualByComparingTo("14850000");
+        assertThat(summary.disputedAmount()).isEqualByComparingTo("1200000");
+        assertThat(summary.ordersToPackCount()).isEqualTo(3L);
+        assertThat(summary.shippingOrdersCount()).isEqualTo(2L);
+        assertThat(summary.completedOrdersCount()).isEqualTo(12L);
+        assertThat(summary.disputedOrdersCount()).isEqualTo(1L);
+        assertThat(summary.recentOrdersToShip()).hasSize(1);
+        assertThat(summary.recentOrdersToShip().get(0).orderId()).isEqualTo(1L);
+        assertThat(summary.recentOrdersToShip().get(0).partnerName()).isEqualTo("Người Mua A");
+    }
+
+    @Test
+    @DisplayName("TASK-0129: getSellerDashboardSummary handles null DB sums and empty orders gracefully")
+    void getSellerDashboardSummary_emptyDefaultsToZero() {
+        Long sellerId = 20L;
+        when(orderRepository.sumSellerProceedsBySellerIdAndStatusIn(eq(sellerId), any())).thenReturn(null);
+        when(orderRepository.countBySellerIdAndStatusIn(eq(sellerId), any())).thenReturn(0L);
+        when(orderRepository.findBySellerIdAndStatusInOrderByCreatedAtDescIdDesc(eq(sellerId), any(), any()))
+                .thenReturn(org.springframework.data.domain.Page.empty());
+
+        OrderManagementDtos.SellerDashboardSummaryResponse summary = service.getSellerDashboardSummary(sellerId);
+
+        assertThat(summary.escrowHeldAmount()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(summary.disputedAmount()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(summary.ordersToPackCount()).isZero();
+        assertThat(summary.shippingOrdersCount()).isZero();
+        assertThat(summary.completedOrdersCount()).isZero();
+        assertThat(summary.disputedOrdersCount()).isZero();
+        assertThat(summary.recentOrdersToShip()).isEmpty();
+    }
+
     private static void setId(Object target, Long id) throws Exception {
         Field idField = target.getClass().getDeclaredField("id");
         idField.setAccessible(true);

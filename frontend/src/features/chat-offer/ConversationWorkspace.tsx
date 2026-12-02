@@ -16,6 +16,7 @@ const statusLabels: Record<string, string> = { ACTIVE: 'Đang mở bán', RESERV
 export function ConversationWorkspace({ compact = false, initialQuery = '', isActive = true, onReady, returnTo: _returnTo = '/marketplace' }: { compact?: boolean; initialQuery?: string; isActive?: boolean; onReady?: (detail: ChatDetail) => void; returnTo?: string }) {
   void _returnTo;
   const { user } = useAuth(); const userId = user?.userId ?? 0;
+  const isCustomer = Boolean(user && (user.roles.includes('BUYER') || user.roles.includes('SELLER')) && !user.roles.includes('KTV') && !user.roles.includes('ADMIN'));
   const [routeParams, setRouteParams] = useSearchParams();
   const [quickParams, setQuickParams] = useState(() => new URLSearchParams(initialQuery));
   const params = compact ? quickParams : routeParams;
@@ -108,19 +109,20 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
   };
   const handleQuickBlock = async () => {
     if (!detail || blockBusy) return;
+    const partnerId = detail.conversation.role === 'SELLER' ? detail.conversation.buyerId : detail.conversation.sellerId;
     setBlockBusy(true);
     setSendError(null);
     try {
       if (blockMode === 'UNBLOCK') {
-        await chatApi.block(detail.conversation.buyerId, false);
+        await chatApi.block(partnerId, false);
         setBlockModalOpen(false);
         setBlockReason('');
         setNotice(`Đã bỏ chặn ${detail.conversation.partnerName}.`);
       } else {
-        await chatApi.block(detail.conversation.buyerId, true, blockReason.trim() || undefined, blockScope);
+        await chatApi.block(partnerId, true, blockReason.trim() || undefined, blockScope);
         setBlockModalOpen(false);
         setBlockReason('');
-        setNotice(`Đã áp dụng ${blockScopeLabels[blockScope].toLowerCase()} với ${detail.conversation.partnerName}.`);
+        setNotice(`Đã áp dụng ${blockScopeLabels[blockScope].toLowerCase()} 2 chiều với ${detail.conversation.partnerName}.`);
       }
       refreshThread();
     } catch (e: unknown) {
@@ -129,6 +131,9 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
       setBlockBusy(false);
     }
   };
+  const isBlockedByMe = detail
+    ? (detail.conversation.blockedByMe ?? (detail.conversation.role === 'SELLER' && detail.conversation.blocked))
+    : false;
   const offers = new Map(detail?.offers.map(o => [o.id, o]) ?? []);
   const activeAcceptedOffer = useMemo(() => {
     if (!detail || detail.conversation.role !== 'BUYER') return null;
@@ -138,7 +143,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
     return detail?.messages.items.some(m => m.moderationStatus === 'MASKED' || m.content.includes('***')) ?? false;
   }, [detail]);
   return <section className={"og-chat-page" + (compact ? " og-chat-page--compact" : "")}><h1 className="og-chat-accessible-title">Tin nhắn</h1>
-    <div className={'og-chat-workspace' + (selectedId ? ' og-chat-workspace--selected' : '')}><aside className="og-chat-inbox" aria-label="Hộp thư" hidden={compact}><form className="og-chat-search" onSubmit={e => { e.preventDefault(); setFilter(query); setPage(0); }}><div className="og-chat-search-head"><label htmlFor="chat-search">Tìm hội thoại</label>{user?.roles.includes('SELLER') && <Link className="og-chat-blocked-link" to="/seller/blocked">Danh sách chặn</Link>}</div><div className="og-chat-search-row"><input id="chat-search" type="search" maxLength={100} placeholder="Tên món đồ..." value={query} onChange={e => setQuery(e.target.value)} /><button className="og-button og-button--outline">Tìm</button></div></form><div className="og-chat-inbox-meta"><strong>{list?.total ?? 0} hội thoại</strong><span>{!online ? 'Đang ngoại tuyến' : connectionError ? 'Đang kết nối lại...' : `${list?.unread ?? 0} chưa đọc`}</span></div>
+    <div className={'og-chat-workspace' + (selectedId ? ' og-chat-workspace--selected' : '')}><aside className="og-chat-inbox" aria-label="Hộp thư" hidden={compact}><form className="og-chat-search" onSubmit={e => { e.preventDefault(); setFilter(query); setPage(0); }}><div className="og-chat-search-head"><label htmlFor="chat-search">Tìm hội thoại</label>{isCustomer && <Link className="og-chat-blocked-link" to="/blocked">Danh sách chặn</Link>}</div><div className="og-chat-search-row"><input id="chat-search" type="search" maxLength={100} placeholder="Tên món đồ..." value={query} onChange={e => setQuery(e.target.value)} /><button className="og-button og-button--outline">Tìm</button></div></form><div className="og-chat-inbox-meta"><strong>{list?.total ?? 0} hội thoại</strong><span>{!online ? 'Đang ngoại tuyến' : connectionError ? 'Đang kết nối lại...' : `${list?.unread ?? 0} chưa đọc`}</span></div>
       {listLoading && !list ? <p role="status" className="og-chat-empty">Đang tải hộp thư...</p> : listError && !list ? <div className="og-chat-empty"><Alert type="danger">{listError}</Alert><button className="og-button og-button--outline" onClick={refreshThread}>Thử lại</button></div> : !list?.items.length ? <div className="og-chat-empty"><h3>{filter ? 'Không có hội thoại phù hợp' : 'Bắt đầu cuộc trò chuyện'}</h3><p>Mở một món đồ và chọn nhắn tin để hỏi người bán.</p><Link to="/marketplace" className="og-button og-button--outline">Khám phá món đồ</Link></div> : <ul className="og-chat-threads">{list.items.map(c => <li key={c.id}><button className={'og-chat-thread' + (selectedId === c.id ? ' og-chat-thread--selected' : '')} aria-current={selectedId === c.id} aria-label={'Mở hội thoại với ' + c.partnerName + ': ' + c.title} disabled={busy} onClick={() => setParams({ conversationId: String(c.id) })}><span className="og-chat-avatar">{c.partnerName.slice(0, 1).toUpperCase()}</span><span className="og-chat-thread-body"><strong>{c.partnerName}</strong><span>{c.title}</span><small>{c.preview || 'Chưa có tin nhắn'}{c.blocked ? ' · Có quan hệ chặn' : ''}</small></span><span className="og-chat-thread-side"><time>{new Date(c.lastActivity).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit' })}</time>{c.unread > 0 && <b aria-label={c.unread + ' tin chưa đọc'}>{c.unread > 99 ? '99+' : c.unread}</b>}</span></button></li>)}</ul>}
       {list && list.total > list.size && <nav className="og-chat-pagination" aria-label="Trang hộp thư"><button className="og-button og-button--ghost" disabled={page === 0 || listLoading} onClick={() => setPage(n => n - 1)}>Trước</button><span>{page + 1}/{Math.ceil(list.total / list.size)}</span><button className="og-button og-button--ghost" disabled={(page + 1) * list.size >= list.total || listLoading} onClick={() => setPage(n => n + 1)}>Sau</button></nav>}
     </aside><div className="og-chat-conversation" aria-label="Hội thoại được chọn" aria-busy={detailLoading || starting}>
@@ -146,16 +151,16 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
         <header className="og-chat-conversation-header">
           <span className="og-chat-avatar">{detail.conversation.partnerName.slice(0, 1).toUpperCase()}</span>
           <div><h2>{detail.conversation.partnerName}</h2><span>{detail.conversation.role === 'SELLER' ? 'Người mua' : 'Người bán'} · Hội thoại riêng</span></div>
-          {detail.conversation.role === 'SELLER' && (
+          {isCustomer && (
             <div className="og-chat-header-actions">
               <button
                 type="button"
                 className="og-chat-block-btn"
-                onClick={() => { setBlockMode('BLOCK'); setBlockScope('ALL'); setBlockReason(''); setBlockModalOpen(true); }}
+                onClick={() => { setBlockMode('BLOCK'); setBlockScope(detail.conversation.myBlockScope ?? 'ALL'); setBlockReason(''); setBlockModalOpen(true); }}
               >
-                {detail.conversation.blocked ? 'Đổi mức chặn' : 'Chặn'}
+                {isBlockedByMe ? 'Đổi mức chặn' : 'Chặn'}
               </button>
-              {detail.conversation.blocked && (
+              {isBlockedByMe && (
                 <button
                   type="button"
                   className="og-chat-unblock-btn"
@@ -262,7 +267,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
         title={blockMode === 'UNBLOCK' ? `Bỏ chặn ${detail.conversation.partnerName}` : `Chặn ${detail.conversation.partnerName}`}
         message={
           blockMode === 'UNBLOCK' ? (
-            <p>Cho phép <strong>{detail.conversation.partnerName}</strong> tiếp tục xem sản phẩm, nhắn tin và mua hàng mới với shop của bạn?</p>
+            <p>Bỏ chặn <strong>{detail.conversation.partnerName}</strong> để cho phép tương tác mới trở lại (nếu bên kia không còn chặn bạn)?</p>
           ) : (
             <>
               <div className="og-block-scope-options" role="radiogroup" aria-label="Chọn mức chặn">
@@ -272,14 +277,14 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
                     <span>
                       <strong>{blockScopeLabels[sc]}</strong>
                       <small>
-                        {sc === 'CHAT' ? 'Ngăn nhắn tin mới, vẫn cho mua hàng & giữ đơn cũ.' : sc === 'PURCHASE' ? 'Ẩn sản phẩm của shop, ngăn trả giá và đặt mua mới; vẫn giữ đơn cũ.' : 'Ẩn sản phẩm của shop và chặn cả tin nhắn lẫn mua/trả giá mới; giữ đơn cũ.'}
+                        {sc === 'CHAT' ? 'Ngăn nhắn tin mới 2 chiều; vẫn cho xem/mua hàng và giữ đơn cũ.' : sc === 'PURCHASE' ? 'Ẩn sản phẩm & gian hàng 2 chiều, ngăn trả giá và đặt mua mới (kể cả khi sau này đăng bán); giữ đơn cũ.' : 'Ẩn sản phẩm & gian hàng 2 chiều và chặn cả tin nhắn lẫn mua/trả giá mới; giữ đơn cũ.'}
                       </small>
                     </span>
                   </label>
                 ))}
               </div>
               <label className="og-block-reason-label">
-                Lý do (tùy chọn)
+                Lý do (tùy chọn — chỉ lưu cá nhân, tách biệt với Báo cáo KTV)
                 <textarea className="og-input" maxLength={500} rows={2} value={blockReason} onChange={e => setBlockReason(e.target.value)} disabled={blockBusy} />
               </label>
             </>

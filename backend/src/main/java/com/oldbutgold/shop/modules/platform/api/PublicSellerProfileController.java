@@ -5,6 +5,9 @@ import com.oldbutgold.shop.modules.platform.application.PublicSellerProfileServi
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -21,13 +24,20 @@ public class PublicSellerProfileController {
         this.service = service;
     }
 
+    public ResponseEntity<?> getPublicProfile(long sellerId) {
+        return respond(service.getPublicProfile(sellerId, null));
+    }
+
     @GetMapping("/{sellerId}")
-    public ResponseEntity<?> getPublicProfile(@PathVariable long sellerId) {
-        return service.getPublicProfile(sellerId)
-                .<ResponseEntity<?>>map(body -> ResponseEntity.ok()
-                        .cacheControl(CacheControl.noStore().mustRevalidate())
-                        .body(body))
-                .orElseGet(PublicSellerProfileController::notFound);
+    public ResponseEntity<?> getPublicProfile(
+            @PathVariable long sellerId,
+            Authentication authentication
+    ) {
+        return respond(service.getPublicProfile(sellerId, extractViewerId(authentication)));
+    }
+
+    public ResponseEntity<?> getPublicProducts(long sellerId, int page, int size, String sort) {
+        return respond(service.getPublicProducts(sellerId, page, size, sort, null));
     }
 
     @GetMapping("/{sellerId}/products")
@@ -35,13 +45,14 @@ public class PublicSellerProfileController {
             @PathVariable long sellerId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "12") int size,
-            @RequestParam(defaultValue = "newest") String sort
+            @RequestParam(defaultValue = "newest") String sort,
+            Authentication authentication
     ) {
-        return service.getPublicProducts(sellerId, page, size, sort)
-                .<ResponseEntity<?>>map(body -> ResponseEntity.ok()
-                        .cacheControl(CacheControl.noStore().mustRevalidate())
-                        .body(body))
-                .orElseGet(PublicSellerProfileController::notFound);
+        return respond(service.getPublicProducts(sellerId, page, size, sort, extractViewerId(authentication)));
+    }
+
+    public ResponseEntity<?> getPublicReviews(long sellerId, int page, int size, Integer rating) {
+        return respond(service.getPublicReviews(sellerId, page, size, rating, null));
     }
 
     @GetMapping("/{sellerId}/reviews")
@@ -49,13 +60,50 @@ public class PublicSellerProfileController {
             @PathVariable long sellerId,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "10") int size,
-            @RequestParam(required = false) Integer rating
+            @RequestParam(required = false) Integer rating,
+            Authentication authentication
     ) {
-        return service.getPublicReviews(sellerId, page, size, rating)
+        return respond(service.getPublicReviews(sellerId, page, size, rating, extractViewerId(authentication)));
+    }
+
+    private static <T> ResponseEntity<?> respond(java.util.Optional<T> bodyOpt) {
+        return bodyOpt
                 .<ResponseEntity<?>>map(body -> ResponseEntity.ok()
                         .cacheControl(CacheControl.noStore().mustRevalidate())
                         .body(body))
                 .orElseGet(PublicSellerProfileController::notFound);
+    }
+
+    private static Long extractViewerId(Authentication authentication) {
+        if (authentication == null
+                || !authentication.isAuthenticated()
+                || authentication instanceof AnonymousAuthenticationToken) {
+            return null;
+        }
+        Object principal = authentication.getPrincipal();
+        if (principal instanceof Jwt jwt) {
+            return extractViewerId(jwt);
+        }
+        String name = authentication.getName();
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(name);
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static Long extractViewerId(Jwt jwt) {
+        if (jwt == null || jwt.getSubject() == null || jwt.getSubject().isBlank()) {
+            return null;
+        }
+        try {
+            return Long.parseLong(jwt.getSubject());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
     }
 
     private static ResponseEntity<Map<String, Object>> notFound() {

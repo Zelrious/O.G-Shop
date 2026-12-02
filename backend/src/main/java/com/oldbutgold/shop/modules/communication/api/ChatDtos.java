@@ -1,4 +1,5 @@
 package com.oldbutgold.shop.modules.communication.api;
+import com.fasterxml.jackson.annotation.JsonAlias;
 import jakarta.validation.constraints.*;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -14,7 +15,13 @@ public final class ChatDtos {
     public record Decide(@NotNull UUID commandKey,@NotNull Decision action,@Min(0) long expectedVersion,
                          @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
     public record Conversation(long id,long buyerId,long sellerId,long productId,String title,String thumbnail,
-                               String partnerName,String role,Instant lastActivity,String preview,long unread,boolean blocked) {}
+                               String partnerName,String role,Instant lastActivity,String preview,long unread,
+                               boolean blocked,boolean blockedByMe,String myBlockScope,boolean blockedByPeer) {
+        public Conversation(long id,long buyerId,long sellerId,long productId,String title,String thumbnail,
+                            String partnerName,String role,Instant lastActivity,String preview,long unread,boolean blocked){
+            this(id,buyerId,sellerId,productId,title,thumbnail,partnerName,role,lastActivity,preview,unread,blocked,false,null,false);
+        }
+    }
     public record Conversations(List<Conversation> items,int page,int size,long total,long unread) {}
     public record Media(String mime,long bytes,Double duration,boolean available) {}
     public record Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media,String moderationStatus,String violationType) {
@@ -34,7 +41,7 @@ public final class ChatDtos {
     public record Block(long buyerId,String name,Instant blockedAt,String reason,String blockScope) {
         public Block(long buyerId,String name,Instant blockedAt,String reason){this(buyerId,name,blockedAt,reason,"ALL");}
     }
-    public record BlockInput(@Positive long buyerId,@Size(max=500) String reason,boolean blocked,BlockScope blockScope) {
+    public record BlockInput(@JsonAlias("targetUserId") @Positive long buyerId,@Size(max=500) String reason,boolean blocked,BlockScope blockScope) {
         public BlockInput(long buyerId,String reason,boolean blocked){this(buyerId,reason,blocked,BlockScope.ALL);}
     }
     public record ReportMessage(@Size(max=500) String reason) {}

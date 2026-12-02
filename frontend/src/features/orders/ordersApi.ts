@@ -1,5 +1,12 @@
 import { authApi } from '../auth/authApi';
-import { OrderSummary, OrderDetail, OrderActionResponse, OrderShipmentActionResponse, PageResponse } from './types';
+import {
+  OrderSummary,
+  OrderDetail,
+  OrderActionResponse,
+  OrderShipmentActionResponse,
+  PageResponse,
+  SellerDashboardSummary,
+} from './types';
 import {
   fulfillmentApi,
   CreateShipmentRequest,
@@ -88,6 +95,11 @@ export const ordersApi = {
   },
 
   // Seller API
+  async getSellerDashboardSummary(): Promise<SellerDashboardSummary> {
+    const res = await authApi.authorizedFetch('/commerce/seller/dashboard-summary');
+    return handleResponse<SellerDashboardSummary>(res);
+  },
+
   async getSellerOrders(status?: string, page = 0, size = 10): Promise<PageResponse<OrderSummary>> {
     const params = new URLSearchParams({
       page: String(page),

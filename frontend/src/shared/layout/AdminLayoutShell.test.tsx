@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AdminLayoutShell } from './AdminLayoutShell';
 import * as authHook from '../../features/auth';
+import { notificationApi } from '../../features/notifications/notificationApi';
 
 vi.mock('../../features/auth', () => ({
   useAuth: vi.fn(),
@@ -10,6 +11,13 @@ vi.mock('../../features/auth', () => ({
 
 describe('AdminLayoutShell Component', () => {
   it('renders Admin header, role badge, navigation links without emojis or AD codes, and logout button', () => {
+    vi.spyOn(notificationApi, 'list').mockResolvedValue({
+      items: [],
+      page: 0,
+      size: 1,
+      totalElements: 0,
+      unreadCount: 2,
+    });
     (authHook.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
       user: {
         userId: 1,
@@ -40,6 +48,7 @@ describe('AdminLayoutShell Component', () => {
     expect(screen.getByRole('link', { name: /Tạo & Quản lý Voucher/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Điều hướng thông báo/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Sự cố vận đơn GHN/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Thưởng KPI Seller/i })).toBeInTheDocument();
 
     // Verify NO "Về sàn mua sắm" link exists
     expect(screen.queryByText(/Về sàn mua sắm/i)).toBeNull();

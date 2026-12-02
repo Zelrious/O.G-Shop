@@ -156,6 +156,57 @@ public class OrderManagementService {
     }
 
     @Transactional(readOnly = true)
+    public OrderManagementDtos.SellerDashboardSummaryResponse getSellerDashboardSummary(Long sellerId) {
+        List<String> escrowStatuses = List.of(
+                OrderEntity.STATUS_PAID_HELD,
+                OrderEntity.STATUS_SELLER_CONFIRMED,
+                OrderEntity.STATUS_SHIPPED,
+                OrderEntity.STATUS_DELIVERED,
+                OrderEntity.STATUS_DISPUTED
+        );
+        List<String> toPackStatuses = List.of(
+                OrderEntity.STATUS_PAID_HELD,
+                OrderEntity.STATUS_SELLER_CONFIRMED
+        );
+        BigDecimal escrowHeldAmount = orderRepository.sumSellerProceedsBySellerIdAndStatusIn(sellerId, escrowStatuses);
+        if (escrowHeldAmount == null) {
+            escrowHeldAmount = BigDecimal.ZERO;
+        }
+        BigDecimal disputedAmount = orderRepository.sumSellerProceedsBySellerIdAndStatusIn(
+                sellerId, List.of(OrderEntity.STATUS_DISPUTED)
+        );
+        if (disputedAmount == null) {
+            disputedAmount = BigDecimal.ZERO;
+        }
+        long ordersToPackCount = orderRepository.countBySellerIdAndStatusIn(sellerId, toPackStatuses);
+        long shippingOrdersCount = orderRepository.countBySellerIdAndStatusIn(
+                sellerId, List.of(OrderEntity.STATUS_SHIPPED)
+        );
+        long completedOrdersCount = orderRepository.countBySellerIdAndStatusIn(
+                sellerId, List.of(OrderEntity.STATUS_COMPLETED)
+        );
+        long disputedOrdersCount = orderRepository.countBySellerIdAndStatusIn(
+                sellerId, List.of(OrderEntity.STATUS_DISPUTED)
+        );
+        Page<OrderEntity> recentPage = orderRepository.findBySellerIdAndStatusInOrderByCreatedAtDescIdDesc(
+                sellerId, toPackStatuses, PageRequest.of(0, 5)
+        );
+        List<OrderManagementDtos.OrderSummaryResponse> recentOrdersToShip = recentPage == null
+                ? List.of()
+                : recentPage.getContent().stream().map(order -> mapToSummary(order, false)).toList();
+
+        return new OrderManagementDtos.SellerDashboardSummaryResponse(
+                escrowHeldAmount,
+                disputedAmount,
+                ordersToPackCount,
+                shippingOrdersCount,
+                completedOrdersCount,
+                disputedOrdersCount,
+                recentOrdersToShip
+        );
+    }
+
+    @Transactional(readOnly = true)
     public OrderManagementDtos.OrderDetailResponse getSellerOrderDetail(Long sellerId, Long orderId) {
         OrderEntity order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new NoSuchElementException("Không tìm thấy đơn hàng #" + orderId));

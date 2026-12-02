@@ -1,5 +1,9 @@
 # Catalog Module
 
+## Ẩn Sản Phẩm 2 Chiều Khi Có Quan Hệ Chặn Mức `PURCHASE`/`ALL` — TASK-0128 / 2026-12-01
+
+- `CatalogService.searchProductsMulti` và `CatalogService.getProductDetail` tự động ẩn sản phẩm 2 chiều thông qua `NegotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(viewerId)` (`V71`): nếu A chặn B ở mức `PURCHASE`/`ALL` thì A không thấy sản phẩm của B và (kể cả khi A sau này đăng bán) B cũng không thấy hoặc truy cập được sản phẩm của A (`404 ProductNotFoundException`).
+
 ## Hiển thị Giá Offer đã Chấp thuận trên Mall — TASK-0099 / 2026-10-20
 
 - `CatalogDtos`: Bổ sung `agreedPrice` và `acceptedOfferId` vào `ProductSummaryResponse` và `ProductDetailResponse`.

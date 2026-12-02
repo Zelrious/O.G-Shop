@@ -1,10 +1,28 @@
 # Project Backlog
 
-## TASK-0128 — Kế Hoạch Dự Tính: Chặn 2 Chiều (User ↔ User) Tách Biệt Với Tố Cáo / PLANNED
+## TASK-0130 — Gói 1 (Đợt 1B): Chuyển 5 Màn Hình Admin Còn Lại Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) / VERIFIED
 
-- [ ] **Database (`V60`)**: Mở rộng `public.seller_buyer_blocks` (hoặc chuyển ngữ nghĩa `blocker_id`/`blocked_id` giữ tương thích ngược) cho phép mọi tài khoản `BUYER`/`SELLER` chặn lẫn nhau (không khóa cứng vai trò người bán), cập nhật các guard triggers (`og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`) kiểm tra cả 2 chiều `(a,b)` và `(b,a)`.
-- [ ] **Backend (`communication` + `catalog`)**: Mở quyền quản lý danh sách chặn cho cả `BUYER` và `SELLER`; khi A chặn B ở mức `PURCHASE`/`ALL`, tự động ẩn sản phẩm 2 chiều giữa A và B (kể cả khi A sau này đăng bài bán hàng thì B cũng không thấy và không mua được), vẫn bảo toàn lịch sử & nghĩa vụ đơn cũ.
-- [ ] **Frontend**: Mở trang quản lý danh sách chặn (`/blocked`, giữ alias `/seller/blocked`) và nút **Chặn / Đổi mức chặn / Bỏ chặn** trong khung chat cho cả Người mua lẫn Người bán, tách bạch hoàn toàn với nút **Báo cáo** gửi KTV.
+- [x] `AdminKtvAccountsPage` (`UC66`): quản lý danh sách/tạo/sửa/khóa/mở/đặt lại mật khẩu KTV qua `/api/v1/admin/ktv-accounts/**` (tăng `credential_version` + thu hồi `refresh_sessions` + ghi `audit_logs`), gỡ 100% `useManagementStore`.
+- [x] `AdminAuditLogsPage` (`UC77`): tra cứu & xuất CSV nhật ký thao tác hệ thống thật từ `/api/v1/admin/audit-logs/**` (che khóa nhạy cảm `BR-UC77-03`, chống CSV Formula Injection).
+- [x] `AdminSystemFeesPage` (`UC72` + `UC50`): đọc/lập lịch chính sách phí đăng bán (`listing_fee_policies`, tuân thủ `og_guard_fee_policy()` `V16`) & phí giao dịch (`system_fee_policies`) qua `/api/v1/admin/system-fees/**`, ghi `audit_logs` & phát thông báo `UC50_FEE_POLICY_UPDATED`.
+- [x] `AdminBroadcastsPage` (`UC57`/`UC58`), `AdminEmergencyAlertsPage` (`UC52`) & `AdminLayoutShell`: phát thông báo diện rộng idempotent (`/api/v1/admin/broadcasts/**`), theo dõi & xử lý cảnh báo đối soát thanh toán + hộp thư Admin (`/api/v1/admin/alerts/**`), chuyển badge chưa đọc `AdminLayoutShell` sang `notificationApi.list(0, 1)`.
+- [x] **Kiểm thử**: Backend 6 suite mới **18/18 PASS**, full offline `mvnw verify -o` (`1640 run / 0 fail / 0 error / 461 skipped`, `BUILD SUCCESS`), Frontend `lint`/`typecheck`/`vitest` (`71/71` active files, `349/349` tests PASS)/`build` PASS.
+
+## TASK-0129 — Gói 1 (Đợt 1A): Dữ Liệu Thật Cho Seller Dashboard, Khiếu Nại eKYC & Giao Diện Thưởng KPI Seller (Row 63) / VERIFIED
+
+- [x] **Backend (`commerce`)**: `GET /api/v1/commerce/seller/dashboard-summary` (`OrderController` / `OrderManagementService` / `OrderRepository`). *(KTV Escrow Monitor `UC71` dùng bản đã merge ở PR #34–#35 trên `main`).*
+- [x] **Frontend Seller & eKYC**: `SellerDashboardPage.tsx` (dữ liệu thật, bỏ toàn bộ số hardcode & `#OG-ORD-8821`) và `SellerVerificationPage.tsx` (gỡ `useManagementStore`, nộp khiếu nại từ chối eKYC qua `POST /api/v1/trustsafety/system-issues`).
+- [x] **Frontend KTV/Admin**: `SellerKpiRewardsPage.tsx` + `sellerKpiApi.ts` gắn tại `/ktv/seller-kpi` và `/admin/seller-kpi` cùng sidebar `KtvLayoutShell` / `AdminLayoutShell`.
+- [x] **Kiểm thử**: Xác minh hồi quy toàn bộ Backend + Frontend sau khi rebase lên `origin/main` (`4a2dae2`).
+
+## TASK-0128 — Triển Khai Chặn 2 Chiều (User ↔ User) Tách Biệt Với Tố Cáo (Flyway `V71`) / IMPLEMENTED (Chờ PostgreSQL CI cho `V71`)
+
+- [x] **Database (`V71__bidirectional_user_blocks.sql`)**: giữ bảng `public.seller_buyer_blocks` (`(seller_id, buyer_id)` tương thích `og_compat`/`og70_*`), mở rộng ngữ nghĩa 2 chiều cho mọi tài khoản `BUYER`/`SELLER` (cấm `KTV`/`ADMIN` và tự chặn), thêm partial index `idx_seller_buyer_blocks_buyer_active`, cập nhật 5 hàm trigger/guard (`og31_guard_block`, `og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`, `og_guard_new_transaction` & `og70_row_inventory_reservations_og_guard_new_transaction`) kiểm tra cả 2 chiều theo đúng `block_scope`.
+- [x] **Backend (`identity`, `communication`, `catalog`, `commerce`, `platform`)**: mở quyền quản lý danh sách chặn cho cả `BUYER` và `SELLER`; khi A chặn B ở mức `PURCHASE`/`ALL`, tự động ẩn sản phẩm 2 chiều trên Marketplace, Chi tiết SP và Hồ sơ Người bán công khai (`404`), chặn offer & checkout (kể cả khi A sau này đăng bài bán hàng), vẫn bảo toàn lịch sử & nghĩa vụ đơn cũ.
+- [x] **Frontend**: mở trang `/blocked` (giữ alias `/seller/blocked`) và nút **Chặn / Đổi mức chặn / Bỏ chặn** trong khung chat cho cả Người mua lẫn Người bán (phân biệt `blockedByMe` vs `blockedByPeer`), tách bạch hoàn toàn với nút **Báo cáo** gửi KTV; cập nhật `publicSellerApi.ts` dùng `authApi.authorizedFetch`.
+- [x] **Tài liệu cập nhật yêu cầu**: [UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md](../requirements/UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md), `CHANGELOG_UC_ALIGNMENT.md`, `REQUIREMENTS_INDEX.md`, `CHAT_OFFER_API.md`.
+- [x] **Kiểm thử unit/offline & Frontend**: Backend trọng tâm `30/30 PASS`, full offline `1615 run / 0 fail / 0 error / 461 skipped`, Frontend `lint`/`typecheck`/`vitest` (`63/63` active files, `339/339` tests PASS)/`build` PASS.
+- [ ] **Kiểm thử PostgreSQL thật (`V71`)**: chạy `BidirectionalUserBlockPostgresTest` trên PostgreSQL 17 biệt lập (`OGSHOP_TEST_DB_URL`, `OGSHOP_TEST_DB_ISOLATED=true`, `OGSHOP_TEST_ENABLE_FLYWAY=true`) hoặc qua Backend CI sau khi push PR.
 
 ## TASK-0127 — Mở Rộng UC10: Chặn Người Mua Theo Mức (Tin Nhắn / Mua Hàng / Cả Hai) / COMPLETED
 

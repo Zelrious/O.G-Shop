@@ -1,21 +1,34 @@
 import { useConsoleHover } from './useConsoleHover';
 import { NotificationBell } from '../../features/notifications/NotificationBell';
+import { notificationApi } from '../../features/notifications/notificationApi';
 import { ThemeSwitch } from './ThemeSwitch';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../features/auth';
 import { ConsoleIcons } from './ConsoleIcons';
 import { ConfirmDialog } from '../components';
-import { useManagementStore } from '../../features/management/useManagementStore';
 
 export const AdminLayoutShell: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const { unreadAlertsCount } = useManagementStore();
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState(0);
   const { isHovered, onMouseEnter, onMouseLeave } = useConsoleHover();
   const [isFocused, setIsFocused] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    notificationApi
+      .list(0, 1)
+      .then((res) => {
+        if (active) setUnreadAlertsCount(res.unreadCount || 0);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const isExpanded = isPinned || isHovered || isFocused;
 
@@ -279,6 +292,18 @@ export const AdminLayoutShell: React.FC = () => {
           >
             <ConsoleIcons.ShieldCheck size={19} />
             <span className="og-admin-sidebar__label" style={{ flex: 1 }}>Hồ sơ leo thang SLA</span>
+          </NavLink>
+
+          {/* 10. Xét thưởng KPI Seller hàng tháng */}
+          <NavLink
+            to="/admin/seller-kpi"
+            title="Thưởng KPI Seller"
+            className={({ isActive }) =>
+              `og-admin-sidebar__item ${isActive ? 'og-admin-sidebar__item--active' : ''}`
+            }
+          >
+            <ConsoleIcons.TrendingUp size={19} />
+            <span className="og-admin-sidebar__label" style={{ flex: 1 }}>Thưởng KPI Seller</span>
           </NavLink>
         </nav>
 

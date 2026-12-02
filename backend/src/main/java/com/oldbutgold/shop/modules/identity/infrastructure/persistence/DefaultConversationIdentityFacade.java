@@ -25,6 +25,6 @@ public class DefaultConversationIdentityFacade implements ConversationIdentityFa
     public void requireChat(long id) {customer(id);access.requireAllowed(id,"CHAT");}
     public boolean chatAllowed(long id) {return !access.restricted(id,"CHAT");}
     public void requireNewConversation(long buyer,long seller) {access.requireAllowed(buyer,"NEW_TRANSACTIONS");access.requireAllowed(seller,"NEW_TRANSACTIONS");}
-    public void requireBlockManager(long seller) {if(!customer(seller).seller())throw new AccessDeniedException("Chỉ người bán quản lý danh sách chặn.");access.requireAllowed(seller,"NEW_TRANSACTIONS");}
+    public void requireBlockManager(long actor) {customer(actor);access.requireAllowed(actor,"NEW_TRANSACTIONS");}
     public void requireTrade(long buyer,long seller,boolean ekyc) {customer(buyer);if(!customer(seller).seller())throw new AccessDeniedException("Đối tác không có quyền bán.");commerce.requirePurchaseAllowed(buyer,seller,ekyc);if(ekyc&&!commerce.isUserVerified(buyer))throw new RegistrationException("BUYER_EKYC_REQUIRED","Sản phẩm yêu cầu người mua xác thực eKYC.",403);}
 }

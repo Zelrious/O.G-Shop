@@ -47,6 +47,7 @@ import {
   KtvComplaintsPage,
   KtvVouchersPage,
   KtvChatModerationPage,
+  SellerKpiRewardsPage,
   AdminDashboardPage,
   AdminKtvAccountsPage,
   AdminEmergencyAlertsPage,
@@ -103,6 +104,7 @@ export function App() {
                     <Route path="/system-complaints" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><SystemComplaintsPage /></ProtectedRoute>} />
                     <Route path="/account/status" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><AccountStatusPage /></ProtectedRoute>} />
                     <Route path="/messages" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><MessagesPage /></ProtectedRoute>} />
+                    <Route path="/blocked" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><BlockedBuyersPage /></ProtectedRoute>} />
                     <Route path="/" element={<HomePage />} />
                     <Route path="/marketplace" element={<MarketplacePage />} />
                     <Route path="/vouchers" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><VouchersPage /></ProtectedRoute>} />
@@ -233,6 +235,7 @@ export function App() {
                   <Route path="/ktv/complaints/:caseId" element={<KtvComplaintsPage />} />
                   <Route path="/ktv/vouchers" element={<KtvVouchersPage />} />
                   <Route path="/ktv/chat-moderation" element={<KtvChatModerationPage />} />
+                  <Route path="/ktv/seller-kpi" element={<SellerKpiRewardsPage />} />
                 </Route>
 
                 {/* 5. Admin (Quản Trị Viên) Console Layout Shell */}
@@ -254,6 +257,7 @@ export function App() {
                   <Route path="/admin/broadcasts" element={<AdminBroadcastsPage />} />
                   <Route path="/admin/fulfillment-incidents" element={<AdminFulfillmentIncidentsPage />} />
                   <Route path="/admin/escalated-cases" element={<AdminEscalatedCasesPage />} />
+                  <Route path="/admin/seller-kpi" element={<SellerKpiRewardsPage />} />
                 </Route>
 
                 {/* 404 Fallback */}

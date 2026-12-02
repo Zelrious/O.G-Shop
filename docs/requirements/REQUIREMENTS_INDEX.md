@@ -1,6 +1,7 @@
 # Requirements Index
 
-- [Nhật ký đối chiếu và điều chỉnh Use Case sau TASK-0113](use-cases-83/CHANGELOG_UC_ALIGNMENT.md) — Ghi nhận các điểm điều chỉnh giữa code thực tế và đặc tả UC (UC08 quét liên tục 2s, UC02/UC06 Onboarding Người bán, UC05 đổi SĐT).
+- [Nhật ký đối chiếu và điều chỉnh Use Case (UC Alignment Log)](use-cases-83/CHANGELOG_UC_ALIGNMENT.md) — Ghi nhận các điểm điều chỉnh giữa code thực tế và đặc tả UC (UC08, UC02/UC06, UC05, UC10, UC18/UC56/UC74, hệ sinh thái UC83).
+- [Cập nhật yêu cầu UC10 — Chặn 2 chiều User ↔ User theo 3 mức tách biệt Tố cáo (TASK-0128 / V71)](UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md) — Bản đặc tả chuẩn hóa, bảng đối chiếu trước–sau và hướng dẫn cập nhật Báo cáo Đồ án.
 
 Đây là danh mục requirement sống của dự án và có thể được cập nhật liên tục. Tài liệu trong `reference/requirements/` chỉ là nguồn tham khảo trừ khi `reference/SOURCE_REGISTER.md` đánh dấu rõ là `APPROVED`; thay đổi requirement phải cập nhật traceability, module liên quan và kế hoạch kiểm thử trước khi triển khai.
 

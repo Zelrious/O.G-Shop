@@ -6,3 +6,4 @@ export * from './KtvKycPage';
 export * from './KtvComplaintsPage';
 export * from './KtvVouchersPage';
 export * from './KtvChatModerationPage';
+export * from './SellerKpiRewardsPage';

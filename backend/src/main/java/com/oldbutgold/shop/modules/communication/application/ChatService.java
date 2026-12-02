@@ -35,7 +35,7 @@ public class ChatService {
             throw problem(403, "CHAT_RESTRICTED", "Tài khoản của bạn đang bị tạm ngưng quyền gửi tin nhắn do vi phạm chính sách kiểm duyệt.");
         }
         if(!"ACTIVE".equals(c.status()))throw problem(409,"CONVERSATION_CLOSED","Hội thoại chỉ có thể xem lịch sử.");
-        if(repository.blockedForChat(c.buyer(),c.seller())&&!commerce.openObligations(c.buyer(),c.seller(),c.product()))throw problem(403,"SELLER_BUYER_BLOCKED","Người bán đã chặn tin nhắn mới. Hồ sơ và nghĩa vụ cũ vẫn được giữ.");
+        if(repository.blockedForChat(c.buyer(),c.seller())&&!commerce.openObligations(c.buyer(),c.seller(),c.product()))throw problem(403,"SELLER_BUYER_BLOCKED","Không thể gửi tin nhắn mới do có quan hệ chặn giữa hai tài khoản. Hồ sơ và nghĩa vụ cũ vẫn được giữ.");
     }
     public void requireNegotiation(Thread c,Product p){
         identity.requireChat(c.buyer());identity.requireChat(c.seller());
@@ -46,7 +46,7 @@ public class ChatService {
     public void requirePurchase(Thread c,Product p){
         identity.requireTrade(c.buyer(),c.seller(),p.requiresEkyc());
         if(p.deleted()||!"ACTIVE".equals(p.status())||p.available()<1)throw problem(409,"PRODUCT_UNAVAILABLE","Sản phẩm không còn đủ điều kiện mua hoặc thương lượng. Bạn vẫn xem được lịch sử chat.");
-        if(repository.blockedForPurchase(c.buyer(),c.seller()))throw problem(403,"SELLER_BUYER_BLOCKED","Người bán đã chặn mua hàng và thương lượng mới với tài khoản này.");
+        if(repository.blockedForPurchase(c.buyer(),c.seller()))throw problem(403,"SELLER_BUYER_BLOCKED","Không thể mua hàng hoặc thương lượng mới do có quan hệ chặn giữa hai tài khoản.");
     }
     @Transactional(readOnly=true) public Conversations list(long actor,String query,int page,int size){
         identity.customer(actor);String q=query==null?"":query.strip();if(q.length()>100)throw problem(400,"CHAT_QUERY_INVALID","Từ khóa tối đa100 ký tự.");
@@ -64,7 +64,7 @@ public class ChatService {
         else {
             identity.requireChat(actor);
             if(order==null){identity.requireNewConversation(buyer,seller);p=product(p.id(),true);if(p.deleted()||!"ACTIVE".equals(p.status())||p.available()<1)throw problem(409,"PRODUCT_UNAVAILABLE","Tin không còn mở bán; hãy mở chat từ đơn cũ nếu có.");}
-            if(repository.blockedForChat(buyer,seller)&&(order==null||!commerce.openObligations(buyer,seller,p.id())))throw problem(403,"SELLER_BUYER_BLOCKED","Người bán đã chặn tin nhắn mới.");
+            if(repository.blockedForChat(buyer,seller)&&(order==null||!commerce.openObligations(buyer,seller,p.id())))throw problem(403,"SELLER_BUYER_BLOCKED","Không thể bắt đầu cuộc trò chuyện mới do có quan hệ chặn giữa hai tài khoản.");
             id=repository.create(buyer,seller,p.id(),p.title(),p.price(),p.thumbnail(),clock.instant());
         }
         if(order!=null){owned(actor,id,true);repository.linkOrder(id,order.id());}
@@ -87,7 +87,15 @@ public class ChatService {
         return new Detail(summary(actor,c),p,new Messages(chronological,next),history,repository.peerRead(id,actor),send,trade&&!offers.pending(id),why,repository.quota(id,actor),clock.instant());
     }
     private Offer effective(Offer o){if("PENDING".equals(o.status())&&o.expiresAt()!=null&&!o.expiresAt().isAfter(clock.instant()))return new Offer(o.id(),o.conversationId(),o.proposerId(),o.parentId(),o.price(),"EXPIRED",o.createdAt(),o.expiresAt(),o.respondedAt(),o.respondedBy(),o.version(),o.productVersion(),o.orderId(),o.buyerFee(),o.sellerFee());return o;}
-    public Conversation summary(long actor,Thread c){long peer=actor==c.buyer()?c.seller():c.buyer();String name=identity.displayName(peer);return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id()),repository.unread(actor,c.id()),repository.blocked(c.buyer(),c.seller()));}
+    public Conversation summary(long actor,Thread c){
+        long peer=actor==c.buyer()?c.seller():c.buyer();
+        String name=identity.displayName(peer);
+        Optional<String> myScope=repository.ownBlockScope(actor,peer);
+        Optional<String> peerScope=repository.ownBlockScope(peer,actor);
+        boolean blockedByMe=myScope.isPresent();
+        boolean blockedByPeer=peerScope.isPresent();
+        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id()),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
+    }
     @Transactional public Message send(long actor,long id,Send request){
         Thread initial=owned(actor,id,false);lockParties(initial);Thread c=owned(actor,id,true);
         String text=request.text()==null?"":request.text().strip();if(text.isEmpty()||text.length()>2000)throw problem(400,"CHAT_TEXT_INVALID","Nội dung từ1 đến2000 ký tự.");
@@ -171,8 +179,25 @@ public class ChatService {
         notices.enqueue("chat-message:"+message,c.id(),List.of(new PlatformNotificationFacade.Notice(peer,type,title,body,PlatformNotificationFacade.Destination.CONVERSATION,c.id(),message)));
     }
     @Transactional public void read(long actor,long id,long message){owned(actor,id,true);repository.read(id,actor,message);}
-    @Transactional(readOnly=true) public List<Block> blocks(long actor){if(!identity.customer(actor).seller())throw problem(403,"SELLER_REQUIRED","Chỉ người bán có danh sách chặn.");return repository.blocks(actor);}
-    @Transactional(readOnly=true) public List<Map<String,Object>> searchBuyers(long actor,String query){if(!identity.customer(actor).seller())throw problem(403,"SELLER_REQUIRED","Chỉ người bán tìm người mua để quản lý chặn.");String q=query==null?"":query.strip();if(q.length()<2)return List.of();if(q.length()>100)throw problem(400,"CHAT_QUERY_INVALID","Từ khóa quá dài.");return repository.searchBuyers(actor,q);}
-    @Transactional public List<Block> block(long actor,BlockInput request){identity.requireBlockManager(actor);if(actor==request.buyerId()||!identity.customer(request.buyerId()).buyer())throw problem(400,"BLOCK_TARGET_INVALID","Người mua cần chặn không hợp lệ.");identity.lockPair(request.buyerId(),actor);String reason=request.reason()==null?null:request.reason().strip();String scope=request.blockScope()==null?"ALL":request.blockScope().name();boolean before=repository.blocked(request.buyerId(),actor);var existing=repository.blocks(actor).stream().filter(b->b.buyerId()==request.buyerId()).findFirst();String oldReason=existing.map(b->Objects.toString(b.reason(),"")).orElse("");String oldScope=existing.map(b->Objects.toString(b.blockScope(),"ALL")).orElse("ALL");if(before!=request.blocked()||request.blocked()&&(!Objects.equals(oldReason,Objects.toString(reason,""))||!Objects.equals(oldScope,scope))){repository.block(actor,request.buyerId(),reason,request.blocked(),scope);audit.blockChanged(actor,request.buyerId(),before,request.blocked(),reason);}return repository.blocks(actor);}
+    @Transactional(readOnly=true) public List<Block> blocks(long actor){identity.customer(actor);return repository.blocks(actor);}
+    @Transactional(readOnly=true) public List<Map<String,Object>> searchBuyers(long actor,String query){identity.customer(actor);String q=query==null?"":query.strip();if(q.length()<2)return List.of();if(q.length()>100)throw problem(400,"CHAT_QUERY_INVALID","Từ khóa quá dài.");return repository.searchBuyers(actor,q);}
+    @Transactional public List<Block> block(long actor,BlockInput request){
+        identity.requireBlockManager(actor);
+        long targetId=request.buyerId();
+        if(actor==targetId)throw problem(400,"BLOCK_TARGET_INVALID","Không thể tự chặn tài khoản của chính mình.");
+        try{identity.customer(targetId);}catch(AccessDeniedException ex){throw problem(400,"BLOCK_TARGET_INVALID","Tài khoản cần chặn không hợp lệ.");}
+        identity.lockPair(actor,targetId);
+        String reason=request.reason()==null?null:request.reason().strip();
+        String scope=request.blockScope()==null?"ALL":request.blockScope().name();
+        var existing=repository.blocks(actor).stream().filter(b->b.buyerId()==targetId).findFirst();
+        boolean before=existing.isPresent()||repository.ownBlockScope(actor,targetId).isPresent();
+        String oldReason=existing.map(b->Objects.toString(b.reason(),"")).orElse("");
+        String oldScope=existing.map(b->Objects.toString(b.blockScope(),"ALL")).orElse("ALL");
+        if(before!=request.blocked()||(request.blocked()&&(!Objects.equals(oldReason,Objects.toString(reason,""))||!Objects.equals(oldScope,scope)))){
+            repository.block(actor,targetId,reason,request.blocked(),scope);
+            audit.blockChanged(actor,targetId,before,request.blocked(),reason);
+        }
+        return repository.blocks(actor);
+    }
     public static CommunicationException problem(int status,String code,String message){return new CommunicationException(status,code,message);}
 }
