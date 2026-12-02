@@ -193,4 +193,33 @@ describe('KtvDisputesPage Component', () => {
     const arbitrateMenuItem = screen.getByRole('menuitem', { name: /Đối soát & Phán quyết/ });
     expect(arbitrateMenuItem).toHaveStyle({ textAlign: 'left', justifyContent: 'flex-start' });
   });
+
+  it('keeps list empty when server returns no disputes instead of falling back to mock store', async () => {
+    vi.mocked(disputeApi.getDisputes).mockResolvedValue({
+      items: [],
+      page: 0,
+      size: 50,
+      totalElements: 0,
+      totalPages: 0,
+    });
+
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
+
+    await waitFor(() => {
+      const allTab = screen.getByRole('button', { name: /Tất cả/ });
+      expect(allTab).toHaveTextContent('0');
+      expect(screen.queryByText('ORD-1001')).toBeNull();
+    });
+  });
+
+  it('shows explicit load error with retry button when API fails instead of displaying mock disputes', async () => {
+    vi.mocked(disputeApi.getDisputes).mockRejectedValue(new Error('Máy chủ tranh chấp tạm gián đoạn'));
+
+    render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Máy chủ tranh chấp tạm gián đoạn');
+      expect(screen.getByRole('button', { name: 'Thử lại' })).toBeInTheDocument();
+    });
+  });
 });

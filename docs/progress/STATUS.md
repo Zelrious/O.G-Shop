@@ -1,5 +1,15 @@
 # Project Status
 
+## Gói K1: Gỡ 100% `useManagementStore` Khỏi 3 File KTV Cuối Cùng (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`) — TASK-0131 / 2026-12-02
+
+- **Mục tiêu**:
+  - Loại bỏ hoàn toàn 3 tham chiếu `useManagementStore` cuối cùng còn sót lại ở phía KTV Console (`0` thay đổi Backend/DB).
+  - `KtvLayoutShell.tsx`: tải 4 badge hàng đợi thật qua `Promise.allSettled` (`chatModerationApi.getStats`, `ekycKtvApi.getQueue(0, 1)`, `disputeApi.getDisputes`, `returnCaseApi.getKtvWorkQueue` khử trùng `caseId`, `returnCaseApi.getKtvSystemIssues`), giữ an toàn cho vai trò `ADMIN` khi mở shell KTV.
+  - `KtvDisputesPage.tsx` & `KtvKycPage.tsx`: gỡ toàn bộ fallback dữ liệu giả (`mockDisputes`, `mockKycList`, `mockResolveDispute`, `mockApprove`, `mockReject`), hiển thị `EmptyState` khi rỗng và thông báo lỗi `Alert type="danger"` kèm nút tải lại khi API thất bại.
+- **Kiểm thử**:
+  - `git grep useManagementStore frontend/src`: 0 tham chiếu trong toàn bộ `pages/`, `shared/layout/` và `features/` (chỉ còn file định nghĩa `useManagementStore.ts`).
+  - Frontend: `eslint --max-warnings=0` (0 lỗi/0 cảnh báo), `tsc -b --pretty false` (0 lỗi), 3 file test trọng tâm (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`: **13/13 PASS**), full Vitest `--maxWorkers=2` (**71/71 file active — 360/360 tests PASS**, `2` file `.live.test.tsx` / `5` live tests skipped), `vite build` PASS (`542ms`, bundle giảm `~28 kB` xuống `1,684.46 kB`).
+
 ## Gói 1 (Đợt 1B): Chuyển Toàn Bộ 5 Màn Hình Admin Console & `AdminLayoutShell` Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) — TASK-0130 / 2026-12-02
 
 - **Mục tiêu**:

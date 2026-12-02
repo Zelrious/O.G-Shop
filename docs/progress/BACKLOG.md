@@ -1,5 +1,11 @@
 # Project Backlog
 
+## TASK-0131 — Gói K1: Gỡ 100% `useManagementStore` Khỏi 3 File KTV Cuối Cùng (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`) / VERIFIED
+
+- [x] `KtvLayoutShell.tsx`: nối 4 badge đếm hàng đợi KTV thật từ API (`chatModerationApi`, `ekycKtvApi`, `disputeApi`, `returnCaseApi`) qua `Promise.allSettled`, gỡ `useManagementStore`.
+- [x] `KtvDisputesPage.tsx` & `KtvKycPage.tsx`: gỡ hoàn toàn `useManagementStore` và fallback dữ liệu giả, hiển thị `EmptyState` thật khi rỗng và thông báo lỗi kèm nút thử lại khi API lỗi.
+- [x] **Kiểm thử**: `git grep useManagementStore` = 0 tham chiếu màn hình/layout; Frontend `eslint` (0 lỗi/0 cảnh báo), `tsc -b` (0 lỗi), 3 test trọng tâm (`13/13` PASS), full Vitest `--maxWorkers=2` (`71/71` active files, `360/360` tests PASS), `vite build` PASS (`542ms`).
+
 ## TASK-0130 — Gói 1 (Đợt 1B): Chuyển 5 Màn Hình Admin Còn Lại Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) / VERIFIED
 
 - [x] `AdminKtvAccountsPage` (`UC66`): quản lý danh sách/tạo/sửa/khóa/mở/đặt lại mật khẩu KTV qua `/api/v1/admin/ktv-accounts/**` (tăng `credential_version` + thu hồi `refresh_sessions` + ghi `audit_logs`), gỡ 100% `useManagementStore`.
