@@ -68,9 +68,11 @@ public class AuthFlowService {
     }
     public Result verify(UUID id,String code,String purpose) {
         Challenge initial=challenge(id,purpose,false);
+        rejectUc09Challenge(initial);
         Attempt attempt=tx.execute(s->{
             flows.lock("email:"+initial.email());
             Challenge c=challenge(id,purpose,true);
+            rejectUc09Challenge(c);
             requireOpen(c);
             if(c.attempts()>=c.maxAttempts()) return new Attempt(null,error("OTP_ATTEMPTS_EXHAUSTED","Đã hết lượt nhập mã. Hãy gửi mã mới.",429));
             boolean matches=MessageDigest.isEqual(otp.digest(id,code).getBytes(StandardCharsets.UTF_8),c.digest().getBytes(StandardCharsets.UTF_8));
@@ -144,6 +146,7 @@ public class AuthFlowService {
 
     public void verifySecuritySetting(UUID challengeId, String code, long userId) {
         Challenge initial = challenge(challengeId, "SECURITY_SETTING", false);
+        rejectUc09Challenge(initial);
         verifyOtpChallenge(challengeId, code, userId, initial);
     }
 
@@ -154,6 +157,7 @@ public class AuthFlowService {
         } catch (Exception e) {
             initial = challenge(challengeId, "SECURITY_SETTING", false);
         }
+        rejectUc09Challenge(initial);
         verifyOtpChallenge(challengeId, code, userId, initial);
     }
 
@@ -163,9 +167,11 @@ public class AuthFlowService {
     }
 
     private void verifyOtpChallenge(UUID challengeId, String code, long userId, Challenge initial) {
+        rejectUc09Challenge(initial);
         tx.executeWithoutResult(s -> {
             flows.lock("email:" + initial.email());
             Challenge c = challenge(challengeId, initial.purpose(), true);
+            rejectUc09Challenge(c);
             requireOpen(c);
             if (c.attempts() >= c.maxAttempts()) {
                 throw error("OTP_ATTEMPTS_EXHAUSTED", "Đã hết lượt nhập mã. Hãy gửi mã mới.", 429);
@@ -184,11 +190,13 @@ public class AuthFlowService {
 
     public Pending resend(UUID id, String requester) {
         Challenge initial = challenge(id, null, false);
+        rejectUc09Challenge(initial);
         requireOtpPurpose(initial.purpose());
         return tx.execute(s -> {
             flows.lock("requester:" + otp.requesterDigest(requester));
             flows.lock("email:" + initial.email());
             Challenge c = challenge(id, initial.purpose(), true);
+            rejectUc09Challenge(c);
             if (!"OPEN".equals(c.state()) || c.data() == null || c.data().verified()) throw unavailable();
             if (c.data().userId() != null) requireActive(boundUser(c));
             return issue(c.purpose(), c.email(), c.data(), requester);
@@ -196,6 +204,7 @@ public class AuthFlowService {
     }
     public void cancel(UUID id) {
         Challenge initial = challenge(id, null, false);
+        rejectUc09Challenge(initial);
         if (!"PASSWORD_RESET_COMPLETE".equals(initial.purpose())) requireOtpPurpose(initial.purpose());
         tx.executeWithoutResult(s -> {
             flows.lock("email:" + initial.email());
@@ -289,6 +298,13 @@ public class AuthFlowService {
     }
     private static void requireOtpPurpose(String p) {
         if(!Set.of("LOGIN_EMAIL_2FA","PASSWORD_RESET","GOOGLE_LINK","SECURITY_SETTING","CHANGE_PHONE").contains(p)) throw unavailable();
+    }
+    private static void rejectUc09Challenge(Challenge c) {
+        if (c == null) return;
+        if ((c.email() != null && c.email().startsWith(UC09_TWO_FACTOR_SUBJECT_PREFIX))
+                || (c.data() != null && c.data().securityAction() != null && !c.data().securityAction().isBlank())) {
+            throw unavailable();
+        }
     }
     private static Data data(UserEntity u,String subject) { return new Data(u.getId(),u.getCredentialVersion(),subject,u.getEmail(),null,false); }
     private static boolean customer(UserEntity u) {
