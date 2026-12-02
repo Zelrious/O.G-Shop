@@ -35,6 +35,8 @@ public class SmtpRegistrationEmail implements RegistrationEmailPort {
             case "LOGIN_EMAIL_2FA" -> "đăng nhập";
             case "GOOGLE_LINK" -> "liên kết Google";
             case "SECURITY_SETTING" -> "thay đổi thông tin bảo mật / tài khoản ngân hàng";
+            case "UC09_2FA_ENABLE" -> "bật xác thực hai lớp (2FA)";
+            case "UC09_2FA_DISABLE" -> "tắt xác thực hai lớp (2FA)";
             default -> "đăng ký";
         };
         message.setSubject("Mã xác thực " + action + " O.G Shop");

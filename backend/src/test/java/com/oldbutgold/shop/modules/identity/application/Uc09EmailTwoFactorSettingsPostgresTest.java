@@ -2,6 +2,7 @@ package com.oldbutgold.shop.modules.identity.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.oldbutgold.shop.modules.identity.api.TwoFactorSettingsDtos;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.AuthFlowRepository;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserEntity;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserRepository;
@@ -29,6 +30,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.sql.Timestamp;
@@ -40,6 +42,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,6 +56,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -121,7 +130,12 @@ class Uc09EmailTwoFactorSettingsPostgresTest {
     private AuthFlowService authFlowService;
 
     @Autowired
+    private TwoFactorSettingsService twoFactorSettingsService;
+
+    @MockitoSpyBean
     private AuthFlowRepository authFlowRepository;
+
+    private volatile BiConsumer<String, Boolean> lockHook;
 
     @Autowired
     private PasswordEncoder passwordEncoder;
@@ -148,10 +162,23 @@ class Uc09EmailTwoFactorSettingsPostgresTest {
     void setup() {
         clock.reset();
         capturedCodes.clear();
+        lockHook = null;
         doAnswer(inv -> {
             capturedCodes.put(inv.getArgument(0), inv.getArgument(1));
             return null;
         }).when(mail).sendAuthCode(anyString(), anyString(), any(), anyString());
+        doAnswer(inv -> {
+            String key = inv.getArgument(0);
+            BiConsumer<String, Boolean> hook = lockHook;
+            if (hook != null) {
+                hook.accept(key, false);
+            }
+            Object result = inv.callRealMethod();
+            if (hook != null) {
+                hook.accept(key, true);
+            }
+            return result;
+        }).when(authFlowRepository).lock(anyString());
         ktvReviewerId = createUser("uc09_reviewer_" + UUID.randomUUID() + "@example.test", "KTV");
     }
 
@@ -603,5 +630,323 @@ class Uc09EmailTwoFactorSettingsPostgresTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("FACE_AUTH_EXPIRED_OR_INVALID"));
         assertThat(authFlowRepository.twoFactor(userA)).isFalse();
+    }
+
+    @Test
+    @DisplayName("4. OTP Isolation: UC09 open & consumed OTPs rejected by phone/bank flows; phone/bank OTPs rejected by UC09; legitimate flows succeed")
+    void uc09Otp_isIsolatedFromPhoneAndBankFlows_openAndConsumed() throws Exception {
+        String email = "uc09_iso_" + UUID.randomUUID() + "@example.test";
+        long userId = createUser(email, "BUYER");
+        // Seed existing phone & bank account so changing either requires OTP/face verification
+        String origPhone = "090" + String.format("%07d", Math.abs(UUID.randomUUID().hashCode()) % 10_000_000);
+        String newPhone = "091" + String.format("%07d", Math.abs(UUID.randomUUID().hashCode()) % 10_000_000);
+        jdbc.update(
+                "UPDATE og_compat.users SET phone_number = ?, bank_name = 'Vietcombank', bank_account_number = '0011223344', bank_account_holder = 'BUYER ORIG' WHERE user_id = ?",
+                origPhone, userId);
+
+        UUID faceId = seedValidEkycAndFaceAuth(userId, clock.instant().plusSeconds(3600));
+        String token = bearerFor(userId);
+
+        // 4a. Issue Bank OTP, Phone OTP, and UC09 OTP simultaneously — none may collide or invalidate another!
+        String bankOtpRes = mockMvc.perform(post("/api/v1/profile/bank/otp-challenge")
+                        .header("Authorization", token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        UUID bankChallengeId = UUID.fromString(objectMapper.readTree(bankOtpRes).get("challengeId").asText());
+        String bankCode = capturedCodes.get(email);
+
+        String phoneOtpRes = mockMvc.perform(post("/api/v1/profile/phone/otp-challenge")
+                        .header("Authorization", token)
+                        .param("newPhone", newPhone))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        UUID phoneChallengeId = UUID.fromString(objectMapper.readTree(phoneOtpRes).get("challengeId").asText());
+        String phoneCode = capturedCodes.get(email);
+
+        String uc09OtpRes = mockMvc.perform(post("/api/v1/profile/security/2fa/otp")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetEnabled\":true,\"quickAuthResultId\":\"" + faceId + "\"}"))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        UUID uc09ChallengeId = UUID.fromString(objectMapper.readTree(uc09OtpRes).get("challengeId").asText());
+        String uc09Code = capturedCodes.get(email);
+
+        assertThat(challengeState(bankChallengeId)).isEqualTo("OPEN");
+        assertThat(challengeState(phoneChallengeId)).isEqualTo("OPEN");
+        assertThat(challengeState(uc09ChallengeId)).isEqualTo("OPEN");
+
+        // 4b. Generic auth resend/cancel must reject UC09 OTP without touching its OPEN state
+        mockMvc.perform(post("/api/v1/auth/challenge/resend")
+                        .header("Origin", "http://localhost:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"" + uc09ChallengeId + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OTP_UNAVAILABLE"));
+        mockMvc.perform(post("/api/v1/auth/challenge/cancel")
+                        .header("Origin", "http://localhost:5173")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"" + uc09ChallengeId + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OTP_UNAVAILABLE"));
+        assertThat(challengeState(uc09ChallengeId)).isEqualTo("OPEN");
+
+        // UC09 cancel must reject Bank & Phone OTPs without touching their OPEN states
+        mockMvc.perform(post("/api/v1/profile/security/2fa/cancel")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"" + bankChallengeId + "\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/v1/profile/security/2fa/cancel")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"" + phoneChallengeId + "\"}"))
+                .andExpect(status().isForbidden());
+        assertThat(challengeState(bankChallengeId)).isEqualTo("OPEN");
+        assertThat(challengeState(phoneChallengeId)).isEqualTo("OPEN");
+
+        // 4c. OPEN UC09 OTP rejected by Phone verify, AuthFlowService.verify(SECURITY_SETTING), Phone update, and Bank update
+        mockMvc.perform(post("/api/v1/profile/phone/verify")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"challengeId\":\"" + uc09ChallengeId + "\",\"code\":\"" + uc09Code + "\"}"))
+                .andExpect(status().isBadRequest());
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                        () -> authFlowService.verify(uc09ChallengeId, uc09Code, "SECURITY_SETTING"))
+                .isInstanceOf(RegistrationException.class)
+                .extracting(e -> ((RegistrationException) e).code())
+                .isEqualTo("OTP_UNAVAILABLE");
+        mockMvc.perform(put("/api/v1/profile")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Test BUYER\",\"phoneNumber\":\"" + newPhone
+                                + "\",\"challengeId\":\"" + uc09ChallengeId + "\",\"otpCode\":\"" + uc09Code + "\"}"))
+                .andExpect(status().is4xxClientError());
+        mockMvc.perform(put("/api/v1/profile/bank")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bankName\":\"Techcombank\",\"bankAccountNumber\":\"9988776655\",\"bankAccountHolder\":\"BUYER NEW\""
+                                + ",\"challengeId\":\"" + uc09ChallengeId + "\",\"otpCode\":\"" + uc09Code + "\"}"))
+                .andExpect(status().is4xxClientError());
+
+        // Verify untouched state after open-UC09 rejections
+        assertThat(authFlowRepository.twoFactor(userId)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT phone_number FROM og_compat.users WHERE user_id = ?", String.class, userId))
+                .isEqualTo(origPhone);
+        assertThat(jdbc.queryForObject("SELECT bank_account_number FROM og_compat.users WHERE user_id = ?", String.class, userId))
+                .isEqualTo("0011223344");
+        assertThat(challengeState(uc09ChallengeId)).isEqualTo("OPEN");
+
+        // 4d. Reverse direction: OPEN Bank OTP & Phone OTP rejected by UC09 confirm
+        mockMvc.perform(post("/api/v1/profile/security/2fa/confirm")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetEnabled\":true,\"quickAuthResultId\":\"" + faceId
+                                + "\",\"challengeId\":\"" + bankChallengeId + "\",\"code\":\"" + bankCode + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OTP_ACTION_MISMATCH"));
+        mockMvc.perform(post("/api/v1/profile/security/2fa/confirm")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetEnabled\":true,\"quickAuthResultId\":\"" + faceId
+                                + "\",\"challengeId\":\"" + phoneChallengeId + "\",\"code\":\"" + phoneCode + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OTP_UNAVAILABLE"));
+        assertThat(authFlowRepository.twoFactor(userId)).isFalse();
+        assertThat(challengeState(bankChallengeId)).isEqualTo("OPEN");
+        assertThat(challengeState(phoneChallengeId)).isEqualTo("OPEN");
+
+        // 4e. Consume UC09 OTP legitimately -> 2FA enabled & auth_data cleared
+        mockMvc.perform(post("/api/v1/profile/security/2fa/confirm")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetEnabled\":true,\"quickAuthResultId\":\"" + faceId
+                                + "\",\"challengeId\":\"" + uc09ChallengeId + "\",\"code\":\"" + uc09Code + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(true));
+        assertThat(challengeState(uc09ChallengeId)).isEqualTo("CONSUMED");
+        assertThat(jdbc.queryForObject("SELECT auth_data::text FROM public.auth_challenges WHERE challenge_id = ?", String.class, uc09ChallengeId))
+                .isNull();
+
+        // 4f. CONSUMED UC09 OTP must STILL be rejected by Phone update & Bank update (despite auth_data=NULL)
+        mockMvc.perform(put("/api/v1/profile")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Test BUYER\",\"phoneNumber\":\"" + newPhone
+                                + "\",\"challengeId\":\"" + uc09ChallengeId + "\"}"))
+                .andExpect(status().is4xxClientError());
+        mockMvc.perform(put("/api/v1/profile/bank")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bankName\":\"Techcombank\",\"bankAccountNumber\":\"9988776655\",\"bankAccountHolder\":\"BUYER NEW\""
+                                + ",\"challengeId\":\"" + uc09ChallengeId + "\"}"))
+                .andExpect(status().is4xxClientError());
+        assertThat(jdbc.queryForObject("SELECT phone_number FROM og_compat.users WHERE user_id = ?", String.class, userId))
+                .isEqualTo(origPhone);
+        assertThat(jdbc.queryForObject("SELECT bank_account_number FROM og_compat.users WHERE user_id = ?", String.class, userId))
+                .isEqualTo("0011223344");
+
+        // 4g. Positive regression: legitimate Phone OTP & Bank OTP still succeed on their own flows!
+        mockMvc.perform(put("/api/v1/profile")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"fullName\":\"Test BUYER\",\"phoneNumber\":\"" + newPhone
+                                + "\",\"challengeId\":\"" + phoneChallengeId + "\",\"otpCode\":\"" + phoneCode + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.phoneNumber").value(newPhone));
+        assertThat(challengeState(phoneChallengeId)).isEqualTo("CONSUMED");
+
+        mockMvc.perform(put("/api/v1/profile/bank")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"bankName\":\"Techcombank\",\"bankAccountNumber\":\"9988776655\",\"bankAccountHolder\":\"BUYER NEW\""
+                                + ",\"challengeId\":\"" + bankChallengeId + "\",\"otpCode\":\"" + bankCode + "\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.bankAccountNumberMasked").value("******6655"));
+        assertThat(jdbc.queryForObject("SELECT bank_account_number FROM og_compat.users WHERE user_id = ?", String.class, userId))
+                .isEqualTo("9988776655");
+        assertThat(challengeState(bankChallengeId)).isEqualTo("CONSUMED");
+
+        // Consumed Bank OTP also rejected if replayed in UC09 confirm
+        mockMvc.perform(post("/api/v1/profile/security/2fa/confirm")
+                        .header("Authorization", token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"targetEnabled\":false,\"quickAuthResultId\":\"" + faceId
+                                + "\",\"challengeId\":\"" + bankChallengeId + "\",\"code\":\"" + bankCode + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("OTP_UNAVAILABLE"));
+        assertThat(authFlowRepository.twoFactor(userId)).isTrue();
+    }
+
+    @Test
+    @DisplayName("5. Concurrency: overlapping UC09 confirmChange and password login serialize cleanly without deadlock (40P01)")
+    void concurrentUc09AndPasswordLogin_noDeadlock_andReflectsCommitOrder() throws Exception {
+        String email = "uc09_conc_" + UUID.randomUUID() + "@example.test";
+        long userId = createUser(email, "BUYER");
+        UUID faceId = seedValidEkycAndFaceAuth(userId, clock.instant().plusSeconds(3600));
+        String emailLockKey = "email:" + email;
+
+        // --- Scenario A: UC09 ENABLE acquires email lock first while password login overlaps concurrently ---
+        var enableOtp = twoFactorSettingsService.requestOtp(userId, true, faceId, "127.0.0.1");
+        String enableCode = capturedCodes.get(email);
+        capturedCodes.clear();
+
+        CountDownLatch uc09HoldsEmailLock = new CountDownLatch(1);
+        CountDownLatch loginReachedEmailLock = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            lockHook = (key, after) -> {
+                if (!emailLockKey.equals(key)) return;
+                String tName = Thread.currentThread().getName();
+                if (tName.equals("uc09-enable") && after) {
+                    uc09HoldsEmailLock.countDown();
+                    try {
+                        assertThat(loginReachedEmailLock.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    }
+                } else if (tName.equals("pwd-login-a") && !after) {
+                    loginReachedEmailLock.countDown();
+                }
+            };
+
+            Future<TwoFactorSettingsDtos.TwoFactorStatusResponse> uc09Future = pool.submit(() -> {
+                Thread.currentThread().setName("uc09-enable");
+                return twoFactorSettingsService.confirmChange(userId, true, faceId, enableOtp.challengeId(), enableCode);
+            });
+
+            // Wait until UC09 transaction actually holds the PostgreSQL email advisory lock
+            assertThat(uc09HoldsEmailLock.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<AuthFlowService.Result> loginFuture = pool.submit(() -> {
+                Thread.currentThread().setName("pwd-login-a");
+                return authFlowService.login(email, "Password123@", "127.0.0.2");
+            });
+
+            var uc09Res = uc09Future.get(10, TimeUnit.SECONDS);
+            var loginRes = loginFuture.get(10, TimeUnit.SECONDS);
+            lockHook = null;
+
+            assertThat(uc09Res.enabled()).isTrue();
+            assertThat(authFlowRepository.twoFactor(userId)).isTrue();
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM og_compat.audit_logs WHERE user_id = ? AND action = 'ENABLE_EMAIL_2FA' AND entity_type = 'USER_SECURITY_SETTINGS'",
+                    Integer.class, userId)).isEqualTo(1);
+
+            // Because UC09 committed first, overlapping login MUST observe 2FA enabled and withhold session until OTP verified!
+            assertThat(loginRes.session()).isNull();
+            assertThat(loginRes.pending()).isNotNull();
+            assertThat(loginRes.pending().purpose()).isEqualTo("LOGIN_EMAIL_2FA");
+            String loginOtpCode = capturedCodes.get(email);
+            assertThat(loginOtpCode).isNotBlank();
+            var verifiedLogin = authFlowService.verify(loginRes.pending().challengeId(), loginOtpCode, "LOGIN_EMAIL_2FA");
+            assertThat(verifiedLogin.session()).isNotNull();
+            assertThat(verifiedLogin.session().accessToken()).isNotBlank();
+
+            // --- Scenario B: Password login acquires email lock first while UC09 DISABLE overlaps concurrently ---
+            clock.advanceSeconds(120);
+            var disableOtp = twoFactorSettingsService.requestOtp(userId, false, faceId, "127.0.0.1");
+            String disableCode = capturedCodes.get(email);
+            capturedCodes.clear();
+
+            CountDownLatch loginHoldsEmailLock = new CountDownLatch(1);
+            CountDownLatch uc09ReachedEmailLock = new CountDownLatch(1);
+            lockHook = (key, after) -> {
+                if (!emailLockKey.equals(key)) return;
+                String tName = Thread.currentThread().getName();
+                if (tName.equals("pwd-login-b") && after) {
+                    loginHoldsEmailLock.countDown();
+                    try {
+                        assertThat(uc09ReachedEmailLock.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new RuntimeException(e);
+                    }
+                } else if (tName.equals("uc09-disable") && !after) {
+                    uc09ReachedEmailLock.countDown();
+                }
+            };
+
+            Future<AuthFlowService.Result> loginFirstFuture = pool.submit(() -> {
+                Thread.currentThread().setName("pwd-login-b");
+                return authFlowService.login(email, "Password123@", "127.0.0.3");
+            });
+
+            assertThat(loginHoldsEmailLock.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<TwoFactorSettingsDtos.TwoFactorStatusResponse> uc09DisableFuture = pool.submit(() -> {
+                Thread.currentThread().setName("uc09-disable");
+                return twoFactorSettingsService.confirmChange(userId, false, faceId, disableOtp.challengeId(), disableCode);
+            });
+
+            var loginFirstRes = loginFirstFuture.get(10, TimeUnit.SECONDS);
+            var uc09DisableRes = uc09DisableFuture.get(10, TimeUnit.SECONDS);
+            lockHook = null;
+
+            // Login committed first while 2FA was still enabled -> required OTP
+            assertThat(loginFirstRes.session()).isNull();
+            assertThat(loginFirstRes.pending()).isNotNull();
+            assertThat(loginFirstRes.pending().purpose()).isEqualTo("LOGIN_EMAIL_2FA");
+
+            // UC09 disable committed second -> 2FA disabled + audit logged
+            assertThat(uc09DisableRes.enabled()).isFalse();
+            assertThat(authFlowRepository.twoFactor(userId)).isFalse();
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM og_compat.audit_logs WHERE user_id = ? AND action = 'DISABLE_EMAIL_2FA' AND entity_type = 'USER_SECURITY_SETTINGS'",
+                    Integer.class, userId)).isEqualTo(1);
+
+            // Subsequent login observes disabled state and issues session immediately
+            var directLogin = authFlowService.login(email, "Password123@", "127.0.0.4");
+            assertThat(directLogin.session()).isNotNull();
+            assertThat(directLogin.pending()).isNull();
+        } finally {
+            lockHook = null;
+            pool.shutdownNow();
+        }
+    }
+
+    private String challengeState(UUID challengeId) {
+        return jdbc.queryForObject("SELECT state FROM public.auth_challenges WHERE challenge_id = ?", String.class, challengeId);
     }
 }

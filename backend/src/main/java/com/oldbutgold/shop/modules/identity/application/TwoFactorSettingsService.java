@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
 
 /**
  * UC09 — Thiết lập xác thực hai lớp bằng OTP qua email.
@@ -72,6 +73,61 @@ public class TwoFactorSettingsService {
     private record ConfirmAttempt(TwoFactorSettingsDtos.TwoFactorStatusResponse status, RegistrationException error) {
     }
 
+    private static final class EmailChangedRetryException extends RuntimeException {
+        final String updatedEmail;
+
+        EmailChangedRetryException(String updatedEmail) {
+            this.updatedEmail = updatedEmail;
+        }
+    }
+
+    /**
+     * Canonical lock order matching {@link AuthFlowService#login(String, String, String)}:
+     * 1. requester:&lt;digest&gt; (only when issuing/resending OTP)
+     * 2. email:&lt;normalizedEmail&gt;
+     * 3. public.users row (FOR UPDATE)
+     * 4. Re-read & verify current email still matches the locked email key before touching auth_challenges.
+     */
+    private <T> T executeWithUnifiedLock(
+            long userId,
+            String requesterDigestOrNull,
+            BiFunction<UserEntity, String, T> action
+    ) {
+        String preEmail = normalizeEmail(flows.findUserEmail(userId)
+                .orElseThrow(() -> new AccessDeniedException("Không tìm thấy tài khoản.")));
+        if (preEmail.isBlank()) {
+            throw new RegistrationException("EMAIL_REQUIRED", "Tài khoản chưa có email hợp lệ để nhận mã OTP.", 400);
+        }
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            final String lockedEmail = preEmail;
+            try {
+                return tx.execute(status -> {
+                    if (requesterDigestOrNull != null) {
+                        flows.lock("requester:" + requesterDigestOrNull);
+                    }
+                    flows.lock("email:" + lockedEmail);
+                    flows.lockUser(userId);
+
+                    UserEntity user = loadEligibleCustomer(userId);
+                    String currentEmail = normalizeEmail(user.getEmail());
+                    if (!currentEmail.equals(lockedEmail)) {
+                        status.setRollbackOnly();
+                        throw new EmailChangedRetryException(currentEmail);
+                    }
+                    return action.apply(user, currentEmail);
+                });
+            } catch (EmailChangedRetryException retry) {
+                preEmail = retry.updatedEmail;
+            }
+        }
+        throw new RegistrationException(
+                "EMAIL_CHANGED_CONCURRENTLY",
+                "Email của tài khoản vừa thay đổi. Vui lòng thử lại.",
+                409
+        );
+    }
+
     public TwoFactorSettingsDtos.TwoFactorStatusResponse getStatus(long userId) {
         UserEntity user = loadEligibleCustomer(userId);
         return buildStatus(user);
@@ -83,15 +139,8 @@ public class TwoFactorSettingsService {
             UUID quickAuthResultId,
             String requester
     ) {
-        return tx.execute(status -> {
-            String requesterDigest = otp.requesterDigest(requester != null ? requester : "uc09:" + userId);
-            flows.lock("requester:" + requesterDigest);
-            flows.lockUser(userId);
-
-            UserEntity user = loadEligibleCustomer(userId);
-            String normalizedEmail = normalizeEmail(user.getEmail());
-            flows.lock("email:" + normalizedEmail);
-
+        String requesterDigest = otp.requesterDigest(requester != null ? requester : "uc09:" + userId);
+        return executeWithUnifiedLock(userId, requesterDigest, (user, normalizedEmail) -> {
             boolean currentEnabled = flows.twoFactor(userId);
             if (currentEnabled == targetEnabled) {
                 throw new RegistrationException(
@@ -106,7 +155,8 @@ public class TwoFactorSettingsService {
             requireValidFaceAuth(userId, quickAuthResultId);
 
             Instant now = clock.instant();
-            Optional<AuthFlowRepository.Challenge> previous = flows.open(normalizedEmail, PURPOSE_SECURITY_SETTING);
+            String subjectKey = uc09SubjectKey(normalizedEmail);
+            Optional<AuthFlowRepository.Challenge> previous = flows.open(subjectKey, PURPOSE_SECURITY_SETTING);
             if (previous.isPresent() && previous.get().resendAt().isAfter(now)) {
                 long retryAfter = Math.max(1, Duration.between(now, previous.get().resendAt()).getSeconds() + 1);
                 throw new RegistrationException(
@@ -117,7 +167,7 @@ public class TwoFactorSettingsService {
                 );
             }
 
-            long rate = flows.rate(normalizedEmail, requesterDigest, now, properties.emailHourlyLimit(), properties.ipHourlyLimit());
+            long rate = flows.rate(subjectKey, requesterDigest, now, properties.emailHourlyLimit(), properties.ipHourlyLimit());
             if (rate > 0) {
                 throw new RegistrationException(
                         "OTP_RATE_LIMIT",
@@ -147,7 +197,7 @@ public class TwoFactorSettingsService {
             flows.insert(
                     challengeId,
                     PURPOSE_SECURITY_SETTING,
-                    normalizedEmail,
+                    subjectKey,
                     otp.digest(challengeId, code),
                     now,
                     expiresAt,
@@ -177,12 +227,7 @@ public class TwoFactorSettingsService {
             String rawCode
     ) {
         String code = rawCode != null ? rawCode.trim() : "";
-        ConfirmAttempt attempt = tx.execute(status -> {
-            flows.lockUser(userId);
-            UserEntity user = loadEligibleCustomer(userId);
-            String normalizedEmail = normalizeEmail(user.getEmail());
-            flows.lock("email:" + normalizedEmail);
-
+        ConfirmAttempt attempt = executeWithUnifiedLock(userId, null, (user, normalizedEmail) -> {
             boolean currentEnabled = flows.twoFactor(userId);
             if (currentEnabled == targetEnabled) {
                 return new ConfirmAttempt(null, new RegistrationException(
@@ -216,21 +261,24 @@ public class TwoFactorSettingsService {
                 return new ConfirmAttempt(null, unavailableOtp());
             }
 
-            if (!normalizedEmail.equals(normalizeEmail(challenge.email()))
+            String expectedAction = actionFor(targetEnabled);
+            if (!expectedAction.equals(data.securityAction())
+                    || challenge.email() == null
+                    || !challenge.email().startsWith(AuthFlowRepository.UC09_TWO_FACTOR_SUBJECT_PREFIX)) {
+                return new ConfirmAttempt(null, new RegistrationException(
+                        "OTP_ACTION_MISMATCH",
+                        "Mã OTP không hợp lệ cho thao tác này. Vui lòng yêu cầu mã OTP mới.",
+                        400
+                ));
+            }
+
+            String expectedSubjectKey = uc09SubjectKey(normalizedEmail);
+            if (!expectedSubjectKey.equals(challenge.email())
                     || data.email() == null
                     || !normalizedEmail.equals(normalizeEmail(data.email()))) {
                 return new ConfirmAttempt(null, new RegistrationException(
                         "OTP_EMAIL_MISMATCH",
                         "Mã OTP không còn khớp với email hiện tại của tài khoản. Vui lòng gửi mã mới.",
-                        400
-                ));
-            }
-
-            String expectedAction = actionFor(targetEnabled);
-            if (!expectedAction.equals(data.securityAction())) {
-                return new ConfirmAttempt(null, new RegistrationException(
-                        "OTP_ACTION_MISMATCH",
-                        "Mã OTP không hợp lệ cho thao tác này. Vui lòng yêu cầu mã OTP mới.",
                         400
                 ));
             }
@@ -298,18 +346,14 @@ public class TwoFactorSettingsService {
     }
 
     public void cancelOtp(long userId, UUID challengeId) {
-        tx.executeWithoutResult(status -> {
-            flows.lockUser(userId);
-            UserEntity user = loadEligibleCustomer(userId);
-            String normalizedEmail = normalizeEmail(user.getEmail());
-            flows.lock("email:" + normalizedEmail);
-
+        executeWithUnifiedLock(userId, null, (user, normalizedEmail) -> {
             Optional<AuthFlowRepository.Challenge> challengeOpt = flows.find(challengeId, true);
             if (challengeOpt.isEmpty()) {
-                return;
+                return null;
             }
             AuthFlowRepository.Challenge c = challengeOpt.get();
             if (!PURPOSE_SECURITY_SETTING.equals(c.purpose())
+                    || !uc09SubjectKey(normalizedEmail).equals(c.email())
                     || c.data() == null
                     || c.data().userId() == null
                     || c.data().userId() != userId
@@ -317,6 +361,7 @@ public class TwoFactorSettingsService {
                 throw new AccessDeniedException("Không có quyền hủy phiên xác thực OTP này.");
             }
             flows.invalidate(challengeId, clock.instant());
+            return null;
         });
     }
 
@@ -394,6 +439,10 @@ public class TwoFactorSettingsService {
 
     private static String actionFor(boolean targetEnabled) {
         return targetEnabled ? ACTION_ENABLE : ACTION_DISABLE;
+    }
+
+    private static String uc09SubjectKey(String normalizedEmail) {
+        return AuthFlowRepository.UC09_TWO_FACTOR_SUBJECT_PREFIX + normalizedEmail;
     }
 
     private static String normalizeEmail(String email) {

@@ -11,6 +11,7 @@ import java.util.*;
 
 @Repository
 public class AuthFlowRepository {
+    public static final String UC09_TWO_FACTOR_SUBJECT_PREFIX = "uc09:2fa:";
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     public AuthFlowRepository(JdbcTemplate jdbc,ObjectMapper json) { this.jdbc=jdbc;this.json=json; }
@@ -30,6 +31,10 @@ public class AuthFlowRepository {
     public void lockUser(long id) { jdbc.queryForObject("SELECT user_id FROM public.users WHERE user_id=? AND record_type='users' FOR UPDATE",Long.class,id); }
     public void lockUserByEmail(String email) {
         jdbc.queryForList("SELECT user_id FROM public.users WHERE email=? AND record_type='users' FOR UPDATE",Long.class,email);
+    }
+    public Optional<String> findUserEmail(long userId) {
+        return jdbc.queryForList("SELECT email FROM public.users WHERE user_id=? AND record_type='users'", String.class, userId)
+                .stream().findFirst();
     }
     public Optional<Challenge> find(UUID id,boolean locked) {
         return jdbc.query("""
@@ -69,9 +74,10 @@ public class AuthFlowRepository {
                   AND purpose = ?
                   AND state = 'CONSUMED'
                   AND consumed_at >= ?
+                  AND subject_key NOT LIKE ?
                   AND record_type = 'auth_challenges'
             )
-            """, Boolean.class, id, userId, purpose, Timestamp.from(since)));
+            """, Boolean.class, id, userId, purpose, Timestamp.from(since), UC09_TWO_FACTOR_SUBJECT_PREFIX + "%"));
     }
     public boolean twoFactor(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.user_security_settings WHERE user_id=? AND email_2fa_enabled)",Boolean.class,id));
