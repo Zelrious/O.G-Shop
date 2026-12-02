@@ -40,11 +40,20 @@ public class ChatRepository {
         return id;
     }
     public void linkOrder(long id,long order){if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.conversation_order_links WHERE conversation_id=? AND order_id=?)",Boolean.class,id,order)))jdbc.update("INSERT INTO og_compat.conversation_order_links(conversation_id,order_id) VALUES(?,?)",id,order);}
-    public Optional<String> blockScope(long buyer,long seller){return jdbc.query("SELECT COALESCE(block_scope,'ALL') FROM public.seller_buyer_blocks WHERE seller_id=? AND buyer_id=? AND unblocked_at IS NULL",(r,n)->r.getString(1),seller,buyer).stream().findFirst();}
-    public boolean blocked(long buyer,long seller){return blockScope(buyer,seller).isPresent();}
-    public boolean blockedForChat(long buyer,long seller){return blockScope(buyer,seller).map(s->"CHAT".equals(s)||"ALL".equals(s)).orElse(false);}
-    public boolean blockedForPurchase(long buyer,long seller){return blockScope(buyer,seller).map(s->"PURCHASE".equals(s)||"ALL".equals(s)).orElse(false);}
-    public Set<Long> purchaseBlockedSellerIdsForBuyer(long buyer){return new HashSet<>(jdbc.query("SELECT seller_id FROM public.seller_buyer_blocks WHERE buyer_id=? AND unblocked_at IS NULL AND COALESCE(block_scope,'ALL') IN ('PURCHASE','ALL')",(r,n)->r.getLong(1),buyer));}
+    // One-directional lookup: active block scope created by blocker -> blocked (seller_id=blocker, buyer_id=blocked).
+    public Optional<String> ownBlockScope(long blocker,long blocked){return jdbc.query("SELECT COALESCE(block_scope,'ALL') FROM public.seller_buyer_blocks WHERE seller_id=? AND buyer_id=? AND unblocked_at IS NULL",(r,n)->r.getString(1),blocker,blocked).stream().findFirst();}
+    public Optional<String> blockScope(long buyer,long seller){return ownBlockScope(seller,buyer);}
+    // Bidirectional enforcement checks across both (u1, u2) and (u2, u1) directions.
+    public boolean blocked(long u1,long u2){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM public.seller_buyer_blocks WHERE ((seller_id=? AND buyer_id=?) OR (seller_id=? AND buyer_id=?)) AND unblocked_at IS NULL)",Boolean.class,u1,u2,u2,u1));}
+    public boolean blockedForChat(long u1,long u2){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM public.seller_buyer_blocks WHERE ((seller_id=? AND buyer_id=?) OR (seller_id=? AND buyer_id=?)) AND unblocked_at IS NULL AND COALESCE(block_scope,'ALL') IN ('CHAT','ALL'))",Boolean.class,u1,u2,u2,u1));}
+    public boolean blockedForPurchase(long u1,long u2){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM public.seller_buyer_blocks WHERE ((seller_id=? AND buyer_id=?) OR (seller_id=? AND buyer_id=?)) AND unblocked_at IS NULL AND COALESCE(block_scope,'ALL') IN ('PURCHASE','ALL'))",Boolean.class,u1,u2,u2,u1));}
+    public Set<Long> purchaseBlockedSellerIdsForBuyer(long viewerId){return new HashSet<>(jdbc.query("""
+        SELECT CASE WHEN seller_id = ? THEN buyer_id ELSE seller_id END
+        FROM public.seller_buyer_blocks
+        WHERE (seller_id = ? OR buyer_id = ?)
+          AND unblocked_at IS NULL
+          AND COALESCE(block_scope, 'ALL') IN ('PURCHASE', 'ALL')
+        """,(r,n)->r.getLong(1),viewerId,viewerId,viewerId));}
     public long peerRead(long id,long actor){return jdbc.queryForObject("SELECT COALESCE(max(last_read_message_id),0) FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id<>?",Long.class,id,actor);}
     public void read(long id,long actor,long message){
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.messages WHERE conversation_id=? AND message_id=?)",Boolean.class,id,message)))throw new CommunicationException(400,"READ_CURSOR_INVALID","Tin nhắn không thuộc hội thoại.");

@@ -1,5 +1,12 @@
 # Communication Module
 
+## Chặn 2 Chiều (`User ↔ User`) Theo 3 Mức Tách Biệt Với Tố Cáo — TASK-0128 / V71 / 2026-12-01
+
+- **Database (`V71__bidirectional_user_blocks.sql`)**: giữ bảng `public.seller_buyer_blocks` (`(seller_id, buyer_id)` tương thích `og_compat` và `og70_*`), mở rộng ngữ nghĩa 2 chiều (`seller_id` = người chặn, `buyer_id` = người bị chặn, cho phép cả `BUYER` & `SELLER`, cấm `KTV`/`ADMIN` và tự chặn), thêm partial index `idx_seller_buyer_blocks_buyer_active`, và cập nhật 5 hàm trigger/guard (`og31_guard_block`, `og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`, `og_guard_new_transaction` & `og70_row_inventory_reservations_og_guard_new_transaction`) kiểm tra cả 2 chiều theo đúng `block_scope`, giữ nguyên ngoại lệ đơn/case cũ đang mở.
+- **Backend**: `ChatRepository` tách truy vấn 1 chiều (`ownBlockScope`) khỏi kiểm tra hiệu lực 2 chiều (`blocked`, `blockedForChat`, `blockedForPurchase`, `purchaseBlockedSellerIdsForBuyer`); `ChatService` mở `/api/v1/chat/blocks/**` cho cả `BUYER` và `SELLER`, bảo đảm 2 chiều chặn độc lập (bên này bỏ chặn không xóa lệnh chặn bên kia); `ChatDtos.Conversation` bổ sung `blockedByMe`, `myBlockScope`, `blockedByPeer` (tương thích ngược) và `@JsonAlias("targetUserId")` cho `BlockInput`; `NegotiatedCheckoutFacade` thêm `isPurchaseBlockedBetween` phục vụ module `platform`.
+- **Frontend**: thêm route `/blocked` cho cả `BUYER` & `SELLER` (giữ `/seller/blocked` làm alias); cập nhật `BlockedBuyersPage.tsx` và `ConversationWorkspace.tsx` cho phép cả 2 vai trò chặn/đổi mức/bỏ chặn đúng `partnerId`, phân biệt `blockedByMe` vs `blockedByPeer` và tách bạch hoàn toàn với nút **Báo cáo** gửi KTV.
+- **Tài liệu yêu cầu**: [UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md](../requirements/UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md).
+
 ## Mở Rộng UC10 — Chặn Người Mua Theo Mức (Tin Nhắn / Mua Hàng / Cả Hai) — TASK-0127 / 2026-11-24
 
 - **Mở rộng ngoài đặc tả gốc UC10 (đã được chủ dự án phê duyệt)**: Flyway `V59__seller_buyer_block_scopes.sql` thêm cột `block_scope` (`CHAT` / `PURCHASE` / `ALL`, mặc định `ALL`) vào `public.seller_buyer_blocks` và đồng bộ 3 trigger/function guard từ `V31` (`og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`).

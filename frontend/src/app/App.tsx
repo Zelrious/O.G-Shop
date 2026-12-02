@@ -103,6 +103,7 @@ export function App() {
                     <Route path="/system-complaints" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><SystemComplaintsPage /></ProtectedRoute>} />
                     <Route path="/account/status" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><AccountStatusPage /></ProtectedRoute>} />
                     <Route path="/messages" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><MessagesPage /></ProtectedRoute>} />
+                    <Route path="/blocked" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><BlockedBuyersPage /></ProtectedRoute>} />
                     <Route path="/" element={<HomePage />} />
                     <Route path="/marketplace" element={<MarketplacePage />} />
                     <Route path="/vouchers" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><VouchersPage /></ProtectedRoute>} />

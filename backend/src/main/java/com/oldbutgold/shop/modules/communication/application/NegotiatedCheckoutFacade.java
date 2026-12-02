@@ -10,5 +10,6 @@ public interface NegotiatedCheckoutFacade {
     Optional<Agreement> findActiveAcceptedOffer(long actor,long product);
     java.util.Map<Long, Agreement> findActiveAcceptedOffersForBuyer(long actor);
     default java.util.Set<Long> findPurchaseBlockedSellerIdsForBuyer(long buyerId) { return java.util.Set.of(); }
+    default boolean isPurchaseBlockedBetween(long userA, long userB) { return false; }
     void linkOrder(long actor,long offerId,long orderId);
 }

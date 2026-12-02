@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.platform.application;
 
+import com.oldbutgold.shop.modules.communication.application.NegotiatedCheckoutFacade;
 import com.oldbutgold.shop.modules.platform.api.PublicSellerDtos.*;
 import com.oldbutgold.shop.modules.platform.infrastructure.persistence.PublicSellerProfileRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -34,18 +35,50 @@ public class PublicSellerProfileService {
 
     private final PublicSellerProfileRepository repository;
     private final Clock clock;
+    private final NegotiatedCheckoutFacade negotiatedCheckoutFacade;
+
+    public PublicSellerProfileService(PublicSellerProfileRepository repository, Clock clock) {
+        this(repository, clock, null);
+    }
 
     @Autowired
-    public PublicSellerProfileService(PublicSellerProfileRepository repository, Clock clock) {
+    public PublicSellerProfileService(
+            PublicSellerProfileRepository repository,
+            Clock clock,
+            @Autowired(required = false) NegotiatedCheckoutFacade negotiatedCheckoutFacade
+    ) {
         this.repository = repository;
         this.clock = clock;
+        this.negotiatedCheckoutFacade = negotiatedCheckoutFacade;
     }
 
     public PublicSellerProfileService(JdbcTemplate jdbc, Clock clock) {
-        this(new PublicSellerProfileRepository(jdbc), clock);
+        this(new PublicSellerProfileRepository(jdbc), clock, null);
+    }
+
+    public PublicSellerProfileService(JdbcTemplate jdbc, Clock clock, NegotiatedCheckoutFacade negotiatedCheckoutFacade) {
+        this(new PublicSellerProfileRepository(jdbc), clock, negotiatedCheckoutFacade);
+    }
+
+    private boolean isBlockedForViewer(long sellerId, Long viewerId) {
+        if (viewerId == null || viewerId.equals(sellerId) || negotiatedCheckoutFacade == null) {
+            return false;
+        }
+        try {
+            return negotiatedCheckoutFacade.isPurchaseBlockedBetween(viewerId, sellerId);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public Optional<PublicSellerProfileResponse> getPublicProfile(long sellerId) {
+        return getPublicProfile(sellerId, null);
+    }
+
+    public Optional<PublicSellerProfileResponse> getPublicProfile(long sellerId, Long viewerId) {
+        if (isBlockedForViewer(sellerId, viewerId)) {
+            return Optional.empty();
+        }
         Optional<EligibleSellerRow> sellerOpt = findEligibleSeller(sellerId);
         if (sellerOpt.isEmpty()) {
             return Optional.empty();
@@ -75,7 +108,17 @@ public class PublicSellerProfileService {
             int size,
             String sort
     ) {
-        if (findEligibleSeller(sellerId).isEmpty()) {
+        return getPublicProducts(sellerId, page, size, sort, null);
+    }
+
+    public Optional<PublicPageResponse<PublicSellerProductSummary>> getPublicProducts(
+            long sellerId,
+            int page,
+            int size,
+            String sort,
+            Long viewerId
+    ) {
+        if (isBlockedForViewer(sellerId, viewerId) || findEligibleSeller(sellerId).isEmpty()) {
             return Optional.empty();
         }
 
@@ -106,7 +149,17 @@ public class PublicSellerProfileService {
             int size,
             Integer ratingFilter
     ) {
-        if (findEligibleSeller(sellerId).isEmpty()) {
+        return getPublicReviews(sellerId, page, size, ratingFilter, null);
+    }
+
+    public Optional<PublicPageResponse<PublicSellerReviewItem>> getPublicReviews(
+            long sellerId,
+            int page,
+            int size,
+            Integer ratingFilter,
+            Long viewerId
+    ) {
+        if (isBlockedForViewer(sellerId, viewerId) || findEligibleSeller(sellerId).isEmpty()) {
             return Optional.empty();
         }
 

@@ -1,10 +1,13 @@
 # Project Backlog
 
-## TASK-0128 — Kế Hoạch Dự Tính: Chặn 2 Chiều (User ↔ User) Tách Biệt Với Tố Cáo / PLANNED
+## TASK-0128 — Triển Khai Chặn 2 Chiều (User ↔ User) Tách Biệt Với Tố Cáo (Flyway `V71`) / IMPLEMENTED (Chờ PostgreSQL CI cho `V71`)
 
-- [ ] **Database (`V60`)**: Mở rộng `public.seller_buyer_blocks` (hoặc chuyển ngữ nghĩa `blocker_id`/`blocked_id` giữ tương thích ngược) cho phép mọi tài khoản `BUYER`/`SELLER` chặn lẫn nhau (không khóa cứng vai trò người bán), cập nhật các guard triggers (`og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`) kiểm tra cả 2 chiều `(a,b)` và `(b,a)`.
-- [ ] **Backend (`communication` + `catalog`)**: Mở quyền quản lý danh sách chặn cho cả `BUYER` và `SELLER`; khi A chặn B ở mức `PURCHASE`/`ALL`, tự động ẩn sản phẩm 2 chiều giữa A và B (kể cả khi A sau này đăng bài bán hàng thì B cũng không thấy và không mua được), vẫn bảo toàn lịch sử & nghĩa vụ đơn cũ.
-- [ ] **Frontend**: Mở trang quản lý danh sách chặn (`/blocked`, giữ alias `/seller/blocked`) và nút **Chặn / Đổi mức chặn / Bỏ chặn** trong khung chat cho cả Người mua lẫn Người bán, tách bạch hoàn toàn với nút **Báo cáo** gửi KTV.
+- [x] **Database (`V71__bidirectional_user_blocks.sql`)**: giữ bảng `public.seller_buyer_blocks` (`(seller_id, buyer_id)` tương thích `og_compat`/`og70_*`), mở rộng ngữ nghĩa 2 chiều cho mọi tài khoản `BUYER`/`SELLER` (cấm `KTV`/`ADMIN` và tự chặn), thêm partial index `idx_seller_buyer_blocks_buyer_active`, cập nhật 5 hàm trigger/guard (`og31_guard_block`, `og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`, `og_guard_new_transaction` & `og70_row_inventory_reservations_og_guard_new_transaction`) kiểm tra cả 2 chiều theo đúng `block_scope`.
+- [x] **Backend (`identity`, `communication`, `catalog`, `commerce`, `platform`)**: mở quyền quản lý danh sách chặn cho cả `BUYER` và `SELLER`; khi A chặn B ở mức `PURCHASE`/`ALL`, tự động ẩn sản phẩm 2 chiều trên Marketplace, Chi tiết SP và Hồ sơ Người bán công khai (`404`), chặn offer & checkout (kể cả khi A sau này đăng bài bán hàng), vẫn bảo toàn lịch sử & nghĩa vụ đơn cũ.
+- [x] **Frontend**: mở trang `/blocked` (giữ alias `/seller/blocked`) và nút **Chặn / Đổi mức chặn / Bỏ chặn** trong khung chat cho cả Người mua lẫn Người bán (phân biệt `blockedByMe` vs `blockedByPeer`), tách bạch hoàn toàn với nút **Báo cáo** gửi KTV; cập nhật `publicSellerApi.ts` dùng `authApi.authorizedFetch`.
+- [x] **Tài liệu cập nhật yêu cầu**: [UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md](../requirements/UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md), `CHANGELOG_UC_ALIGNMENT.md`, `REQUIREMENTS_INDEX.md`, `CHAT_OFFER_API.md`.
+- [x] **Kiểm thử unit/offline & Frontend**: Backend trọng tâm `30/30 PASS`, full offline `1615 run / 0 fail / 0 error / 461 skipped`, Frontend `lint`/`typecheck`/`vitest` (`63/63` active files, `339/339` tests PASS)/`build` PASS.
+- [ ] **Kiểm thử PostgreSQL thật (`V71`)**: chạy `BidirectionalUserBlockPostgresTest` trên PostgreSQL 17 biệt lập (`OGSHOP_TEST_DB_URL`, `OGSHOP_TEST_DB_ISOLATED=true`, `OGSHOP_TEST_ENABLE_FLYWAY=true`) hoặc qua Backend CI sau khi push PR.
 
 ## TASK-0127 — Mở Rộng UC10: Chặn Người Mua Theo Mức (Tin Nhắn / Mua Hàng / Cả Hai) / COMPLETED
 

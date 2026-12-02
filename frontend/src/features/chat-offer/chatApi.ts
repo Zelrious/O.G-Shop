@@ -1,6 +1,6 @@
 import { authApi } from '../auth/authApi';
 export interface ChatProduct { id: number; sellerId: number; title: string; price: number; thumbnail: string | null; status: string; version: number; revisionId: number | null; available: number; returnAllowed: boolean; requiresEkyc: boolean; deleted: boolean }
-export interface Conversation { id: number; buyerId: number; sellerId: number; productId: number; title: string; thumbnail: string | null; partnerName: string; role: 'BUYER' | 'SELLER'; lastActivity: string; preview: string; unread: number; blocked: boolean }
+export interface Conversation { id: number; buyerId: number; sellerId: number; productId: number; title: string; thumbnail: string | null; partnerName: string; role: 'BUYER' | 'SELLER'; lastActivity: string; preview: string; unread: number; blocked: boolean; blockedByMe?: boolean; myBlockScope?: BlockScope | null; blockedByPeer?: boolean }
 export interface ConversationPage { items: Conversation[]; page: number; size: number; total: number; unread: number }
 export interface ChatMedia { mime: string; bytes: number; duration: number | null; available: boolean }
 export interface ChatMessage { id: number; senderId: number; type: 'TEXT' | 'IMAGE' | 'VIDEO' | 'OFFER' | 'SYSTEM'; content: string; createdAt: string; replyTo: number | null; offerId: number | null; media: ChatMedia | null; moderationStatus?: string; violationType?: string }
@@ -12,6 +12,7 @@ export interface ProposalInput { clientId: string; price: number; expiresAt?: st
 export interface DecisionInput { commandKey: string; action: OfferAction; expectedVersion: number; price?: number; expiresAt?: string }
 export type BlockScope = 'CHAT' | 'PURCHASE' | 'ALL';
 export interface BlockedBuyer { buyerId: number; name: string; blockedAt: string; reason: string | null; blockScope?: BlockScope }
+export type BlockedUser = BlockedBuyer;
 export const blockScopeLabels: Record<BlockScope, string> = { CHAT: 'Chặn tin nhắn', PURCHASE: 'Chặn mua hàng', ALL: 'Chặn cả tin nhắn & mua hàng' };
 export interface ReportMessageResult { messageId: number; conversationId: number; status: string; message: string }
 export class ChatApiError extends Error { constructor(message: string, readonly status: number, readonly code?: string) { super(message); this.name = 'ChatApiError'; } }

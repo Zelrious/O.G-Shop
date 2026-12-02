@@ -5,16 +5,17 @@ import { OfferDialog } from './OfferDialog';
 import { OfferCard } from './OfferCard';
 import { PrivateAttachment } from './PrivateAttachment';
 import { MessagesPage } from '../../pages/MessagesPage';
+import { BlockedBuyersPage } from '../../pages/BlockedBuyersPage';
 import { ConfirmDialog } from '../../shared/components/Dialog/ConfirmDialog';
 import { chatApi, type ChatDetail, type ChatOffer, type ChatMessage } from './chatApi';
 import { notificationTarget } from '../notifications/notificationApi';
 const actor = vi.hoisted(() => ({ userId: 1, roles: ['BUYER'] }));
 vi.mock('../auth', () => ({ useAuth: () => ({ user: actor }) }));
-vi.mock('./chatApi', async original => ({ ...await original<typeof import('./chatApi')>(), chatApi: { list: vi.fn(), detail: vi.fn(), start: vi.fn(), send: vi.fn(), read: vi.fn(), propose: vi.fn(), decide: vi.fn(), mediaBlob: vi.fn() } }));
+vi.mock('./chatApi', async original => ({ ...await original<typeof import('./chatApi')>(), chatApi: { list: vi.fn(), detail: vi.fn(), start: vi.fn(), send: vi.fn(), read: vi.fn(), propose: vi.fn(), decide: vi.fn(), mediaBlob: vi.fn(), blocks: vi.fn(), searchBuyers: vi.fn(), block: vi.fn(), reportMessage: vi.fn() } }));
 const offer: ChatOffer = { id: 9, conversationId: 3, proposerId: 1, parentId: null, price: 80000, status: 'PENDING', createdAt: '2026-10-12T01:00:00Z', expiresAt: null, respondedAt: null, respondedBy: null, version: 2, productVersion: 7, orderId: null, buyerFee: 0, sellerFee: 8000, allowedActions: ['ACCEPT', 'COUNTER', 'REJECT'], canCheckout: false };
 const detail: ChatDetail = { conversation: { id: 3, buyerId: 1, sellerId: 2, productId: 10, title: 'Máy ảnh', thumbnail: null, partnerName: 'Lan', role: 'BUYER', lastActivity: '2026-10-12T01:00:00Z', preview: '', unread: 0, blocked: false }, product: { id: 10, sellerId: 2, title: 'Máy ảnh', price: 100000, thumbnail: null, status: 'ACTIVE', version: 7, revisionId: 10, available: 1, returnAllowed: true, requiresEkyc: false, deleted: false }, messages: { items: [], nextBefore: null }, offers: [], peerReadMessageId: 0, canSend: true, canOffer: true, restrictionReason: null, quota: { images: 0, videos: 0, bytes: 0, maxImages: 5, maxVideos: 1, maxBytes: 47185920, date: '2026-10-12' }, serverTime: '2026-10-12T01:00:00Z' };
 const image: ChatMessage = { id: 5, senderId: 2, type: 'IMAGE', content: '', createdAt: detail.serverTime, replyTo: null, offerId: null, media: { mime: 'image/png', bytes: 100, duration: null, available: true } };
-beforeEach(() => { vi.resetAllMocks(); actor.userId = 1; vi.mocked(chatApi.list).mockResolvedValue({ items: [detail.conversation], page: 0, size: 20, total: 1, unread: 0 }); vi.mocked(chatApi.detail).mockResolvedValue(detail); vi.mocked(chatApi.read).mockResolvedValue(); });
+beforeEach(() => { vi.resetAllMocks(); actor.userId = 1; actor.roles = ['BUYER']; vi.mocked(chatApi.list).mockResolvedValue({ items: [detail.conversation], page: 0, size: 20, total: 1, unread: 0 }); vi.mocked(chatApi.detail).mockResolvedValue(detail); vi.mocked(chatApi.read).mockResolvedValue(); vi.mocked(chatApi.blocks).mockResolvedValue([]); vi.mocked(chatApi.searchBuyers).mockResolvedValue([]); vi.mocked(chatApi.block).mockResolvedValue([]); });
 describe('Negotiation and private chat', () => {
   it('opens a product conversation and clears its creation spinner after URL replacement', async () => {
     vi.mocked(chatApi.start).mockResolvedValue(detail);
@@ -82,5 +83,61 @@ describe('Negotiation and private chat', () => {
     expect(await screen.findByText(/Cảnh báo an toàn:/)).toBeInTheDocument();
     expect(screen.getByText('[Đã ẩn thông tin liên hệ]')).toBeInTheDocument();
     expect(screen.getByText('Alo số em *** nha')).toBeInTheDocument();
+  });
+
+  it('allows a BUYER to access /blocked link, block the seller from chat header, and hides unblock when only blocked by peer', async () => {
+    vi.mocked(chatApi.detail).mockResolvedValue({
+      ...detail,
+      conversation: { ...detail.conversation, blocked: true, blockedByMe: false, myBlockScope: null, blockedByPeer: true },
+    });
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+
+    const blockedLink = await screen.findByRole('link', { name: 'Danh sách chặn' });
+    expect(blockedLink).toHaveAttribute('href', '/blocked');
+
+    // Peer blocked me, I have NOT blocked peer -> show "Chặn" and do NOT show "Bỏ chặn"
+    const blockBtn = await screen.findByRole('button', { name: 'Chặn' });
+    expect(screen.queryByRole('button', { name: 'Bỏ chặn' })).not.toBeInTheDocument();
+
+    fireEvent.click(blockBtn);
+    const purchaseRadio = await screen.findByRole('radio', { name: /Chặn mua hàng/i });
+    fireEvent.click(purchaseRadio);
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận chặn' }));
+
+    await waitFor(() => {
+      // Must target sellerId (2), not buyerId (1)
+      expect(chatApi.block).toHaveBeenCalledWith(2, true, undefined, 'PURCHASE');
+    });
+  });
+
+  it('allows a pure BUYER to manage BlockedBuyersPage and blocks staff (KTV) without calling API', async () => {
+    vi.mocked(chatApi.searchBuyers).mockResolvedValue([{ userId: 2, name: 'Shop Lan' }]);
+    vi.mocked(chatApi.block).mockResolvedValue([
+      { buyerId: 2, name: 'Shop Lan', blockedAt: '2026-12-01T10:00:00Z', reason: 'Không phù hợp', blockScope: 'PURCHASE' },
+    ]);
+
+    const { unmount } = render(<MemoryRouter initialEntries={['/blocked']}><BlockedBuyersPage /></MemoryRouter>);
+    expect(await screen.findByRole('heading', { name: 'Danh sách tài khoản bị chặn' })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Tìm người dùng theo tên hoặc mã'), { target: { value: 'Lan' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tìm người dùng' }));
+
+    const blockAction = await screen.findByRole('button', { name: 'Chặn' });
+    fireEvent.click(blockAction);
+    fireEvent.click(await screen.findByRole('radio', { name: /Chặn mua hàng/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận chặn' }));
+
+    await waitFor(() => {
+      expect(chatApi.block).toHaveBeenCalledWith(2, true, undefined, 'PURCHASE');
+    });
+    expect(await screen.findByText('1 tài khoản đang bị chặn')).toBeInTheDocument();
+    unmount();
+
+    // Staff (KTV) must be rejected without invoking chatApi.blocks()
+    vi.mocked(chatApi.blocks).mockClear();
+    actor.roles = ['KTV'];
+    render(<MemoryRouter initialEntries={['/blocked']}><BlockedBuyersPage /></MemoryRouter>);
+    expect(screen.getByText(/Chỉ tài khoản Người mua hoặc Người bán/)).toBeInTheDocument();
+    expect(chatApi.blocks).not.toHaveBeenCalled();
   });
 });

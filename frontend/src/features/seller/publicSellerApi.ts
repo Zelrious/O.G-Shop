@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api/v1';
+import { authApi } from '../auth/authApi';
 
 export interface PublicSellerStats {
   averageRating: number | null;
@@ -51,7 +51,7 @@ export interface PublicPageResponse<T> {
 }
 
 async function fetchPublicJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  const res = await authApi.authorizedFetch(path, {
     method: 'GET',
     cache: 'no-store',
     headers: { Accept: 'application/json' },

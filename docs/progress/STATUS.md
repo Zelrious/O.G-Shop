@@ -1,5 +1,17 @@
 # Project Status
 
+## Triển Khai Chặn 2 Chiều (`User ↔ User`) Tách Biệt Với Tố Cáo (`V71`) & Tài Liệu Cập Nhật Yêu Cầu UC10 — TASK-0128 / 2026-12-01
+
+- **Mục tiêu**:
+  - Flyway `V71__bidirectional_user_blocks.sql`: giữ nguyên bảng `public.seller_buyer_blocks` (`(seller_id, buyer_id)` tương thích `og_compat` và `og70_*`), mở rộng ngữ nghĩa 2 chiều (`seller_id` = người chặn, `buyer_id` = người bị chặn, hỗ trợ cả `BUYER` và `SELLER`, cấm `KTV`/`ADMIN` và tự chặn), bổ sung partial index `idx_seller_buyer_blocks_buyer_active` và cập nhật 5 hàm trigger/guard (`og31_guard_block`, `og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`, `og_guard_new_transaction` & `og70_row_inventory_reservations_og_guard_new_transaction`) kiểm tra cả 2 chiều theo đúng `block_scope`, bảo toàn ngoại lệ đơn/hồ sơ cũ đang mở.
+  - Backend (`identity`, `communication`, `platform`; `catalog` & `commerce` qua facade): mở `/api/v1/chat/blocks/**` cho cả `BUYER` & `SELLER`, tách truy vấn 1 chiều (`ownBlockScope`, `blockedByMe`, `myBlockScope`, `blockedByPeer`) khỏi kiểm tra hiệu lực 2 chiều (`blockedForChat`, `blockedForPurchase`, `purchaseBlockedSellerIdsForBuyer`), và tích hợp kiểm tra chặn 2 chiều mức `PURCHASE`/`ALL` vào `PublicSellerProfileController` / `PublicSellerProfileService` (`404 SELLER_PROFILE_NOT_FOUND` kèm `Cache-Control: no-store`).
+  - Frontend (`App.tsx`, `BlockedBuyersPage.tsx`, `ConversationWorkspace.tsx`, `chatApi.ts`, `publicSellerApi.ts`): mở route `/blocked` cho cả Người mua & Người bán (giữ `/seller/blocked` làm alias), bật nút **Chặn / Đổi mức chặn / Bỏ chặn** trên header hội thoại cho cả 2 vai trò (tách bạch hoàn toàn với nút **Báo cáo** gửi KTV), gửi Bearer token tùy chọn qua `authApi.authorizedFetch` khi xem Hồ sơ Người bán công khai.
+  - Tài liệu yêu cầu phục vụ viết Báo cáo Đồ án: tạo mới `docs/requirements/UC10_BIDIRECTIONAL_USER_BLOCK_UPDATE.md`, cập nhật `CHANGELOG_UC_ALIGNMENT.md`, `REQUIREMENTS_INDEX.md`, `CHAT_OFFER_API.md` và docs 4 module (`identity`, `catalog`, `communication`, `platform`).
+- **Kiểm thử**:
+  - Backend trọng tâm (`SellerBuyerBlockScopeTest` 8/8, `PublicSellerProfileServiceTest` 7/7, `CatalogServiceTest` 10/10, `ChatModerationPrivacyAndSyncTest` 5/5): **30/30 PASS**.
+  - Backend toàn bộ (`mvnw verify -o`): **`Tests run: 1615, Failures: 0, Errors: 0, Skipped: 461`** (gồm `BidirectionalUserBlockPostgresTest` cần chạy trên PostgreSQL test biệt lập với `OGSHOP_TEST_DB_URL` + `OGSHOP_TEST_ENABLE_FLYWAY=true` do Docker daemon local đang tắt).
+  - Frontend: `eslint --max-warnings=0` (0 lỗi/0 cảnh báo), `tsc -b --pretty false` (0 lỗi), Vitest **63/63 file active — 339/339 tests PASS** (`2` file `.live.test.tsx` / `5` live tests skipped), `vite build` PASS.
+
 ## Khắc Phục Review PR #24 — Bảo Mật Bằng Chứng Riêng Tư, Quyền Mô Phỏng, PO-01/PO-02/PO-03 & Parity V58 — 2026-11-27
 
 - **CI Blockers & CodeQL Alert #20**:

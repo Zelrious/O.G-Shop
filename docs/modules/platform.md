@@ -1,5 +1,11 @@
 # Platform Module
 
+## Đồng Bộ Ẩn Hồ Sơ Người Bán Công Khai Khi Có Quan Hệ Chặn 2 Chiều — TASK-0128 / 2026-12-01
+
+- `PublicSellerProfileController`: đọc ngữ cảnh `Authentication` tùy chọn (hỗ trợ cả JWT đã đăng nhập và khách vãng lai/anonymous, tương thích `MockMvcBuilders.standaloneSetup`).
+- `PublicSellerProfileService`: tiêm tùy chọn `NegotiatedCheckoutFacade` qua application contract (không chạm repository module `communication`); nếu người xem đã đăng nhập (khác chính chủ shop) có quan hệ chặn 2 chiều mức `PURCHASE`/`ALL` với người bán thì trả `404 SELLER_PROFILE_NOT_FOUND` (kèm `Cache-Control: no-store`) trên cả 3 endpoint `/{sellerId}`, `/{sellerId}/products`, `/{sellerId}/reviews`.
+- Frontend `publicSellerApi.ts`: chuyển sang `authApi.authorizedFetch` để tự động gửi Bearer token khi đã đăng nhập mà vẫn giữ quyền truy cập công khai cho khách vãng lai.
+
 ## Khắc phục review PR #24: Chống CSV Formula Injection trong `AdminDashboardService` — 2026-11-27
 
 - `AdminDashboardService.escapeCsv`: chặn công thức CSV (`=`, `+`, `-`, `@`, `\t`, `\r`, kể cả sau khoảng trắng đầu chuỗi) bằng tiền tố `'`, đồng thời quote đúng chuỗi chứa `\r`, `\n`, `,`, `"`.

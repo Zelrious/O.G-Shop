@@ -1,5 +1,9 @@
 # Identity Module
 
+## Mở Quyền Quản Lý Chặn Cá Nhân 2 Chiều Cho Cả Người Mua & Người Bán — TASK-0128 / 2026-12-01
+
+- `DefaultConversationIdentityFacade.requireBlockManager(long actor)`: gỡ ràng buộc chỉ `SELLER`, cho phép mọi tài khoản khách hàng (`BUYER` hoặc `SELLER`, ngoại trừ `KTV`/`ADMIN` thông qua `customer(actor)`) quản lý danh sách chặn cá nhân, giữ kiểm tra `access.requireAllowed(actor, "NEW_TRANSACTIONS")`.
+
 ## Đồng Bộ Gỡ Cấm Chat Khi KTV Mở Khóa / Gỡ Hạn Chế Tài Khoản — TASK-0126 / 2026-11-24
 
 - `AccountManagementRepository.update(...)`: bổ sung overload có tham số `clearChatRestriction` cập nhật `chat_restricted_until = CASE WHEN ? THEN NULL ELSE chat_restricted_until END` trên `public.users`.
