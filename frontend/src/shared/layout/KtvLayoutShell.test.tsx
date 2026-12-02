@@ -40,6 +40,7 @@ describe('KtvLayoutShell Component', () => {
     expect(screen.getByRole('link', { name: /Xử lý khiếu nại/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Tặng & Thu hồi Voucher/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Kiểm duyệt tin nhắn/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Thưởng KPI Seller/i })).toBeInTheDocument();
 
     // Verify NO "Về sàn mua sắm" link exists
     expect(screen.queryByText(/Về sàn mua sắm/i)).toBeNull();

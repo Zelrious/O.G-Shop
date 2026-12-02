@@ -1,5 +1,16 @@
 # Project Status
 
+## Gói 1 (Đợt 1A): Dữ Liệu Thật Cho Seller Dashboard, Khiếu Nại eKYC & Giao Diện Thưởng KPI Seller (Row 63) — TASK-0129 / 2026-12-02
+
+- **Mục tiêu**:
+  - **Backend (`commerce`)**: Bổ sung `GET /api/v1/commerce/seller/dashboard-summary` (`OrderController` / `OrderManagementService` / `OrderRepository`). Không phát sinh migration Flyway mới. *(Phần KTV Escrow Monitor `UC71` sử dụng trực tiếp bản `KtvEscrowController` / `KtvEscrowPage` / `KtvEscrowOrderDetailPage` đã merge trên `main` qua PR #34–#35 để tránh trùng lặp API/UI).*
+  - **Frontend (`SellerDashboardPage`, `SellerVerificationPage`, `SellerKpiRewardsPage`)**:
+    - Xóa toàn bộ số liệu hardcode trên `SellerDashboardPage.tsx`, nối song song `ordersApi.getSellerDashboardSummary()`, `listingApi.getSellerProducts()`, `publicSellerApi.getPublicProfile()`.
+    - Gỡ `useManagementStore` khỏi `SellerVerificationPage.tsx`, nối khiếu nại từ chối eKYC tới API thật `POST /api/v1/trustsafety/system-issues` (`returnCaseApi.createSystemIssue`) kèm `commandKey` idempotent và link sang `/system-complaints`.
+    - Xây dựng giao diện `SellerKpiRewardsPage.tsx` + `sellerKpiApi.ts` tại `/ktv/seller-kpi` và `/admin/seller-kpi` (lọc hàng đợi, đánh giá Dry-run/Persist 5 chỉ tiêu, phê duyệt cấp xu, lịch sử cấp thưởng & thu hồi clawback) gắn vào sidebar `KtvLayoutShell` và `AdminLayoutShell`.
+- **Kiểm thử**:
+  - Kiểm chứng đầy đủ sau khi rebase lên `origin/main` (`4a2dae2`) cùng `TASK-0128` và `TASK-0130` (xem mục `TASK-0130` sau kiểm thử cuối).
+
 ## Triển Khai Chặn 2 Chiều (`User ↔ User`) Tách Biệt Với Tố Cáo (`V71`) & Tài Liệu Cập Nhật Yêu Cầu UC10 — TASK-0128 / 2026-12-01
 
 - **Mục tiêu**:

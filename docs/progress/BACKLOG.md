@@ -1,5 +1,12 @@
 # Project Backlog
 
+## TASK-0129 — Gói 1 (Đợt 1A): Dữ Liệu Thật Cho Seller Dashboard, Khiếu Nại eKYC & Giao Diện Thưởng KPI Seller (Row 63) / VERIFIED
+
+- [x] **Backend (`commerce`)**: `GET /api/v1/commerce/seller/dashboard-summary` (`OrderController` / `OrderManagementService` / `OrderRepository`). *(KTV Escrow Monitor `UC71` dùng bản đã merge ở PR #34–#35 trên `main`).*
+- [x] **Frontend Seller & eKYC**: `SellerDashboardPage.tsx` (dữ liệu thật, bỏ toàn bộ số hardcode & `#OG-ORD-8821`) và `SellerVerificationPage.tsx` (gỡ `useManagementStore`, nộp khiếu nại từ chối eKYC qua `POST /api/v1/trustsafety/system-issues`).
+- [x] **Frontend KTV/Admin**: `SellerKpiRewardsPage.tsx` + `sellerKpiApi.ts` gắn tại `/ktv/seller-kpi` và `/admin/seller-kpi` cùng sidebar `KtvLayoutShell` / `AdminLayoutShell`.
+- [x] **Kiểm thử**: Xác minh hồi quy toàn bộ Backend + Frontend sau khi rebase lên `origin/main` (`4a2dae2`).
+
 ## TASK-0128 — Triển Khai Chặn 2 Chiều (User ↔ User) Tách Biệt Với Tố Cáo (Flyway `V71`) / IMPLEMENTED (Chờ PostgreSQL CI cho `V71`)
 
 - [x] **Database (`V71__bidirectional_user_blocks.sql`)**: giữ bảng `public.seller_buyer_blocks` (`(seller_id, buyer_id)` tương thích `og_compat`/`og70_*`), mở rộng ngữ nghĩa 2 chiều cho mọi tài khoản `BUYER`/`SELLER` (cấm `KTV`/`ADMIN` và tự chặn), thêm partial index `idx_seller_buyer_blocks_buyer_active`, cập nhật 5 hàm trigger/guard (`og31_guard_block`, `og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`, `og_guard_new_transaction` & `og70_row_inventory_reservations_og_guard_new_transaction`) kiểm tra cả 2 chiều theo đúng `block_scope`.

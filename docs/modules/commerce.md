@@ -1,5 +1,12 @@
 # Commerce Module
 
+## Gói 1 Đợt 1A: Seller Dashboard dữ liệu thật & Giao diện Thưởng KPI Seller (Row 63) — TASK-0129 / 2026-12-02
+
+- `OrderController` / `OrderManagementService` / `OrderRepository`: bổ sung `GET /api/v1/commerce/seller/dashboard-summary` trả về `SellerDashboardSummaryResponse` (tổng tiền Escrow đang giữ, số tiền tranh chấp, đếm đơn chờ đóng gói / đang giao / hoàn tất / tranh chấp và 5 đơn gần nhất cần xử lý của chính Seller từ JWT).
+- Frontend `SellerDashboardPage.tsx` + `ordersApi.getSellerDashboardSummary()`: thay toàn bộ số liệu hardcode và đơn mẫu `#OG-ORD-8821` bằng dữ liệu thật kết hợp `listingApi.getSellerProducts` và `publicSellerApi.getPublicProfile`.
+- Frontend `SellerKpiRewardsPage.tsx` + `sellerKpiApi.ts`: hoàn thiện giao diện quản trị & vận hành Thưởng KPI Người bán hàng tháng tại `/ktv/seller-kpi` và `/admin/seller-kpi`, nối đủ 6 endpoint của `SellerKpiRewardController` (lọc hàng đợi, đánh giá dry-run/persist, phê duyệt cấp xu, xem lịch sử & thu hồi clawback).
+- Kiểm chứng: `OrderManagementServiceTest` PASS (67/67 trong bộ trọng tâm), `SellerDashboardPage.test.tsx` & `SellerKpiRewardsPage.test.tsx` PASS, full `mvnw verify -o` (1622 run / 0 fail / 0 error), full Frontend `lint`/`typecheck`/`vitest` (66/66 active files, 344/344 tests)/`build` PASS.
+
 ## Gói 3 UC83: UC27 videoOption khi xác nhận nhận hàng & bổ sung bằng chứng Vòng 1 — TASK-0123 / 2026-11-23
 
 - `OrderController` / `OrderManagementService`: mở rộng `POST /api/v1/commerce/orders/{orderId}/confirm-received` nhận tùy chọn `ConfirmReceivedRequest(videoOption)` (`VIDEO_RECORDED` / `SKIPPED_AFTER_WARNING`), ghi `RECEIPT_CONFIRMED` vào `og_compat.order_events`, tương thích ngược 100%.

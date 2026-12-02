@@ -47,6 +47,7 @@ import {
   KtvComplaintsPage,
   KtvVouchersPage,
   KtvChatModerationPage,
+  SellerKpiRewardsPage,
   AdminDashboardPage,
   AdminKtvAccountsPage,
   AdminEmergencyAlertsPage,
@@ -234,6 +235,7 @@ export function App() {
                   <Route path="/ktv/complaints/:caseId" element={<KtvComplaintsPage />} />
                   <Route path="/ktv/vouchers" element={<KtvVouchersPage />} />
                   <Route path="/ktv/chat-moderation" element={<KtvChatModerationPage />} />
+                  <Route path="/ktv/seller-kpi" element={<SellerKpiRewardsPage />} />
                 </Route>
 
                 {/* 5. Admin (Quản Trị Viên) Console Layout Shell */}
@@ -255,6 +257,7 @@ export function App() {
                   <Route path="/admin/broadcasts" element={<AdminBroadcastsPage />} />
                   <Route path="/admin/fulfillment-incidents" element={<AdminFulfillmentIncidentsPage />} />
                   <Route path="/admin/escalated-cases" element={<AdminEscalatedCasesPage />} />
+                  <Route path="/admin/seller-kpi" element={<SellerKpiRewardsPage />} />
                 </Route>
 
                 {/* 404 Fallback */}

@@ -330,6 +330,18 @@ export const KtvLayoutShell: React.FC = () => {
               </span>
             )}
           </NavLink>
+
+          {/* 9. Thưởng KPI Seller hàng tháng */}
+          <NavLink
+            to="/ktv/seller-kpi"
+            title="Thưởng KPI Seller"
+            className={({ isActive }) =>
+              `og-admin-sidebar__item ${isActive ? 'og-admin-sidebar__item--active' : ''}`
+            }
+          >
+            <ConsoleIcons.TrendingUp size={19} />
+            <span className="og-admin-sidebar__label" style={{ flex: 1 }}>Thưởng KPI Seller</span>
+          </NavLink>
         </nav>
 
         {/* Sidebar Footer with Logout (NO 'Về sàn mua sắm') */}

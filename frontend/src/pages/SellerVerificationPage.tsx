@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../features/auth';
 import { ekycApi, CccdData, EkycStatus, verificationApi, FaceScanner, SecureAssetImage } from '../features/verification';
 import { QuickFaceAuthModal } from '../features/verification/components/QuickFaceAuthModal';
-import { useManagementStore } from '../features/management/useManagementStore';
+import { returnCaseApi } from '../features/disputes/returnCaseApi';
 import { Card, Button, Alert, Badge, Input } from '../shared/components';
 import { sellerSettingsApi, SellerSettings } from '../features/seller/sellerSettingsApi';
 import { profileApi, UserAddress, UserProfile } from '../features/profile';
@@ -64,12 +64,14 @@ export const SellerVerificationPage: React.FC = () => {
     thresholdUsed?: number;
   } | null>(null);
 
-  // Complaint modal state
-  const { submitComplaint } = useManagementStore();
+  // Complaint modal state (real UC49 system-issues API)
   const [showComplaintModal, setShowComplaintModal] = useState<boolean>(false);
   const [complaintTitle, setComplaintTitle] = useState<string>('');
   const [complaintContent, setComplaintContent] = useState<string>('');
-  const [complaintSuccess, setComplaintSuccess] = useState<string | null>(null);
+  const [complaintCommandKey, setComplaintCommandKey] = useState<string>('');
+  const [isSubmittingComplaint, setIsSubmittingComplaint] = useState<boolean>(false);
+  const [complaintError, setComplaintError] = useState<string | null>(null);
+  const [complaintSuccess, setComplaintSuccess] = useState<{ caseId: number; message: string } | null>(null);
 
   // Seller Store Registration State (for eKYC-verified users)
   const [sellerSettings, setSellerSettings] = useState<SellerSettings | null>(null);
@@ -185,26 +187,58 @@ export const SellerVerificationPage: React.FC = () => {
   }, [userId, showFullEkyc, location.search, navigate]);
 
   const handleOpenComplaint = () => {
-    setComplaintTitle(`Khiếu nại kết quả xét duyệt eKYC (Hồ sơ #${status?.profileId || ''})`);
+    const profileTag = status?.profileId ? `Hồ sơ #${status.profileId}` : 'Hồ sơ eKYC';
+    setComplaintTitle(`Khiếu nại kết quả xét duyệt eKYC (${profileTag})`);
     setComplaintContent('');
+    setComplaintError(null);
     setComplaintSuccess(null);
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    setComplaintCommandKey(`EKYC-REJECT:${status?.profileId ?? 'NA'}:${randomPart}`);
     setShowComplaintModal(true);
   };
 
-  const handleSubmitComplaint = (e: React.FormEvent) => {
+  const handleSubmitComplaint = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!complaintContent.trim() || !user) return;
-    const complaint = submitComplaint({
-      title: complaintTitle || 'Khiếu nại kết quả xét duyệt eKYC',
-      description: complaintContent.trim(),
-      complainantName: user.fullName || user.email,
-      complainantEmail: user.email,
-      complainantRole: 'SELLER',
-      type: 'SYSTEM_ERROR',
-      urgency: 'HIGH',
-    });
-    setShowComplaintModal(false);
-    setComplaintSuccess(`Khiếu nại #${complaint.id} của bạn đã được gửi thành công đến Ban Quản Trị.`);
+    if (!user || isSubmittingComplaint) return;
+    const trimmedContent = complaintContent.trim();
+    if (trimmedContent.length < 10) {
+      setComplaintError('Nội dung khiếu nại cần ít nhất 10 ký tự để KTV/Admin có đủ thông tin rà soát.');
+      return;
+    }
+
+    const titlePrefix = complaintTitle.trim() || 'Khiếu nại kết quả xét duyệt eKYC';
+    const revisionMeta = status?.profileId
+      ? `Hồ sơ eKYC #${status.profileId} (phiên bản #${status.revisionNo || 1})`
+      : 'Hồ sơ eKYC';
+    const fullDescription = `[${titlePrefix}] ${trimmedContent}`;
+    const evidenceText = status?.rejectionReason
+      ? `${revisionMeta} - Lý do từ chối ghi nhận: ${status.rejectionReason}`
+      : revisionMeta;
+
+    setIsSubmittingComplaint(true);
+    setComplaintError(null);
+    try {
+      const createdCase = await returnCaseApi.createSystemIssue(
+        fullDescription,
+        {},
+        evidenceText,
+        complaintCommandKey || `EKYC-REJECT:${status?.profileId ?? 'NA'}:${Date.now()}`,
+      );
+      setShowComplaintModal(false);
+      setComplaintSuccess({
+        caseId: createdCase.caseId,
+        message: `Khiếu nại #${createdCase.caseId} của bạn đã được gửi thành công đến Ban Quản Trị.`,
+      });
+    } catch (err: unknown) {
+      setComplaintError(
+        err instanceof Error ? err.message : 'Không thể gửi khiếu nại lúc này. Vui lòng thử lại.',
+      );
+    } finally {
+      setIsSubmittingComplaint(false);
+    }
   };
 
   const handleCloseReverifyQuickAuth = useCallback(() => {
@@ -1173,7 +1207,17 @@ export const SellerVerificationPage: React.FC = () => {
                 </div>
               </Alert>
 
-              {complaintSuccess && <Alert type="success">{complaintSuccess}</Alert>}
+              {complaintSuccess && (
+                <Alert type="success">
+                  {complaintSuccess.message}{' '}
+                  <Link
+                    to="/system-complaints"
+                    style={{ fontWeight: 700, textDecoration: 'underline', color: 'inherit' }}
+                  >
+                    Theo dõi tại Khiếu nại hệ thống →
+                  </Link>
+                </Alert>
+              )}
 
               {/* 1. Xem thông tin cá nhân đã bóc tách */}
               <div style={{ backgroundColor: 'var(--og-color-surface-subtle)', borderRadius: '12px', padding: '18px 20px', border: '1px solid var(--og-color-border)' }}>
@@ -1316,6 +1360,7 @@ export const SellerVerificationPage: React.FC = () => {
                       Nếu bạn cho rằng hồ sơ của mình bị từ chối không chính xác, vui lòng gửi phản ánh đến Ban Quản Trị để được hỗ trợ kiểm tra lại thủ công.
                     </p>
                     <form onSubmit={handleSubmitComplaint} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      {complaintError && <Alert type="danger">{complaintError}</Alert>}
                       <div>
                         <label style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
                           Tiêu đề khiếu nại *
@@ -1324,6 +1369,7 @@ export const SellerVerificationPage: React.FC = () => {
                           value={complaintTitle}
                           onChange={(e) => setComplaintTitle(e.target.value)}
                           required
+                          disabled={isSubmittingComplaint}
                           placeholder="Nhập tiêu đề khiếu nại..."
                         />
                       </div>
@@ -1336,7 +1382,8 @@ export const SellerVerificationPage: React.FC = () => {
                           value={complaintContent}
                           onChange={(e) => setComplaintContent(e.target.value)}
                           required
-                          placeholder="Mô tả chi tiết lý do bạn cho rằng hồ sơ đã hợp lệ..."
+                          disabled={isSubmittingComplaint}
+                          placeholder="Mô tả chi tiết lý do bạn cho rằng hồ sơ đã hợp lệ (tối thiểu 10 ký tự)..."
                           style={{
                             width: '100%',
                             padding: '10px 12px',
@@ -1349,12 +1396,20 @@ export const SellerVerificationPage: React.FC = () => {
                             resize: 'vertical',
                           }}
                         />
+                        <div style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)', marginTop: '6px' }}>
+                          Lưu ý bảo mật: không nhập số CCCD, số điện thoại hoặc email cá nhân vào nội dung mô tả.
+                        </div>
                       </div>
                       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '10px' }}>
-                        <Button variant="outline" type="button" onClick={() => setShowComplaintModal(false)}>
+                        <Button
+                          variant="outline"
+                          type="button"
+                          onClick={() => setShowComplaintModal(false)}
+                          disabled={isSubmittingComplaint}
+                        >
                           Hủy bỏ
                         </Button>
-                        <Button variant="primary" type="submit">
+                        <Button variant="primary" type="submit" isLoading={isSubmittingComplaint}>
                           Gửi khiếu nại
                         </Button>
                       </div>

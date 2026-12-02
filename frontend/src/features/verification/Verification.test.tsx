@@ -8,6 +8,7 @@ import { AuthContext } from '../auth/context';
 import { AuthContextType, UserPrincipal } from '../auth/types';
 import { verificationApi } from './verificationApi';
 import { ekycApi } from './ekycApi';
+import { returnCaseApi } from '../disputes/returnCaseApi';
 
 const createAuthContextValue = (
   user: UserPrincipal | null,
@@ -214,7 +215,7 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     });
   });
 
-  it('allows opening complaint modal and submitting a complaint', async () => {
+  it('allows opening complaint modal and submitting a complaint to real system-issues API', async () => {
     vi.spyOn(ekycApi, 'getStatus').mockResolvedValue({
       hasProfile: true,
       profileId: 99,
@@ -236,6 +237,23 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
         address: '123 Đường Cũ, Hà Nội',
       },
     });
+    const createSystemIssueSpy = vi
+      .spyOn(returnCaseApi, 'createSystemIssue')
+      .mockResolvedValue({
+        caseId: 777,
+        caseType: 'SYSTEM_ISSUE',
+        orderId: null,
+        state: 'OPEN',
+        description: 'Khiếu nại eKYC',
+        createdBy: 2,
+        assignedTo: null,
+        createdAt: '2026-11-25T10:00:00Z',
+        approvedAt: null,
+        validReturnedAt: null,
+        sellerResponseDueAt: null,
+        closedAt: null,
+        rounds: [],
+      } as never);
 
     render(
       <MemoryRouter>
@@ -253,12 +271,20 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     expect(screen.getByRole('dialog', { name: 'Khiếu nại kết quả eKYC' })).toBeInTheDocument();
 
     const contentInput = screen.getByPlaceholderText(/Mô tả chi tiết lý do bạn cho rằng hồ sơ đã hợp lệ/i);
-    fireEvent.change(contentInput, { target: { value: 'Tôi đã chụp ảnh rất rõ nét, xin kiểm tra lại.' } });
+    // Negative path: too short (< 10 chars)
+    fireEvent.change(contentInput, { target: { value: 'Quá ngắn' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi khiếu nại' }));
+    expect(screen.getByText(/Nội dung khiếu nại cần ít nhất 10 ký tự/i)).toBeInTheDocument();
+    expect(createSystemIssueSpy).not.toHaveBeenCalled();
 
+    // Valid submission
+    fireEvent.change(contentInput, { target: { value: 'Tôi đã chụp ảnh rất rõ nét, xin kiểm tra lại.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi khiếu nại' }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Khiếu nại #CMP-.*của bạn đã được gửi thành công đến Ban Quản Trị/i)).toBeInTheDocument();
+      expect(createSystemIssueSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Khiếu nại #777 của bạn đã được gửi thành công đến Ban Quản Trị/i)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /Theo dõi tại Khiếu nại hệ thống/i })).toHaveAttribute('href', '/system-complaints');
     });
   });
 

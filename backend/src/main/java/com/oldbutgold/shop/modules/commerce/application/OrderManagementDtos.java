@@ -116,6 +116,16 @@ public class OrderManagementDtos {
             String message
     ) {}
 
+    public record SellerDashboardSummaryResponse(
+            BigDecimal escrowHeldAmount,
+            BigDecimal disputedAmount,
+            long ordersToPackCount,
+            long shippingOrdersCount,
+            long completedOrdersCount,
+            long disputedOrdersCount,
+            java.util.List<OrderSummaryResponse> recentOrdersToShip
+    ) {}
+
     public record OverdueDeliveryBatchResult(
             int totalScanned,
             java.util.List<Long> processedOrderIds,

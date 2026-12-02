@@ -31,6 +31,16 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
 
     Page<OrderEntity> findBySellerIdAndStatusOrderByCreatedAtDescIdDesc(Long sellerId, String status, Pageable pageable);
 
+    Page<OrderEntity> findBySellerIdAndStatusInOrderByCreatedAtDescIdDesc(Long sellerId, java.util.Collection<String> statuses, Pageable pageable);
+
+    long countBySellerIdAndStatusIn(Long sellerId, java.util.Collection<String> statuses);
+
+    @Query("SELECT COALESCE(SUM(o.sellerProceeds), 0) FROM OrderEntity o WHERE o.sellerId = :sellerId AND o.status IN :statuses")
+    java.math.BigDecimal sumSellerProceedsBySellerIdAndStatusIn(
+            @Param("sellerId") Long sellerId,
+            @Param("statuses") java.util.Collection<String> statuses
+    );
+
     Optional<OrderEntity> findByIdAndBuyerId(Long id, Long buyerId);
 
     List<OrderEntity> findByCheckoutGroupId(java.util.UUID checkoutGroupId);
