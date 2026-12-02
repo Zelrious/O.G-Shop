@@ -1,4 +1,4 @@
-import { Category, PageResponse, ProductDetail, ProductFilterParams, ProductSummary } from './types';
+import { Category, PageResponse, ProductDetail, ProductFilterParams, ProductSummary, RecommendationResponse } from './types';
 import { MOCK_CATEGORIES, MOCK_PRODUCTS } from '../../shared/data/mockData';
 import { authApi } from '../auth/authApi';
 
@@ -224,5 +224,22 @@ export const marketplaceApi = {
     }
     const product = (await res.json()) as ProductDetail;
     return { state: 'ACTIVE', product };
+  },
+
+  /**
+   * UC14 — Personalized product recommendations for authenticated BUYER.
+   * Never falls back to mock data so error + retry and empty states work authentically.
+   */
+  async getRecommendations(limit = 8, signal?: AbortSignal): Promise<RecommendationResponse> {
+    const res = await authApi.authorizedFetch(`/catalog/recommendations?limit=${limit}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(body.message || `Không thể tải gợi ý sản phẩm (${res.status}).`);
+    }
+    return (await res.json()) as RecommendationResponse;
   },
 };

@@ -1,5 +1,5 @@
 import { Icon } from '../shared/components/Icon/Icon';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   Category,
@@ -7,13 +7,112 @@ import {
   marketplaceApi,
   ProductCard,
 } from '../features/marketplace';
-import { LoadingSkeleton } from '../shared/components';
+import { useAuth } from '../features/auth';
+import { Alert, LoadingSkeleton } from '../shared/components';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuth();
   const [searchParams] = useSearchParams();
   const pendingOrderId = searchParams.get('pendingOrder');
   const [dismissPending, setDismissPending] = useState(false);
+
+  const buyerUserId =
+    isAuthenticated && user && user.roles.includes('BUYER') ? user.userId : null;
+
+  const [recommendations, setRecommendations] = useState<ProductSummary[]>([]);
+  const [recLoading, setRecLoading] = useState(false);
+  const [recError, setRecError] = useState<string | null>(null);
+  const [recStaleNotice, setRecStaleNotice] = useState<string | null>(null);
+  const recSeqRef = useRef(0);
+  const recAbortRef = useRef<AbortController | null>(null);
+  const activeBuyerRef = useRef<number | null>(buyerUserId);
+
+  const fetchRecommendations = useCallback((targetBuyerId: number | null) => {
+    recAbortRef.current?.abort();
+    const seq = ++recSeqRef.current;
+
+    if (targetBuyerId === null) {
+      setRecommendations([]);
+      setRecError(null);
+      setRecStaleNotice(null);
+      setRecLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    recAbortRef.current = controller;
+    setRecLoading(true);
+    setRecError(null);
+
+    marketplaceApi
+      .getRecommendations(8, controller.signal)
+      .then((res) => {
+        if (recSeqRef.current !== seq || activeBuyerRef.current !== targetBuyerId) {
+          return;
+        }
+        setRecommendations(res.items || []);
+        setRecLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return;
+        if (recSeqRef.current !== seq || activeBuyerRef.current !== targetBuyerId) {
+          return;
+        }
+        setRecommendations([]);
+        setRecError(
+          err instanceof Error ? err.message : 'Không thể tải danh sách gợi ý lúc này.'
+        );
+        setRecLoading(false);
+      });
+  }, []);
+
+  useEffect(() => {
+    activeBuyerRef.current = buyerUserId;
+    setRecommendations([]);
+    setRecError(null);
+    setRecStaleNotice(null);
+    fetchRecommendations(buyerUserId);
+    return () => {
+      recAbortRef.current?.abort();
+    };
+  }, [buyerUserId, fetchRecommendations]);
+
+  const handleRecommendationClick = useCallback(
+    async (product: ProductSummary, event: React.MouseEvent<HTMLAnchorElement>) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      event.preventDefault();
+      const clickBuyerId = activeBuyerRef.current;
+      const clickSeq = recSeqRef.current;
+      setRecStaleNotice(null);
+      try {
+        const live = await marketplaceApi.fetchLiveProductStatus(product.productId);
+        if (activeBuyerRef.current !== clickBuyerId || recSeqRef.current !== clickSeq) {
+          return;
+        }
+        if (live.state === 'UNAVAILABLE') {
+          setRecStaleNotice(
+            `Tin đăng "${product.title}" không còn công khai nữa. Danh sách gợi ý đã được làm mới.`
+          );
+          fetchRecommendations(clickBuyerId);
+          return;
+        }
+        navigate(`/products/${product.productId}`);
+      } catch (err: unknown) {
+        if (activeBuyerRef.current !== clickBuyerId || recSeqRef.current !== clickSeq) {
+          return;
+        }
+        setRecStaleNotice(
+          err instanceof Error
+            ? err.message
+            : 'Không thể kiểm tra trạng thái tin đăng. Vui lòng thử lại.'
+        );
+      }
+    },
+    [fetchRecommendations, navigate]
+  );
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [products, setProducts] = useState<ProductSummary[]>([]);
@@ -248,6 +347,136 @@ export const HomePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* 1b. Gợi ý cho bạn (UC14 — dành riêng cho Buyer đã đăng nhập) */}
+      {buyerUserId !== null && (
+        <section
+          aria-label="Gợi ý cho bạn"
+          data-testid="buyer-recommendations-section"
+          style={{
+            background: 'var(--og-color-surface)',
+            border: '1px solid var(--og-color-border)',
+            borderRadius: 'var(--og-radius-lg)',
+            padding: '22px 24px',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '12px',
+              marginBottom: '16px',
+            }}
+          >
+            <div>
+              <h2
+                style={{
+                  fontSize: '1.3rem',
+                  fontWeight: 800,
+                  margin: '0 0 4px',
+                  color: 'var(--og-color-text-primary)',
+                }}
+              >
+                Gợi ý cho bạn
+              </h2>
+              <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--og-color-text-muted)' }}>
+                Đề xuất theo danh mục và từ khóa bạn đã xem hoặc tìm kiếm gần đây
+              </p>
+            </div>
+            <Link
+              to="/marketplace"
+              style={{
+                fontSize: '0.88rem',
+                fontWeight: 700,
+                color: 'var(--og-color-primary)',
+                textDecoration: 'none',
+              }}
+            >
+              Tìm thêm sản phẩm →
+            </Link>
+          </div>
+
+          {recStaleNotice && (
+            <div data-testid="recommendations-stale-notice" style={{ marginBottom: '14px' }}>
+              <Alert type="warning">{recStaleNotice}</Alert>
+            </div>
+          )}
+
+          {recLoading ? (
+            <div data-testid="recommendations-loading">
+              <LoadingSkeleton type="product-grid" count={4} />
+            </div>
+          ) : recError ? (
+            <div
+              data-testid="recommendations-error"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'flex-start',
+                gap: '12px',
+                padding: '16px',
+                borderRadius: 'var(--og-radius-md)',
+                background: 'var(--og-color-surface-subtle, #fef2f2)',
+                border: '1px solid var(--og-color-border)',
+              }}
+            >
+              <Alert type="danger">{recError}</Alert>
+              <button
+                type="button"
+                className="og-button og-button--outline og-button--sm"
+                data-testid="recommendations-retry-btn"
+                onClick={() => fetchRecommendations(buyerUserId)}
+              >
+                Thử lại
+              </button>
+            </div>
+          ) : recommendations.length > 0 ? (
+            <div
+              className="og-marketplace-grid"
+              role="feed"
+              aria-label="Danh sách sản phẩm gợi ý cho bạn"
+              data-testid="recommendations-grid"
+            >
+              {recommendations.map((product) => (
+                <ProductCard
+                  key={product.productId}
+                  product={product}
+                  onCardClick={handleRecommendationClick}
+                />
+              ))}
+            </div>
+          ) : (
+            <div
+              data-testid="recommendations-empty"
+              style={{
+                textAlign: 'center',
+                padding: '28px 16px',
+                borderRadius: 'var(--og-radius-md)',
+                border: '1px dashed var(--og-color-border)',
+              }}
+            >
+              <p
+                style={{
+                  margin: '0 0 12px',
+                  color: 'var(--og-color-text-secondary)',
+                  fontSize: '0.92rem',
+                }}
+              >
+                Chưa có gợi ý phù hợp cho bạn. Hãy xem hoặc tìm kiếm vài món đồ để nhận đề xuất sát nhu cầu hơn.
+              </p>
+              <Link
+                to="/marketplace"
+                className="og-button og-button--outline og-button--sm"
+                data-testid="recommendations-uc12-link"
+              >
+                Khám phá & tìm kiếm sản phẩm →
+              </Link>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* 2. Món đồ cũ mới lên sàn hôm nay (Sản phẩm nổi bật) */}
       <section aria-label="Danh sách món đồ cũ">

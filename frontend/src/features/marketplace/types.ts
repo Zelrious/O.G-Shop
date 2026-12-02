@@ -70,6 +70,11 @@ export interface PageResponse<T> {
   hasNext: boolean;
 }
 
+export interface RecommendationResponse {
+  items: ProductSummary[];
+  total: number;
+}
+
 export interface ProductFilterParams {
   query?: string;
   categoryId?: number;
