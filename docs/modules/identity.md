@@ -1,5 +1,12 @@
 # Identity Module
 
+## Gói 1 Đợt 1B: API Quản Lý Tài Khoản KTV (`UC66`) — TASK-0130 / 2026-12-02
+
+- `AdminKtvAccountController` / `AdminKtvAccountService` / `AdminKtvRepository` / `AdminKtvDtos`: cung cấp bộ endpoint chỉ dành cho `ADMIN` (`/api/v1/admin/ktv-accounts/**`: `GET`, `POST`, `PUT /{userId}`, `POST /{userId}/status`, `POST /{userId}/reset-password`), đồng thời khai báo khóa `.hasRole("ADMIN")` tại `SecurityConfig`.
+- Bảo mật vòng đời phiên: khi vô hiệu hóa (`SUSPENDED`/`LOCKED`/`DEACTIVATED`) hoặc đặt lại mật khẩu KTV, tự động tăng `public.users.credential_version` nguyên tử và thu hồi toàn bộ `og_compat.refresh_sessions` để cắt JWT cũ tức thì; không cho phép đổi vai trò ngoài `KTV` và ghi `audit_logs` (`UC77`).
+- Tổng hợp khối lượng xử lý thật của từng KTV từ `product_moderation_decisions`, `ekyc_decisions`, `case_decisions` và nối giao diện `AdminKtvAccountsPage.tsx` + `adminKtvApi.ts` (gỡ hoàn toàn `useManagementStore`).
+- Kiểm chứng: `AdminKtvAccountServiceTest` (4/4 PASS), `AdminConsoleEndpointsSecurityTest` (3/3 PASS), `AdminKtvAccountsPage.test.tsx` PASS, full `mvnw verify -o` (1640 run / 0 fail / 0 error).
+
 ## Mở Quyền Quản Lý Chặn Cá Nhân 2 Chiều Cho Cả Người Mua & Người Bán — TASK-0128 / 2026-12-01
 
 - `DefaultConversationIdentityFacade.requireBlockManager(long actor)`: gỡ ràng buộc chỉ `SELLER`, cho phép mọi tài khoản khách hàng (`BUYER` hoặc `SELLER`, ngoại trừ `KTV`/`ADMIN` thông qua `customer(actor)`) quản lý danh sách chặn cá nhân, giữ kiểm tra `access.requireAllowed(actor, "NEW_TRANSACTIONS")`.

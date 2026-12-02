@@ -1,5 +1,20 @@
 # Project Status
 
+## Gói 1 (Đợt 1B): Chuyển Toàn Bộ 5 Màn Hình Admin Console & `AdminLayoutShell` Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) — TASK-0130 / 2026-12-02
+
+- **Mục tiêu**:
+  - **Không phát sinh migration Flyway mới** (tái sử dụng hoàn toàn schema `V1–V71`).
+  - **Backend (`shared`, `identity`, `commerce`, `platform`)**:
+    - `SecurityConfig`: khóa `.hasRole("ADMIN")` cho 5 nhóm endpoint `/api/v1/admin/{ktv-accounts,audit-logs,system-fees,broadcasts,alerts}/**`.
+    - `identity` (`UC66`): `AdminKtvAccountController` / `Service` / `Repository` — CRUD & quản lý trạng thái KTV, đặt lại mật khẩu, tăng `credential_version` & thu hồi `refresh_sessions` tức thì, thống kê xử lý KTV thật, ghi `audit_logs`.
+    - `commerce` (`UC72` + `UC50`): `AdminSystemFeeController` / `Service` / `Repository` — đọc/lập lịch phiên bản phí đăng bán (`listing_fee_policies`, tuân thủ `og_guard_fee_policy()` `V16`) và phí giao dịch (`system_fee_policies`), ghi `audit_logs` & phát thông báo xác nhận `UC50_FEE_POLICY_UPDATED`.
+    - `platform` (`UC77`, `UC57`/`UC58`, `UC52`): tra cứu & xuất CSV nhật ký hệ thống thật (`audit_logs`, che trường nhạy cảm, chống CSV Injection), xem trước & phát thông báo diện rộng idempotent (`outbox_events` + `notification_dispatches` + `notifications`), và trung tâm cảnh báo đối soát thanh toán + hộp thư Admin (`payment_alert_requests`, `payment_reconciliation_cases`, `notifications`).
+  - **Frontend**: Gỡ 100% `useManagementStore` và `alert(...)` khỏi toàn bộ 5 trang Admin (`AdminKtvAccountsPage`, `AdminAuditLogsPage`, `AdminSystemFeesPage`, `AdminBroadcastsPage`, `AdminEmergencyAlertsPage`) và `AdminLayoutShell` (dùng badge chưa đọc thật từ `notificationApi.list(0, 1)`).
+- **Kiểm thử**:
+  - Backend bộ test mới `TASK-0130` (`AdminKtvAccountServiceTest` 4/4, `AdminSystemFeeServiceTest` 3/3, `AdminAuditLogServiceTest` 3/3, `AdminBroadcastServiceTest` 3/3, `AdminAlertServiceTest` 2/2, `AdminConsoleEndpointsSecurityTest` 3/3): **18/18 PASS**.
+  - Backend toàn bộ (`mvnw verify -o`): **`Tests run: 1640, Failures: 0, Errors: 0, Skipped: 461`**, `jar` + `spring-boot:3.5.16:repackage` → **`BUILD SUCCESS`**.
+  - Frontend: `eslint --max-warnings=0` (0 lỗi/0 cảnh báo), `tsc -b --pretty false` (0 lỗi), Vitest **71/71 file active — 349/349 tests PASS** (`2` file `.live.test.tsx` / `5` live tests skipped), `vite build` PASS (`536ms`).
+
 ## Gói 1 (Đợt 1A): Dữ Liệu Thật Cho Seller Dashboard, Khiếu Nại eKYC & Giao Diện Thưởng KPI Seller (Row 63) — TASK-0129 / 2026-12-02
 
 - **Mục tiêu**:

@@ -1,5 +1,13 @@
 # Platform Module
 
+## Gói 1 Đợt 1B: Audit Logs (`UC77`), Broadcasts (`UC57`/`UC58`), Cảnh Báo Admin (`UC52`) & `AdminLayoutShell` — TASK-0130 / 2026-12-02
+
+- **Lịch sử thao tác hệ thống (`UC77`)**: `AdminAuditLogController` / `AdminAuditLogService` / `AdminAuditLogRepository` / `AdminAuditDtos` (`GET /api/v1/admin/audit-logs`, `GET /api/v1/admin/audit-logs/export`), đọc trực tiếp `public.audit_logs` (chỉ đọc), lọc đa chiều (từ khóa, vai trò, loại đối tượng, hành động, khoảng thời gian), che khóa nhạy cảm (`password`, `token`, `secret`, `otp`, `hash`, `cccd`, `bank`, v.v. theo `BR-UC77-03`) và chống CSV Formula Injection.
+- **Điều hướng & Phát thông báo (`UC57` + `UC58`)**: `AdminBroadcastController` / `AdminBroadcastService` / `AdminBroadcastRepository` / `AdminBroadcastDtos` (`GET /api/v1/admin/broadcasts`, `POST /preview`, `POST`), xem trước số lượng người nhận thật theo nhóm, lưu nguyên tử `public.outbox_events` -> `og_compat.notification_dispatches` (idempotent `command_key`) -> phân phát batch `public.notifications` (`ON CONFLICT DO NOTHING`) + ghi `audit_logs`.
+- **Trung tâm cảnh báo vận hành Admin (`UC52` / Payment Alerts)**: `AdminAlertController` / `AdminAlertService` / `AdminAlertRepository` / `AdminAlertDtos` (`GET /api/v1/admin/alerts`, `POST /payment-cases/{caseId}/resolve`), tổng hợp cảnh báo đối soát thanh toán từ `og_compat.payment_alert_requests` + `og_compat.payment_reconciliation_cases` và hộp thư thông báo Admin (`public.notifications`).
+- **Frontend**: bổ sung 3 API client (`adminAuditApi.ts`, `adminBroadcastApi.ts`, `adminAlertsApi.ts`), đích `ADMIN_SYSTEM_FEES` trong `notificationApi.ts`, viết lại `AdminAuditLogsPage.tsx`, `AdminBroadcastsPage.tsx`, `AdminEmergencyAlertsPage.tsx` và chuyển `AdminLayoutShell.tsx` sang badge chưa đọc thật từ `notificationApi.list(0, 1)` (0 `useManagementStore`, 0 `alert(...)` trên toàn bộ Admin Console).
+- **Kiểm chứng**: `AdminAuditLogServiceTest` (3/3), `AdminBroadcastServiceTest` (3/3), `AdminAlertServiceTest` (2/2), `AdminConsoleEndpointsSecurityTest` (3/3), toàn bộ 6 file test Frontend Admin + `AdminLayoutShell.test.tsx` PASS; full Backend `mvnw verify -o` (`1640 run / 0 fail / 0 error`) và full Frontend `lint`/`typecheck`/`vitest` (`71/71` active files, `349/349` tests)/`build` PASS.
+
 ## Đồng Bộ Ẩn Hồ Sơ Người Bán Công Khai Khi Có Quan Hệ Chặn 2 Chiều — TASK-0128 / 2026-12-01
 
 - `PublicSellerProfileController`: đọc ngữ cảnh `Authentication` tùy chọn (hỗ trợ cả JWT đã đăng nhập và khách vãng lai/anonymous, tương thích `MockMvcBuilders.standaloneSetup`).

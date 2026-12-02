@@ -1,5 +1,13 @@
 # Project Backlog
 
+## TASK-0130 — Gói 1 (Đợt 1B): Chuyển 5 Màn Hình Admin Còn Lại Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) / VERIFIED
+
+- [x] `AdminKtvAccountsPage` (`UC66`): quản lý danh sách/tạo/sửa/khóa/mở/đặt lại mật khẩu KTV qua `/api/v1/admin/ktv-accounts/**` (tăng `credential_version` + thu hồi `refresh_sessions` + ghi `audit_logs`), gỡ 100% `useManagementStore`.
+- [x] `AdminAuditLogsPage` (`UC77`): tra cứu & xuất CSV nhật ký thao tác hệ thống thật từ `/api/v1/admin/audit-logs/**` (che khóa nhạy cảm `BR-UC77-03`, chống CSV Formula Injection).
+- [x] `AdminSystemFeesPage` (`UC72` + `UC50`): đọc/lập lịch chính sách phí đăng bán (`listing_fee_policies`, tuân thủ `og_guard_fee_policy()` `V16`) & phí giao dịch (`system_fee_policies`) qua `/api/v1/admin/system-fees/**`, ghi `audit_logs` & phát thông báo `UC50_FEE_POLICY_UPDATED`.
+- [x] `AdminBroadcastsPage` (`UC57`/`UC58`), `AdminEmergencyAlertsPage` (`UC52`) & `AdminLayoutShell`: phát thông báo diện rộng idempotent (`/api/v1/admin/broadcasts/**`), theo dõi & xử lý cảnh báo đối soát thanh toán + hộp thư Admin (`/api/v1/admin/alerts/**`), chuyển badge chưa đọc `AdminLayoutShell` sang `notificationApi.list(0, 1)`.
+- [x] **Kiểm thử**: Backend 6 suite mới **18/18 PASS**, full offline `mvnw verify -o` (`1640 run / 0 fail / 0 error / 461 skipped`, `BUILD SUCCESS`), Frontend `lint`/`typecheck`/`vitest` (`71/71` active files, `349/349` tests PASS)/`build` PASS.
+
 ## TASK-0129 — Gói 1 (Đợt 1A): Dữ Liệu Thật Cho Seller Dashboard, Khiếu Nại eKYC & Giao Diện Thưởng KPI Seller (Row 63) / VERIFIED
 
 - [x] **Backend (`commerce`)**: `GET /api/v1/commerce/seller/dashboard-summary` (`OrderController` / `OrderManagementService` / `OrderRepository`). *(KTV Escrow Monitor `UC71` dùng bản đã merge ở PR #34–#35 trên `main`).*

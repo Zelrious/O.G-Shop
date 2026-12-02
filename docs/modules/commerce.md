@@ -1,5 +1,12 @@
 # Commerce Module
 
+## Gói 1 Đợt 1B: Quản Lý Chính Sách Phí Hệ Thống & Thông Báo Cập Nhật Phí (`UC72` + `UC50`) — TASK-0130 / 2026-12-02
+
+- `AdminSystemFeeController` / `AdminSystemFeeService` / `AdminSystemFeeRepository` / `AdminSystemFeeDtos`: cung cấp `GET /api/v1/admin/system-fees`, `POST /api/v1/admin/system-fees/listing-policies`, `POST /api/v1/admin/system-fees/transaction-policies` (`@PreAuthorize("hasRole('ADMIN')")` + `SecurityConfig`).
+- Tuân thủ bất biến lịch sử của trigger `og_guard_fee_policy()` (`V16`) trên `og_compat.listing_fee_policies`: không xóa/sửa chính sách cũ, yêu cầu `effectiveFrom` trong tương lai, kiểm tra chồng lấn, đóng mốc `effective_until` của bản hiện hành trước khi chèn phiên bản nối tiếp; tuân thủ trạng thái hợp lệ (`DRAFT`/`ACTIVE`/`RETIRED`) và `effective_to > effective_from` trên `og_compat.system_fee_policies`.
+- Ghi nhật ký `audit_logs` (`UC77`) và phát thông báo xác nhận `UC50_FEE_POLICY_UPDATED` (`UC50`, đích `ADMIN_SYSTEM_FEES`) cho Admin; nối giao diện `AdminSystemFeesPage.tsx` + `adminFeesApi.ts` kèm mô phỏng top-up `BR-UC72-02` và gỡ 100% `useManagementStore`.
+- Kiểm chứng: `AdminSystemFeeServiceTest` (3/3 PASS), `AdminConsoleEndpointsSecurityTest` (3/3 PASS), `AdminSystemFeesPage.test.tsx` PASS, full `mvnw verify -o` (1640 run / 0 fail / 0 error).
+
 ## Gói 1 Đợt 1A: Seller Dashboard dữ liệu thật & Giao diện Thưởng KPI Seller (Row 63) — TASK-0129 / 2026-12-02
 
 - `OrderController` / `OrderManagementService` / `OrderRepository`: bổ sung `GET /api/v1/commerce/seller/dashboard-summary` trả về `SellerDashboardSummaryResponse` (tổng tiền Escrow đang giữ, số tiền tranh chấp, đếm đơn chờ đóng gói / đang giao / hoàn tất / tranh chấp và 5 đơn gần nhất cần xử lý của chính Seller từ JWT).

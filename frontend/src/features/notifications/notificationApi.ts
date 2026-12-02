@@ -2,7 +2,7 @@ import { authApi } from '../auth';
 
 export interface NotificationItem {
   id: number; type: string; title: string; content: string; read: boolean; createdAt: string;
-  destination: 'SELLER_LISTING' | 'KTV_MODERATION' | 'ACCOUNT_SELF' | 'KTV_ACCOUNT' | 'CONVERSATION' | 'VOUCHER_WALLET' | 'ADMIN_VOUCHERS' | 'KTV_VOUCHERS' | 'ORDER_DETAIL' | 'KTV_DISPUTES' | 'KTV_COMPLAINTS' | 'ADMIN_ESCALATED_CASES' | null; orderId?: number | null; orderRole?: 'BUYER' | 'SELLER' | null; productId: number | null; userId?: number | null; conversationId?: number | null;
+  destination: 'SELLER_LISTING' | 'KTV_MODERATION' | 'ACCOUNT_SELF' | 'KTV_ACCOUNT' | 'CONVERSATION' | 'VOUCHER_WALLET' | 'ADMIN_VOUCHERS' | 'KTV_VOUCHERS' | 'ORDER_DETAIL' | 'KTV_DISPUTES' | 'KTV_COMPLAINTS' | 'ADMIN_ESCALATED_CASES' | 'ADMIN_SYSTEM_FEES' | null; orderId?: number | null; orderRole?: 'BUYER' | 'SELLER' | null; productId: number | null; userId?: number | null; conversationId?: number | null;
 }
 export interface NotificationPage { items: NotificationItem[]; page: number; size: number; totalElements: number; unreadCount: number }
 async function response<T>(value: Response): Promise<T> {
@@ -26,6 +26,7 @@ export function notificationTarget(item: NotificationItem, roles: string[]): str
   }
   if (item.destination === 'KTV_DISPUTES' && roles.includes('KTV')) return '/ktv/disputes';
   if (item.destination === 'ADMIN_ESCALATED_CASES' && roles.includes('ADMIN')) return '/admin/escalated-cases';
+  if ((item.destination === 'ADMIN_SYSTEM_FEES' || item.type === 'UC50_FEE_POLICY_UPDATED') && roles.includes('ADMIN')) return '/admin/system-fees';
   if (item.destination === 'KTV_COMPLAINTS' && roles.includes('KTV')) return '/ktv/complaints';
   if (item.type === 'UC49_SYSTEM_ISSUE') return '/system-complaints';
   if (item.type === 'DISPUTE_BUYER') return '/orders';
