@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { PageHeader } from '../../shared/components';
+import { Alert, Badge, PageHeader, Select } from '../../shared/components';
 import {
   AdminAssigneeOption,
   AdminEscalatedCaseSummary,
@@ -7,6 +7,7 @@ import {
   returnCaseApi,
 } from '../../features/disputes/returnCaseApi';
 import { Uc83SettlementConfirmPanel } from '../../features/disputes/Uc83SettlementConfirmPanel';
+import './admin-escalated-cases.css';
 
 export const AdminEscalatedCasesPage: React.FC = () => {
   const [items, setItems] = useState<AdminEscalatedCaseSummary[]>([]);
@@ -156,124 +157,97 @@ export const AdminEscalatedCasesPage: React.FC = () => {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="og-esc-page">
       <PageHeader
         title="Hồ sơ Trả hàng Leo thang SLA (Admin)"
-        description="Danh sách các hồ sơ Vòng 2 quá hạn SLA 48 giờ của KTV cần Quản trị viên ra phán quyết cuối cùng."
+        description="Danh sách các hồ sơ Vòng 2 quá hạn SLA 48 giờ của KTV và khiếu nại hệ thống cần Quản trị viên ra phán quyết cuối cùng."
       />
 
       {bannerSuccess && (
-        <div
-          role="status"
-          style={{
-            padding: '10px 14px',
-            borderRadius: 8,
-            background: '#dcfce7',
-            border: '1px solid #86efac',
-            color: '#166534',
-            fontWeight: 600,
-          }}
-        >
+        <Alert type="success" role="status">
           {bannerSuccess}
-        </div>
+        </Alert>
       )}
 
-      {errorMsg && (
-        <div
-          role="alert"
-          style={{
-            padding: '10px 14px',
-            borderRadius: 8,
-            background: '#fef2f2',
-            border: '1px solid #fca5a5',
-            color: '#991b1b',
-          }}
-        >
-          {errorMsg}
-        </div>
-      )}
+      {errorMsg && <Alert type="danger">{errorMsg}</Alert>}
 
-      <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input
-          type="text"
-          placeholder="Lọc theo KTV ID..."
-          value={ktvIdFilter}
-          onChange={(e) => setKtvIdFilter(e.target.value)}
-          style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid #cbd5e1', minWidth: 180 }}
-        />
-        <button
-          type="button"
-          className="og-button og-button--secondary"
-          onClick={() => void loadEscalated(0)}
-          disabled={loading}
-        >
-          {loading ? 'Đang tải...' : 'Làm mới danh sách'}
-        </button>
-        <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
+      <section className="og-esc-toolbar" aria-label="Bộ lọc hồ sơ leo thang">
+        <div className="og-esc-toolbar__group">
+          <input
+            type="text"
+            className="og-esc-input"
+            aria-label="Lọc theo KTV ID"
+            placeholder="Lọc theo KTV ID..."
+            value={ktvIdFilter}
+            onChange={(e) => setKtvIdFilter(e.target.value)}
+            style={{ minWidth: 190 }}
+          />
+          <button
+            type="button"
+            className="og-button og-button--secondary og-button--sm"
+            onClick={() => void loadEscalated(0)}
+            disabled={loading}
+          >
+            {loading ? 'Đang tải...' : 'Làm mới danh sách'}
+          </button>
+        </div>
+        <span className="og-esc-toolbar__count">
           Tổng số hồ sơ leo thang: <strong>{totalElements}</strong>
         </span>
-      </div>
+      </section>
 
       {items.length === 0 && !loading ? (
-        <div
-          style={{
-            padding: 24,
-            borderRadius: 10,
-            border: '1px solid #e2e8f0',
-            background: '#fff',
-            color: '#64748b',
-            textAlign: 'center',
-          }}
-        >
+        <div className="og-esc-empty">
           Hiện chưa có hồ sơ trả hàng nào bị leo thang quá hạn SLA.
         </div>
       ) : (
-        <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 10, border: '1px solid #e2e8f0' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.88rem' }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left' }}>
-                <th style={{ padding: '10px 12px' }}>Case #</th>
-                <th style={{ padding: '10px 12px' }}>Đơn hàng #</th>
-                <th style={{ padding: '10px 12px' }}>Trạng thái</th>
-                <th style={{ padding: '10px 12px' }}>KTV phụ trách</th>
-                <th style={{ padding: '10px 12px' }}>Hạn SLA</th>
-                <th style={{ padding: '10px 12px' }}>Thao tác</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.caseId} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '10px 12px', fontWeight: 700 }}>#{item.caseId}</td>
-                  <td style={{ padding: '10px 12px' }}>#{item.orderId}</td>
-                  <td style={{ padding: '10px 12px' }}>{item.state}</td>
-                  <td style={{ padding: '10px 12px' }}>{item.assignedKtvId ? `KTV #${item.assignedKtvId}` : 'Chưa gán'}</td>
-                  <td style={{ padding: '10px 12px' }}>
-                    {item.slaDeadline ? new Date(item.slaDeadline).toLocaleString('vi-VN') : '—'}
-                  </td>
-                  <td style={{ padding: '10px 12px' }}>
-                    <button
-                      type="button"
-                      className="og-button og-button--primary"
-                      onClick={() => handleOpenDrawer(item)}
-                      style={{ padding: '6px 12px', fontSize: '0.82rem' }}
-                    >
-                      Xét duyệt Vòng 2
-                    </button>
-                  </td>
+        <div className="og-esc-card">
+          <div className="og-esc-table-wrap">
+            <table className="og-esc-table">
+              <thead>
+                <tr>
+                  <th>Case #</th>
+                  <th>Đơn hàng #</th>
+                  <th>Trạng thái</th>
+                  <th>KTV phụ trách</th>
+                  <th>Hạn SLA</th>
+                  <th>Thao tác</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.caseId}>
+                    <td><strong>#{item.caseId}</strong></td>
+                    <td>#{item.orderId}</td>
+                    <td><Badge variant="warning">{item.state}</Badge></td>
+                    <td>{item.assignedKtvId ? `KTV #${item.assignedKtvId}` : 'Chưa gán'}</td>
+                    <td>
+                      {item.slaDeadline ? new Date(item.slaDeadline).toLocaleString('vi-VN') : '—'}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="og-button og-button--primary og-button--sm"
+                        onClick={() => handleOpenDrawer(item)}
+                      >
+                        Xét duyệt Vòng 2
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 
       {totalPages > 1 && (
-        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center' }}>
+        <div className="og-esc-pagination">
           <button
             type="button"
             disabled={page <= 0 || loading}
             onClick={() => void loadEscalated(page - 1)}
-            className="og-button og-button--secondary"
+            className="og-button og-button--secondary og-button--sm"
           >
             Trang trước
           </button>
@@ -284,7 +258,7 @@ export const AdminEscalatedCasesPage: React.FC = () => {
             type="button"
             disabled={page + 1 >= totalPages || loading}
             onClick={() => void loadEscalated(page + 1)}
-            className="og-button og-button--secondary"
+            className="og-button og-button--secondary og-button--sm"
           >
             Trang sau
           </button>
@@ -292,71 +266,42 @@ export const AdminEscalatedCasesPage: React.FC = () => {
       )}
 
       {selected && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.55)',
-            zIndex: 1200,
-            display: 'flex',
-            justifyContent: 'flex-end',
-          }}
-          onClick={() => setSelected(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              width: '100%',
-              maxWidth: 520,
-              background: '#fff',
-              height: '100%',
-              overflowY: 'auto',
-              padding: 20,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 14,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <h3 style={{ margin: 0 }}>Phán quyết Admin Vòng 2 — Case #{selected.caseId}</h3>
-              <button type="button" onClick={() => setSelected(null)} className="og-button og-button--secondary">
+        <div className="og-esc-drawer-backdrop" onClick={() => setSelected(null)}>
+          <div className="og-esc-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="og-esc-drawer__head">
+              <h3 className="og-esc-drawer__title">Phán quyết Admin Vòng 2 — Case #{selected.caseId}</h3>
+              <button type="button" onClick={() => setSelected(null)} className="og-button og-button--secondary og-button--sm">
                 Đóng
               </button>
             </div>
 
-            <div style={{ fontSize: '0.86rem', color: '#475569' }}>
+            <div className="og-esc-drawer__meta">
               Đơn hàng: <strong>#{selected.orderId}</strong> · Trạng thái: <strong>{selected.state}</strong>
             </div>
 
-            {drawerError && (
-              <div role="alert" style={{ padding: 10, borderRadius: 8, background: '#fef2f2', color: '#991b1b' }}>
-                {drawerError}
-              </div>
-            )}
+            {drawerError && <Alert type="danger">{drawerError}</Alert>}
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={{ fontWeight: 600, fontSize: '0.85rem' }}>Kết quả phán quyết cuối cùng:</label>
-              <select
-                value={outcome}
-                onChange={(e) => {
-                  setOutcome(e.target.value as 'FULL_GOODS_REFUND' | 'EXEMPT_GOODS_REFUND');
-                  setConfirmStep(false);
-                }}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-              >
-                <option value="FULL_GOODS_REFUND">Hoàn tiền hàng 100% cho Người mua (FULL_GOODS_REFUND)</option>
-                <option value="EXEMPT_GOODS_REFUND">Miễn hoàn tiền hàng, giải ngân cho Người bán (EXEMPT_GOODS_REFUND)</option>
-              </select>
-            </div>
+            <Select
+              label="Kết quả phán quyết cuối cùng"
+              value={outcome}
+              onChange={(val) => {
+                setOutcome(val as 'FULL_GOODS_REFUND' | 'EXEMPT_GOODS_REFUND');
+                setConfirmStep(false);
+              }}
+              options={[
+                { value: 'FULL_GOODS_REFUND', label: 'Hoàn tiền hàng 100% cho Người mua' },
+                { value: 'EXEMPT_GOODS_REFUND', label: 'Miễn hoàn tiền hàng, giải ngân cho Người bán' },
+              ]}
+            />
 
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <label style={{ fontWeight: 600, fontSize: '0.85rem' }}>Lý do phán quyết (tối thiểu 10 ký tự):</label>
+            <div className="og-esc-field">
+              <label className="og-esc-field__label">Lý do phán quyết (tối thiểu 10 ký tự):</label>
               <textarea
+                className="og-esc-textarea"
                 rows={4}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Nhập căn cứ bằng chứng và quyết định của Quản trị viên..."
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
               />
             </div>
 
@@ -370,7 +315,7 @@ export const AdminEscalatedCasesPage: React.FC = () => {
                 Tiếp tục xác nhận phán quyết
               </button>
             ) : (
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div className="og-esc-actions-row">
                 <button
                   type="button"
                   className="og-button og-button--secondary"
@@ -381,35 +326,39 @@ export const AdminEscalatedCasesPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  className="og-button og-button--primary"
+                  className="og-button og-button--danger"
                   onClick={() => void handleSubmitDecision()}
                   disabled={submitting}
-                  style={{ background: '#dc2626', borderColor: '#dc2626' }}
                 >
                   {submitting ? 'Đang xử lý...' : 'Xác nhận ban hành phán quyết cuối cùng'}
                 </button>
               </div>
             )}
 
-            <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12 }}>
+            <div className="og-esc-divider-section">
               <Uc83SettlementConfirmPanel orderId={selected.orderId} />
             </div>
 
             {adminOptions.length > 0 && (
-              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <strong style={{ fontSize: '0.86rem' }}>Bàn giao Admin khác (PO-02 Option A)</strong>
-                <select value={handoverAdminId} onChange={(e) => setHandoverAdminId(e.target.value)} style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1' }}>
-                  <option value="">-- Chọn Admin nhận bàn giao --</option>
-                  {adminOptions.map((a) => (
-                    <option key={a.userId} value={a.userId}>{a.fullName} (#{a.userId})</option>
-                  ))}
-                </select>
+              <div className="og-esc-divider-section">
+                <strong style={{ fontSize: '0.88rem' }}>Bàn giao Admin khác</strong>
+                <Select
+                  label="Admin nhận bàn giao"
+                  hideLabel
+                  placeholder="-- Chọn Admin nhận bàn giao --"
+                  value={handoverAdminId}
+                  onChange={(val) => setHandoverAdminId(val)}
+                  options={adminOptions.map((a) => ({
+                    value: String(a.userId),
+                    label: `${a.fullName} (#${a.userId})`,
+                  }))}
+                />
                 <input
                   type="text"
+                  className="og-esc-input"
                   placeholder="Lý do bàn giao (bắt buộc)..."
                   value={handoverReason}
                   onChange={(e) => setHandoverReason(e.target.value)}
-                  style={{ padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1' }}
                 />
                 <button type="button" onClick={() => void handleHandover()} disabled={submitting} className="og-button og-button--secondary">
                   Bàn giao kèm lịch sử
@@ -421,58 +370,77 @@ export const AdminEscalatedCasesPage: React.FC = () => {
       )}
 
       {systemIssues.length > 0 && (
-        <div style={{ background: '#fff', borderRadius: 10, border: '1px solid #e2e8f0', padding: 16 }}>
-          <h3 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Khiếu nại lỗi hệ thống chuyển Admin (UC64/UC65/UC76)</h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <section className="og-esc-panel">
+          <h3 className="og-esc-panel__title">Khiếu nại lỗi hệ thống chuyển Admin</h3>
+          <div className="og-esc-issue-list">
             {systemIssues.map((s) => (
-              <div key={s.caseId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 10, border: '1px solid #e2e8f0', borderRadius: 8 }}>
+              <div key={s.caseId} className="og-esc-issue-row">
                 <div>
-                  <strong>SYS #{s.caseId}</strong> · Trạng thái: {s.state}
-                  <div style={{ fontSize: '0.82rem', color: '#64748b' }}>{s.description}</div>
+                  <strong>SYS #{s.caseId}</strong> · <Badge variant="info">{s.state}</Badge>
+                  <div className="og-esc-issue-row__desc">{s.description}</div>
                 </div>
-                <button type="button" className="og-button og-button--primary" onClick={() => {
-                  setSelectedSysIssue(s);
-                  setCompRecipientId(String(s.createdBy || ''));
-                }}>
+                <button
+                  type="button"
+                  className="og-button og-button--primary og-button--sm"
+                  onClick={() => {
+                    setSelectedSysIssue(s);
+                    setCompRecipientId(String(s.createdBy || ''));
+                  }}
+                >
                   Xét duyệt / Bồi thường
                 </button>
               </div>
             ))}
           </div>
-        </div>
+        </section>
       )}
 
       {selectedSysIssue && (
-        <div style={{ background: '#fff', borderRadius: 10, border: '1px solid #cbd5e1', padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <strong>Xét duyệt SYSTEM_ISSUE #{selectedSysIssue.caseId} ({selectedSysIssue.state})</strong>
+        <section className="og-esc-panel">
+          <strong>Xét duyệt hồ sơ hệ thống #{selectedSysIssue.caseId} ({selectedSysIssue.state})</strong>
           {selectedSysIssue.state === 'OPEN' || selectedSysIssue.state === 'REVIEWING' ? (
             <>
-              <select value={sysResolution} onChange={(e) => setSysResolution(e.target.value as 'CONFIRM_ISSUE' | 'REJECT_ISSUE')} style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }}>
-                <option value="CONFIRM_ISSUE">Chấp nhận lỗi hệ thống (CLOSED)</option>
-                <option value="REJECT_ISSUE">Bác khiếu nại (REJECTED — không tính sự cố)</option>
-              </select>
-              <textarea rows={2} placeholder="Lý do quyết định..." value={sysDecisionReason} onChange={(e) => setSysDecisionReason(e.target.value)} style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }} />
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="og-button og-button--primary" disabled={submitting} onClick={() => void handleDecideSysIssue()}>Lưu quyết định</button>
-                <button type="button" className="og-button og-button--secondary" onClick={() => setSelectedSysIssue(null)}>Đóng</button>
+              <Select
+                label="Kết quả xử lý khiếu nại hệ thống"
+                hideLabel
+                value={sysResolution}
+                onChange={(val) => setSysResolution(val as 'CONFIRM_ISSUE' | 'REJECT_ISSUE')}
+                options={[
+                  { value: 'CONFIRM_ISSUE', label: 'Chấp nhận lỗi hệ thống' },
+                  { value: 'REJECT_ISSUE', label: 'Bác khiếu nại (không tính sự cố)' },
+                ]}
+              />
+              <textarea
+                className="og-esc-textarea"
+                rows={2}
+                placeholder="Lý do quyết định..."
+                value={sysDecisionReason}
+                onChange={(e) => setSysDecisionReason(e.target.value)}
+              />
+              <div className="og-esc-actions-row">
+                <button type="button" className="og-button og-button--primary og-button--sm" disabled={submitting} onClick={() => void handleDecideSysIssue()}>Lưu quyết định</button>
+                <button type="button" className="og-button og-button--secondary og-button--sm" onClick={() => setSelectedSysIssue(null)}>Đóng</button>
               </div>
             </>
           ) : selectedSysIssue.state === 'CLOSED' ? (
             <>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <input type="number" placeholder="Voucher ID" value={compVoucherId} onChange={(e) => setCompVoucherId(e.target.value)} style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }} />
-                <input type="number" placeholder="Recipient ID" value={compRecipientId} onChange={(e) => setCompRecipientId(e.target.value)} style={{ padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }} />
-                <input type="text" placeholder="Lý do cấp voucher bồi thường..." value={compReason} onChange={(e) => setCompReason(e.target.value)} style={{ flex: 1, padding: 8, borderRadius: 6, border: '1px solid #cbd5e1' }} />
+              <div className="og-esc-actions-row">
+                <input type="number" className="og-esc-input" placeholder="Voucher ID" value={compVoucherId} onChange={(e) => setCompVoucherId(e.target.value)} />
+                <input type="number" className="og-esc-input" placeholder="Recipient ID" value={compRecipientId} onChange={(e) => setCompRecipientId(e.target.value)} />
+                <input type="text" className="og-esc-input" placeholder="Lý do cấp voucher bồi thường..." value={compReason} onChange={(e) => setCompReason(e.target.value)} style={{ flex: 1, minWidth: 200 }} />
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="og-button og-button--primary" disabled={submitting} onClick={() => void handleGrantVoucherComp()}>Cấp Voucher bồi thường (UC70)</button>
-                <button type="button" className="og-button og-button--secondary" onClick={() => setSelectedSysIssue(null)}>Đóng</button>
+              <div className="og-esc-actions-row">
+                <button type="button" className="og-button og-button--primary og-button--sm" disabled={submitting} onClick={() => void handleGrantVoucherComp()}>Cấp Voucher bồi thường</button>
+                <button type="button" className="og-button og-button--secondary og-button--sm" onClick={() => setSelectedSysIssue(null)}>Đóng</button>
               </div>
             </>
           ) : (
-            <div>Hồ sơ đã bị bác ({selectedSysIssue.state}) — không được phép bồi thường. <button type="button" onClick={() => setSelectedSysIssue(null)}>Đóng</button></div>
+            <div className="og-esc-actions-row" style={{ alignItems: 'center' }}>
+              <span>Hồ sơ đã bị bác ({selectedSysIssue.state}) — không được phép bồi thường.</span>
+              <button type="button" className="og-button og-button--secondary og-button--sm" onClick={() => setSelectedSysIssue(null)}>Đóng</button>
+            </div>
           )}
-        </div>
+        </section>
       )}
     </div>
   );

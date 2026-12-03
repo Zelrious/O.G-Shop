@@ -1,6 +1,6 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ListingForm } from './components/ListingForm';
 import { SellerListingItem } from './components/SellerListingItem';
 import { SellerListingsPage } from '../../pages/SellerListingsPage';
@@ -133,7 +133,7 @@ describe('ListingForm Component', () => {
 });
 
 describe('SellerListingItem Component', () => {
-  it('renders status badge and actions based on status: draft shows submit for review and edit', () => {
+  it('consolidates edit and submit actions into the 3-dot action menu for DRAFT listings', () => {
     const handlePublish = vi.fn();
     const handleHide = vi.fn();
     const handleSubmitForReview = vi.fn();
@@ -151,9 +151,16 @@ describe('SellerListingItem Component', () => {
     );
 
     expect(screen.getByText('Bản nháp')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Gửi duyệt/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Đăng bán/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Sửa/i })).toBeInTheDocument();
+    // Standalone action buttons are consolidated into the 3-dot menu
+    expect(screen.queryByRole('link', { name: /^Sửa$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Xem$/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Thao tác cho Bàn phím cơ Custom Akko/i }));
+    const menu = screen.getByRole('menu');
+    expect(within(menu).getByRole('menuitem', { name: /Gửi duyệt/i })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Sửa tin đăng/i })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Kết quả kiểm duyệt/i })).toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: /Đăng lại/i })).not.toBeInTheDocument();
   });
 });
 
@@ -216,7 +223,7 @@ describe('SellerListingsPage Component', () => {
     expect(screen.getByRole('button', { name: /Đăng tin đầu tiên/i })).toBeInTheDocument();
   });
 
-  it('enforces manual review: DRAFT has submit for review CTA instead of direct publish', async () => {
+  it('enforces manual review: DRAFT submits via action menu and has no direct publish action', async () => {
     const sellerAuth = createMockAuth({
       userId: 2,
       email: 'seller@ogshop.com',
@@ -260,13 +267,11 @@ describe('SellerListingsPage Component', () => {
       expect(screen.getByText('Bàn phím cơ Custom Akko')).toBeInTheDocument();
     });
 
-    // Should NOT have "Đăng bán" or "Đăng lại" button for DRAFT
-    expect(screen.queryByRole('button', { name: /Đăng bán/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Đăng lại/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Thao tác cho Bàn phím cơ Custom Akko/i }));
+    const menu = screen.getByRole('menu');
+    expect(within(menu).queryByRole('menuitem', { name: /Đăng bán|Đăng lại/i })).not.toBeInTheDocument();
 
-    // Primary CTA is "Gửi duyệt"
-    const submitBtn = screen.getByRole('button', { name: /Gửi duyệt/i });
-    fireEvent.click(submitBtn);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: /Gửi duyệt/i }));
 
     await waitFor(() => {
       expect(listingApi.submitProduct).toHaveBeenCalledWith(201);
@@ -275,7 +280,7 @@ describe('SellerListingsPage Component', () => {
     expect(await screen.findByText(/Đã gửi tin đăng cho KTV kiểm duyệt thành công/i)).toBeInTheDocument();
   });
 
-  it('allows republishing a HIDDEN listing directly to ACTIVE', async () => {
+  it('allows republishing a HIDDEN listing directly to ACTIVE via action menu', async () => {
     const sellerAuth = createMockAuth({
       userId: 2,
       email: 'seller@ogshop.com',
@@ -324,8 +329,8 @@ describe('SellerListingsPage Component', () => {
       expect(screen.getByText('Bàn phím cơ Custom Akko')).toBeInTheDocument();
     });
 
-    const republishBtn = screen.getByRole('button', { name: /Đăng lại/i });
-    fireEvent.click(republishBtn);
+    fireEvent.click(screen.getByRole('button', { name: /Thao tác cho Bàn phím cơ Custom Akko/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Đăng lại/i }));
 
     await waitFor(() => {
       expect(listingApi.publishProduct).toHaveBeenCalledWith(201);
@@ -334,7 +339,191 @@ describe('SellerListingsPage Component', () => {
     expect(await screen.findByText(/Đăng bán sản phẩm thành công/i)).toBeInTheDocument();
   });
 
-  it('displays real rejection reason and reviewedAt for REJECTED listing', () => {
+  it('opens live listing when clicking an ACTIVE card, uses shared Select for sorting, and confirms hide via modal', async () => {
+    const sellerAuth = createMockAuth({
+      userId: 2,
+      email: 'seller@ogshop.com',
+      fullName: 'Valid Seller',
+      roles: ['BUYER', 'SELLER'],
+      createdAt: '2026-09-20T10:00:00Z',
+    });
+
+    const cheapActive: SellerProductSummary = {
+      ...mockSellerProduct,
+      productId: 301,
+      title: 'Tai nghe Marshall Major IV',
+      listedPrice: 900000,
+      status: 'ACTIVE',
+      reviewedAt: '2026-10-05T08:00:00Z',
+    };
+    const priceyActive: SellerProductSummary = {
+      ...mockSellerProduct,
+      productId: 302,
+      title: 'Máy ảnh Sony A6400',
+      listedPrice: 12500000,
+      status: 'ACTIVE',
+      reviewedAt: '2026-10-06T08:00:00Z',
+    };
+
+    vi.mocked(listingApi.getSellerProducts).mockResolvedValue({
+      items: [cheapActive, priceyActive],
+      page: 0,
+      size: 50,
+      totalElements: 2,
+      totalPages: 1,
+      hasNext: false,
+    });
+    vi.mocked(listingApi.hideProduct).mockResolvedValue({
+      ...cheapActive,
+      status: 'HIDDEN',
+    } as SellerProductDetail);
+
+    const { container } = render(
+      <AuthContext.Provider value={sellerAuth}>
+        <MemoryRouter initialEntries={['/seller/listings']}>
+          <Routes>
+            <Route path="/seller/listings" element={<SellerListingsPage />} />
+            <Route path="/products/:productId" element={<h1>Chi tiết sản phẩm đang bán</h1>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Máy ảnh Sony A6400')).toBeInTheDocument();
+    });
+
+    // Shared Select component replaces native <select>
+    expect(container.querySelector('select')).toBeNull();
+    const sortTrigger = screen.getByRole('combobox', { name: /Sắp xếp tin đăng/i });
+    fireEvent.click(sortTrigger);
+    fireEvent.click(screen.getByRole('option', { name: 'Giá tăng dần' }));
+
+    const headings = screen.getAllByRole('heading', { level: 3 });
+    expect(headings[0]).toHaveTextContent('Tai nghe Marshall Major IV');
+    expect(headings[1]).toHaveTextContent('Máy ảnh Sony A6400');
+
+    // Hide action inside 3-dot menu uses theme-native ConfirmDialog
+    fireEvent.click(screen.getByRole('button', { name: /Thao tác cho Tai nghe Marshall Major IV/i }));
+    fireEvent.click(screen.getByRole('menuitem', { name: /Ẩn tin đăng/i }));
+    const confirmDialog = screen.getByRole('dialog');
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Ẩn tin đăng' }));
+
+    await waitFor(() => {
+      expect(listingApi.hideProduct).toHaveBeenCalledWith(301);
+    });
+
+    // Clicking an ACTIVE listing opens its live product page directly
+    fireEvent.click(screen.getByRole('button', { name: 'Máy ảnh Sony A6400' }));
+    expect(await screen.findByRole('heading', { name: 'Chi tiết sản phẩm đang bán' })).toBeInTheDocument();
+  });
+
+  it('supports search clear button and empty search recovery', async () => {
+    const sellerAuth = createMockAuth({
+      userId: 2,
+      email: 'seller@ogshop.com',
+      fullName: 'Valid Seller',
+      roles: ['BUYER', 'SELLER'],
+      createdAt: '2026-09-20T10:00:00Z',
+    });
+
+    vi.mocked(listingApi.getSellerProducts).mockResolvedValue({
+      items: [{ ...mockSellerProduct, status: 'ACTIVE' }],
+      page: 0,
+      size: 50,
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+
+    render(
+      <AuthContext.Provider value={sellerAuth}>
+        <MemoryRouter>
+          <SellerListingsPage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Bàn phím cơ Custom Akko')).toBeInTheDocument();
+    });
+
+    // Does not show duplicate "Đã duyệt" badge on ACTIVE card
+    expect(screen.queryByText('Đã duyệt')).not.toBeInTheDocument();
+
+    const searchInput = screen.getByLabelText('Tìm kiếm tin đăng');
+    fireEvent.change(searchInput, { target: { value: 'không tồn tại' } });
+    expect(screen.getByText(/Không tìm thấy tin đăng phù hợp/i)).toBeInTheDocument();
+
+    // Clear button restores listing
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa từ khóa tìm kiếm' }));
+    expect(screen.getByText('Bàn phím cơ Custom Akko')).toBeInTheDocument();
+  });
+
+  it('opens inline moderation modal with multi-line KTV feedback list and quick edit/close actions when clicking a REJECTED listing', async () => {
+    const sellerAuth = createMockAuth({
+      userId: 2,
+      email: 'seller@ogshop.com',
+      fullName: 'Valid Seller',
+      roles: ['BUYER', 'SELLER'],
+      createdAt: '2026-09-20T10:00:00Z',
+    });
+
+    const rejectedProduct: SellerProductSummary = {
+      ...mockSellerProduct,
+      productId: 405,
+      status: 'REJECTED',
+      rejectionReason: '- Video chưa quay cận cảnh góc trầy xước\n- Thiếu ảnh tem mặt đáy sản phẩm',
+      reviewedAt: '2026-10-03T10:30:00Z',
+    };
+
+    vi.mocked(listingApi.getSellerProducts).mockResolvedValue({
+      items: [rejectedProduct],
+      page: 0,
+      size: 50,
+      totalElements: 1,
+      totalPages: 1,
+      hasNext: false,
+    });
+
+    render(
+      <AuthContext.Provider value={sellerAuth}>
+        <MemoryRouter initialEntries={['/seller/listings']}>
+          <Routes>
+            <Route path="/seller/listings" element={<SellerListingsPage />} />
+            <Route path="/seller/listings/:productId/edit" element={<h1>Trang chỉnh sửa tin đăng</h1>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Bàn phím cơ Custom Akko')).toBeInTheDocument();
+    });
+
+    // Click rejected listing -> opens inline modal with full structured list without leaving the page
+    fireEvent.click(screen.getByRole('button', { name: 'Xem chi tiết' }));
+    const modal = screen.getByRole('dialog', { name: /Kết quả xét duyệt tin đăng/i });
+    const listItems = within(modal).getAllByRole('listitem');
+    expect(listItems).toHaveLength(2);
+    expect(listItems[0]).toHaveTextContent('Video chưa quay cận cảnh góc trầy xước');
+    expect(listItems[1]).toHaveTextContent('Thiếu ảnh tem mặt đáy sản phẩm');
+    expect(within(modal).getByRole('button', { name: 'Đóng' })).toBeInTheDocument();
+    expect(within(modal).getByRole('button', { name: 'Sửa tin đăng' })).toBeInTheDocument();
+
+    // Closing modal keeps user on listing page
+    fireEvent.click(within(modal).getByRole('button', { name: 'Đóng' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Re-open by clicking card title and click "Sửa tin đăng" -> navigates directly to edit page
+    fireEvent.click(screen.getByRole('button', { name: 'Bàn phím cơ Custom Akko' }));
+    const reopenedModal = screen.getByRole('dialog', { name: /Kết quả xét duyệt tin đăng/i });
+    fireEvent.click(within(reopenedModal).getByRole('button', { name: 'Sửa tin đăng' }));
+    expect(await screen.findByRole('heading', { name: 'Trang chỉnh sửa tin đăng' })).toBeInTheDocument();
+  });
+
+  it('displays real rejection reason inline and triggers moderation modal on click for REJECTED listing', () => {
+    const onOpenModeration = vi.fn();
     const rejectedProduct: SellerProductSummary = {
       ...mockSellerProduct,
       status: 'REJECTED',
@@ -349,14 +538,17 @@ describe('SellerListingsPage Component', () => {
           onPublish={vi.fn()}
           onHide={vi.fn()}
           onSubmitForReview={vi.fn()}
+          onOpenModeration={onOpenModeration}
           isActionLoading={false}
         />
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Lý do từ chối kiểm duyệt/i)).toBeInTheDocument();
+    expect(screen.getByText(/Lý do từ chối/i)).toBeInTheDocument();
     expect(screen.getByText(/Video không quay cận cảnh góc máy có vết nứt/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Gửi duyệt/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Bàn phím cơ Custom Akko' }));
+    expect(onOpenModeration).toHaveBeenCalledWith(rejectedProduct);
   });
 
   it('displays fallback when REJECTED listing has no rejection reason (legacy fixture)', () => {

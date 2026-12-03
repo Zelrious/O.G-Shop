@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, ConfirmDialog, Input, Select } from '../../shared/components';
+import {
+  Alert,
+  Badge,
+  Button,
+  ConfirmDialog,
+  InfoTooltip,
+  LoadingSkeleton,
+  PageHeader,
+  Select,
+} from '../../shared/components';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import {
   sellerKpiApi,
@@ -7,6 +16,7 @@ import {
   SellerKpiEvaluationResult,
   SellerKpiGrantResult,
 } from '../../features/management/sellerKpiApi';
+import './seller-kpi.css';
 
 function formatCoins(value: number | null | undefined): string {
   const safe = typeof value === 'number' && Number.isFinite(value) ? value : 0;
@@ -20,10 +30,12 @@ function formatDateTime(value: string | null | undefined): string {
   return d.toLocaleString('vi-VN');
 }
 
-function defaultCycleMonth(): string {
+/** Defaults to the latest closed calendar month (official persistence requires a closed month). */
+function defaultClosedCycleMonth(): string {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const prevMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const y = prevMonth.getFullYear();
+  const m = String(prevMonth.getMonth() + 1).padStart(2, '0');
   return `${y}-${m}`;
 }
 
@@ -35,21 +47,38 @@ function createClawbackCommandKey(grantId: string): string {
   return `KPI-CLAWBACK:${grantId}:${suffix}`;
 }
 
+const STATUS_BADGE_MAP: Record<
+  string,
+  { label: string; variant: 'warning' | 'success' | 'neutral' | 'danger' }
+> = {
+  PENDING_APPROVAL: { label: 'Chờ phê duyệt', variant: 'warning' },
+  APPROVED_GRANTED: { label: 'Đã cấp xu', variant: 'success' },
+  INELIGIBLE: { label: 'Chưa đạt', variant: 'neutral' },
+  NEEDS_RECONCILIATION: { label: 'Cần đối soát', variant: 'danger' },
+};
+
+const GRANT_STATUS_LABELS: Record<string, string> = {
+  GRANTED: 'Đã cấp xu',
+  PARTIALLY_CLAWED_BACK: 'Đã thu hồi một phần',
+  CLAWED_BACK: 'Đã thu hồi toàn bộ',
+};
+
 export const SellerKpiRewardsPage: React.FC = () => {
   // Filter state
   const [cycleMonthFilter, setCycleMonthFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [sellerIdFilter, setSellerIdFilter] = useState('');
 
-  // Queue state
+  // Queue state (keep previous rows mounted while refreshing)
   const [evaluations, setEvaluations] = useState<SellerKpiEvaluationQueueItem[]>([]);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
 
   // Evaluate form state
   const [evalSellerId, setEvalSellerId] = useState('');
-  const [evalCycleMonth, setEvalCycleMonth] = useState(defaultCycleMonth());
+  const [evalCycleMonth, setEvalCycleMonth] = useState(defaultClosedCycleMonth());
   const [isEvaluating, setIsEvaluating] = useState(false);
   const [evalResult, setEvalResult] = useState<SellerKpiEvaluationResult | null>(null);
   const [evalError, setEvalError] = useState<string | null>(null);
@@ -85,6 +114,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Không thể tải danh sách xét thưởng KPI người bán.');
     } finally {
+      setHasLoadedOnce(true);
       setLoading(false);
     }
   }, [cycleMonthFilter, statusFilter, sellerIdFilter]);
@@ -92,6 +122,18 @@ export const SellerKpiRewardsPage: React.FC = () => {
   useEffect(() => {
     void loadEvaluations();
   }, [loadEvaluations]);
+
+  useEffect(() => {
+    if (grantsSellerId === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isClawingBack) {
+        setGrantsSellerId(null);
+        setClawbackGrant(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [grantsSellerId, isClawingBack]);
 
   const handleEvaluate = async (dryRun: boolean) => {
     const parsedId = Number(evalSellerId.trim());
@@ -116,7 +158,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
       if (!dryRun) {
         setFeedback({
           type: 'success',
-          message: `Đã lưu kết quả đánh giá KPI cho Seller #${result.sellerId} (Chu kỳ ${result.cycleMonth}) — Trạng thái: ${result.status}.`,
+          message: `Đã lưu kết quả đánh giá KPI cho Seller #${result.sellerId} (Chu kỳ ${result.cycleMonth}) — Trạng thái: ${STATUS_BADGE_MAP[result.status]?.label ?? result.status}.`,
         });
         await loadEvaluations();
       }
@@ -216,321 +258,299 @@ export const SellerKpiRewardsPage: React.FC = () => {
   };
 
   const renderEvaluationBadge = (status: string) => {
-    const map: Record<string, { label: string; bg: string; color: string; border: string }> = {
-      PENDING_APPROVAL: {
-        label: 'CHỜ PHÊ DUYỆT',
-        bg: 'rgba(217, 119, 6, 0.14)',
-        color: 'var(--og-color-warning, #d97706)',
-        border: 'rgba(217, 119, 6, 0.35)',
-      },
-      APPROVED_GRANTED: {
-        label: 'ĐÃ CẤP XU',
-        bg: 'rgba(22, 163, 74, 0.14)',
-        color: 'var(--og-color-success, #16a34a)',
-        border: 'rgba(22, 163, 74, 0.35)',
-      },
-      INELIGIBLE: {
-        label: 'KHÔNG ĐỦ ĐIỀU KIỆN',
-        bg: 'var(--og-color-bg)',
-        color: 'var(--og-color-text-secondary)',
-        border: 'var(--og-color-border)',
-      },
-      NEEDS_RECONCILIATION: {
-        label: 'CẦN ĐỐI SOÁT',
-        bg: 'var(--og-color-danger-bg, rgba(220, 38, 38, 0.14))',
-        color: 'var(--og-color-danger, #dc2626)',
-        border: 'var(--og-color-danger-border, rgba(220, 38, 38, 0.35))',
-      },
-    };
-    const cfg = map[status] ?? {
-      label: status,
-      bg: 'var(--og-color-bg)',
-      color: 'var(--og-color-text-primary)',
-      border: 'var(--og-color-border)',
-    };
-    return (
-      <span
-        style={{
-          padding: '3px 9px',
-          borderRadius: '12px',
-          fontSize: '0.73rem',
-          fontWeight: 700,
-          background: cfg.bg,
-          color: cfg.color,
-          border: `1px solid ${cfg.border}`,
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {cfg.label}
-      </span>
-    );
+    const cfg = STATUS_BADGE_MAP[status] ?? { label: status, variant: 'neutral' as const };
+    return <Badge variant={cfg.variant}>{cfg.label}</Badge>;
   };
 
   const pendingCount = evaluations.filter((e) => e.status === 'PENDING_APPROVAL').length;
   const grantedCount = evaluations.filter((e) => e.status === 'APPROVED_GRANTED').length;
   const ineligibleCount = evaluations.filter((e) => e.status === 'INELIGIBLE').length;
+  const reconciliationCount = evaluations.filter((e) => e.status === 'NEEDS_RECONCILIATION').length;
+  const hasActiveFilters = Boolean(cycleMonthFilter.trim() || sellerIdFilter.trim() || statusFilter !== 'ALL');
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+    <div className="og-kpi-page">
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', margin: '0 0 6px', color: 'var(--og-color-text-primary)', fontWeight: 800 }}>
-            Xét thưởng KPI Người Bán (Hàng tháng)
-          </h1>
-          <p style={{ margin: 0, color: 'var(--og-color-text-secondary)', fontSize: '0.92rem' }}>
-            Đánh giá 5 chỉ tiêu KPI Seller, phê duyệt cấp xu thưởng vào ví Xu tích lũy và thu hồi (clawback) khi phát hiện gian lận.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void loadEvaluations()} disabled={loading}>
-          <ConsoleIcons.Refresh size={15} />
-          <span style={{ marginLeft: '6px' }}>{loading ? 'Đang tải...' : 'Làm mới hàng đợi'}</span>
-        </Button>
-      </div>
+      <PageHeader
+        title="Thưởng KPI Người bán"
+        description="Kiểm tra 5 chỉ tiêu KPI hàng tháng, phê duyệt cấp xu thưởng và thu hồi khi phát hiện sai phạm."
+        actions={
+          <Button variant="outline" size="sm" onClick={() => void loadEvaluations()} disabled={loading}>
+            <ConsoleIcons.Refresh size={15} />
+            <span>{loading && !hasLoadedOnce ? 'Đang tải...' : 'Làm mới hàng đợi'}</span>
+          </Button>
+        }
+      />
 
       {feedback && <Alert type={feedback.type}>{feedback.message}</Alert>}
       {error && <Alert type="danger">{error}</Alert>}
 
-      {/* Summary Stats */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
-        <Card>
-          <div style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)', fontWeight: 600 }}>Chờ phê duyệt cấp xu</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--og-color-warning, #d97706)', marginTop: '4px' }}>
+      {/* Summary Strip */}
+      <section className="og-kpi-summary" aria-label="Tổng quan hàng đợi KPI">
+        <article className="og-kpi-stat-card">
+          <span className="og-kpi-stat-card__label">Chờ phê duyệt cấp xu</span>
+          <strong className="og-kpi-stat-card__value og-kpi-stat-card__value--warning">
             {pendingCount}
-          </div>
-        </Card>
-        <Card>
-          <div style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)', fontWeight: 600 }}>Đã phê duyệt & cấp xu</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--og-color-success, #16a34a)', marginTop: '4px' }}>
+          </strong>
+          <span className="og-kpi-stat-card__sub">Đủ 5 chỉ tiêu, chờ duyệt</span>
+        </article>
+        <article className="og-kpi-stat-card">
+          <span className="og-kpi-stat-card__label">Đã phê duyệt &amp; cấp xu</span>
+          <strong className="og-kpi-stat-card__value og-kpi-stat-card__value--success">
             {grantedCount}
-          </div>
-        </Card>
-        <Card>
-          <div style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)', fontWeight: 600 }}>Không đạt chỉ tiêu</div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--og-color-text-primary)', marginTop: '4px' }}>
-            {ineligibleCount}
-          </div>
-        </Card>
-      </div>
+          </strong>
+          <span className="og-kpi-stat-card__sub">Đã ghi có vào ví Xu</span>
+        </article>
+        <article className="og-kpi-stat-card">
+          <span className="og-kpi-stat-card__label">Không đạt chỉ tiêu</span>
+          <strong className="og-kpi-stat-card__value">{ineligibleCount}</strong>
+          <span className="og-kpi-stat-card__sub">
+            {reconciliationCount > 0 ? `${reconciliationCount} hồ sơ cần đối soát` : 'Trong danh sách đang lọc'}
+          </span>
+        </article>
+      </section>
 
-      {/* Evaluate Tool Card */}
-      <Card title="Chạy đánh giá KPI thủ công theo Seller">
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-          {evalError && <Alert type="danger">{evalError}</Alert>}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'flex-end' }}>
-            <div style={{ minWidth: '180px', flex: '1 1 180px' }}>
-              <label
-                htmlFor="kpi-eval-seller-id"
-                style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '6px', color: 'var(--og-color-text-secondary)' }}
-              >
-                ID Người bán *
-              </label>
-              <Input
-                id="kpi-eval-seller-id"
-                type="number"
-                min={1}
-                value={evalSellerId}
-                onChange={(e) => setEvalSellerId(e.target.value)}
-                placeholder="VD: 102"
-              />
-            </div>
-            <div style={{ minWidth: '180px', flex: '1 1 180px' }}>
-              <label
-                htmlFor="kpi-eval-cycle-month"
-                style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '6px', color: 'var(--og-color-text-secondary)' }}
-              >
-                Chu kỳ tháng (YYYY-MM)
-              </label>
-              <Input
-                id="kpi-eval-cycle-month"
-                type="text"
-                value={evalCycleMonth}
-                onChange={(e) => setEvalCycleMonth(e.target.value)}
-                placeholder="2026-11"
-              />
-            </div>
-            <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-              <Button variant="outline" size="md" isLoading={isEvaluating} onClick={() => void handleEvaluate(true)}>
-                Chạy thử (Dry-run)
-              </Button>
-              <Button variant="primary" size="md" isLoading={isEvaluating} onClick={() => void handleEvaluate(false)}>
-                Đánh giá & Lưu hàng đợi
-              </Button>
-            </div>
+      {/* Manual Evaluation Tool */}
+      <section className="og-kpi-panel" aria-labelledby="kpi-eval-title">
+        <div className="og-kpi-panel__head">
+          <h2 id="kpi-eval-title" className="og-kpi-panel__title">
+            <span>Đánh giá KPI theo Người bán</span>
+            <InfoTooltip
+              ariaLabel="Hướng dẫn chạy đánh giá KPI"
+              content="Chạy thử (Dry-run) xem kết quả ngay cả tháng đang diễn ra mà không ghi dữ liệu. Đánh giá & Lưu hàng đợi chỉ áp dụng cho chu kỳ tháng đã kết thúc (mặc định là tháng liền trước)."
+            />
+          </h2>
+        </div>
+
+        <div className="og-kpi-rules-strip" aria-label="5 tiêu chí xét thưởng KPI">
+          <span>5 tiêu chí:</span>
+          <span className="og-kpi-rules-strip__tag">Thâm niên ≥ 6 tháng</span>
+          <span className="og-kpi-rules-strip__tag">Tin duyệt ≥ 5</span>
+          <span className="og-kpi-rules-strip__tag">Đơn 2 tháng ≥ 1</span>
+          <span className="og-kpi-rules-strip__tag">Tỷ lệ hoàn ≤ 20% (≥ 3 đơn giao)</span>
+          <span className="og-kpi-rules-strip__tag">Vi phạm xác thực ≤ 5</span>
+          <span className="og-kpi-rules-strip__tag">Thưởng tối đa 10.000 Xu/tháng</span>
+        </div>
+
+        {evalError && <Alert type="danger">{evalError}</Alert>}
+
+        <div className="og-kpi-form-row">
+          <div className="og-kpi-field og-kpi-field--grow">
+            <label htmlFor="kpi-eval-seller-id" className="og-kpi-field__label">
+              ID Người bán *
+            </label>
+            <input
+              id="kpi-eval-seller-id"
+              className="og-kpi-input"
+              type="number"
+              min={1}
+              value={evalSellerId}
+              onChange={(e) => setEvalSellerId(e.target.value)}
+              placeholder="VD: 102"
+            />
           </div>
 
-          {evalResult && (
-            <div
-              style={{
-                padding: '16px',
-                borderRadius: '10px',
-                background: 'var(--og-color-bg)',
-                border: '1px solid var(--og-color-border)',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: '10px',
+          <div className="og-kpi-field og-kpi-field--grow">
+            <label htmlFor="kpi-eval-cycle-month" className="og-kpi-field__label">
+              Chu kỳ tháng (YYYY-MM)
+            </label>
+            <input
+              id="kpi-eval-cycle-month"
+              className="og-kpi-input"
+              type="text"
+              value={evalCycleMonth}
+              onChange={(e) => setEvalCycleMonth(e.target.value)}
+              placeholder="VD: 2026-11"
+            />
+          </div>
+
+          <div className="og-kpi-actions">
+            <Button
+              variant="outline"
+              size="sm"
+              isLoading={isEvaluating}
+              onClick={() => void handleEvaluate(true)}
+            >
+              Chạy thử (Dry-run)
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              isLoading={isEvaluating}
+              onClick={() => void handleEvaluate(false)}
+            >
+              Đánh giá &amp; Lưu hàng đợi
+            </Button>
+          </div>
+        </div>
+
+        {evalResult && (
+          <div className="og-kpi-eval-result">
+            <div className="og-kpi-eval-result__head">
+              <span className="og-kpi-eval-result__title">
+                Kết quả {evalResult.dryRun ? 'Chạy thử' : 'Đã lưu'}: Seller #{evalResult.sellerId} · Chu kỳ{' '}
+                {evalResult.cycleMonth}
+              </span>
+              <span className="og-kpi-eval-result__reward">
+                {renderEvaluationBadge(evalResult.status)}
+                <span className="og-kpi-eval-result__coins">
+                  Thưởng dự kiến: {formatCoins(evalResult.rewardCoins)}
+                </span>
+              </span>
+            </div>
+
+            <div className="og-kpi-metrics-grid">
+              {evalResult.metrics.map((m) => (
+                <div
+                  key={m.metricCode}
+                  className={`og-kpi-metric-item ${
+                    m.passed ? 'og-kpi-metric-item--passed' : 'og-kpi-metric-item--failed'
+                  }`}
+                >
+                  <div className="og-kpi-metric-item__title">
+                    <span
+                      className={
+                        m.passed ? 'og-kpi-metric-item__icon--pass' : 'og-kpi-metric-item__icon--fail'
+                      }
+                      aria-hidden="true"
+                    >
+                      {m.passed ? '✓' : '✕'}
+                    </span>
+                    <span>{m.description}</span>
+                  </div>
+                  <div className="og-kpi-metric-item__detail">
+                    Thực tế: <strong>{String(m.actualValue ?? '---')}</strong> · Chuẩn: {m.requiredRule}
+                  </div>
+                  {m.reason && <div className="og-kpi-metric-item__reason">{m.reason}</div>}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Aligned Queue Filter Bar */}
+      <section className="og-kpi-filter-bar" aria-label="Bộ lọc hàng đợi KPI">
+        <div className="og-kpi-filter-bar__fields">
+          <div className="og-kpi-field og-kpi-field--cycle">
+            <label htmlFor="kpi-filter-cycle" className="og-kpi-field__label">
+              Chu kỳ tháng
+            </label>
+            <input
+              id="kpi-filter-cycle"
+              className="og-kpi-input"
+              aria-label="Lọc theo chu kỳ tháng"
+              placeholder="VD: 2026-11"
+              value={cycleMonthFilter}
+              onChange={(e) => setCycleMonthFilter(e.target.value)}
+            />
+          </div>
+
+          <div className="og-kpi-field og-kpi-field--seller">
+            <label htmlFor="kpi-filter-seller" className="og-kpi-field__label">
+              ID Người bán
+            </label>
+            <input
+              id="kpi-filter-seller"
+              className="og-kpi-input"
+              aria-label="Lọc theo ID người bán"
+              type="number"
+              min={1}
+              placeholder="VD: 102"
+              value={sellerIdFilter}
+              onChange={(e) => setSellerIdFilter(e.target.value)}
+            />
+          </div>
+
+          <div className="og-kpi-field og-kpi-field--status">
+            <span className="og-kpi-field__label">Trạng thái</span>
+            <Select
+              hideLabel
+              label="Trạng thái đánh giá"
+              value={statusFilter}
+              onChange={(val) => setStatusFilter(val)}
+              options={[
+                { value: 'ALL', label: 'Tất cả trạng thái' },
+                { value: 'PENDING_APPROVAL', label: 'Chờ phê duyệt' },
+                { value: 'APPROVED_GRANTED', label: 'Đã cấp xu' },
+                { value: 'INELIGIBLE', label: 'Chưa đạt chỉ tiêu' },
+                { value: 'NEEDS_RECONCILIATION', label: 'Cần đối soát' },
+              ]}
+            />
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              className="og-kpi-clear-btn"
+              onClick={() => {
+                setCycleMonthFilter('');
+                setSellerIdFilter('');
+                setStatusFilter('ALL');
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-                <strong style={{ color: 'var(--og-color-text-primary)' }}>
-                  Kết quả {evalResult.dryRun ? 'Chạy thử' : 'Đã lưu'}: Seller #{evalResult.sellerId} • Chu kỳ {evalResult.cycleMonth}
-                </strong>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  {renderEvaluationBadge(evalResult.status)}
-                  <strong style={{ color: 'var(--og-color-primary)' }}>
-                    Thưởng dự kiến: {formatCoins(evalResult.rewardCoins)}
-                  </strong>
-                </span>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px' }}>
-                {evalResult.metrics.map((m) => (
-                  <div
-                    key={m.metricCode}
-                    style={{
-                      padding: '10px 12px',
-                      borderRadius: '8px',
-                      background: 'var(--og-color-surface)',
-                      border: `1px solid ${m.passed ? 'rgba(22, 163, 74, 0.35)' : 'var(--og-color-danger-border, rgba(220, 38, 38, 0.35))'}`,
-                      fontSize: '0.82rem',
-                    }}
-                  >
-                    <div style={{ fontWeight: 700, color: 'var(--og-color-text-primary)' }}>
-                      {m.passed ? '✓ ' : '✕ '}
-                      {m.description}
-                    </div>
-                    <div style={{ color: 'var(--og-color-text-secondary)', marginTop: '3px' }}>
-                      Thực tế: <strong>{String(m.actualValue ?? '---')}</strong> • Chuẩn: {m.requiredRule}
-                    </div>
-                    {m.reason && (
-                      <div style={{ color: 'var(--og-color-danger, #dc2626)', fontSize: '0.76rem', marginTop: '2px' }}>
-                        {m.reason}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
+              Xóa lọc
+            </button>
           )}
         </div>
-      </Card>
-
-      {/* Filter Bar */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: '12px',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          background: 'var(--og-color-surface)',
-          padding: '16px',
-          borderRadius: '12px',
-          border: '1px solid var(--og-color-border)',
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
-          <Input
-            aria-label="Lọc theo chu kỳ tháng"
-            placeholder="Chu kỳ (VD: 2026-11)"
-            value={cycleMonthFilter}
-            onChange={(e) => setCycleMonthFilter(e.target.value)}
-            style={{ width: '165px' }}
-          />
-          <Input
-            aria-label="Lọc theo ID người bán"
-            type="number"
-            placeholder="ID Seller..."
-            value={sellerIdFilter}
-            onChange={(e) => setSellerIdFilter(e.target.value)}
-            style={{ width: '140px' }}
-          />
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span style={{ fontSize: '0.84rem', color: 'var(--og-color-text-secondary)', fontWeight: 600 }}>Trạng thái:</span>
-          <Select
-            hideLabel
-            label="Trạng thái đánh giá"
-            value={statusFilter}
-            onChange={(val) => setStatusFilter(val)}
-            options={[
-              { value: 'ALL', label: 'Tất cả trạng thái' },
-              { value: 'PENDING_APPROVAL', label: 'Chờ phê duyệt (PENDING_APPROVAL)' },
-              { value: 'APPROVED_GRANTED', label: 'Đã cấp xu (APPROVED_GRANTED)' },
-              { value: 'INELIGIBLE', label: 'Không đạt (INELIGIBLE)' },
-              { value: 'NEEDS_RECONCILIATION', label: 'Cần đối soát (NEEDS_RECONCILIATION)' },
-            ]}
-          />
-        </div>
-      </div>
+      </section>
 
       {/* Evaluations Queue Table */}
-      <div
-        style={{
-          background: 'var(--og-color-surface)',
-          borderRadius: '12px',
-          border: '1px solid var(--og-color-border)',
-          overflow: 'hidden',
-        }}
-      >
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.86rem' }}>
+      <section className="og-kpi-table-card" aria-label="Danh sách đánh giá KPI">
+        <div className={`og-kpi-table-wrap ${loading && hasLoadedOnce ? 'is-refreshing' : ''}`}>
+          <table className="og-kpi-table">
             <thead>
-              <tr
-                style={{
-                  borderBottom: '1px solid var(--og-color-border)',
-                  color: 'var(--og-color-text-secondary)',
-                  background: 'var(--og-color-bg)',
-                }}
-              >
-                <th style={{ padding: '14px 16px' }}>Seller / Chu kỳ</th>
-                <th style={{ padding: '14px 16px' }}>Thâm niên</th>
-                <th style={{ padding: '14px 16px' }}>Tin duyệt</th>
-                <th style={{ padding: '14px 16px' }}>Đơn hoàn tất (2T)</th>
-                <th style={{ padding: '14px 16px' }}>Tỷ lệ hoàn</th>
-                <th style={{ padding: '14px 16px' }}>Báo cáo xác thực</th>
-                <th style={{ padding: '14px 16px' }}>Thưởng dự kiến</th>
-                <th style={{ padding: '14px 16px' }}>Trạng thái</th>
-                <th style={{ padding: '14px 16px', textAlign: 'right' }}>Thao tác</th>
+              <tr>
+                <th>Seller / Chu kỳ</th>
+                <th>Thâm niên</th>
+                <th className="is-num">Tin duyệt</th>
+                <th className="is-num">Đơn hoàn tất (2T)</th>
+                <th className="is-num">Tỷ lệ hoàn</th>
+                <th className="is-num">Vi phạm (2T)</th>
+                <th className="is-num">Thưởng dự kiến</th>
+                <th>Trạng thái</th>
+                <th className="is-num">Thao tác</th>
               </tr>
             </thead>
             <tbody>
-              {loading ? (
+              {loading && !hasLoadedOnce ? (
                 <tr>
-                  <td colSpan={9} style={{ padding: '36px', textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
-                    Đang tải hàng đợi đánh giá KPI...
+                  <td colSpan={9} style={{ padding: '18px' }}>
+                    <LoadingSkeleton type="text" count={3} height={36} />
                   </td>
                 </tr>
               ) : evaluations.length === 0 ? (
                 <tr>
-                  <td colSpan={9} style={{ padding: '36px', textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
-                    Chưa có bản ghi đánh giá KPI nào khớp bộ lọc.
+                  <td colSpan={9} className="og-kpi-table__empty">
+                    Chưa có bản ghi đánh giá KPI nào khớp bộ lọc. Hãy nhập ID Người bán ở khung trên để chạy thử hoặc đánh giá một chu kỳ đã kết thúc.
                   </td>
                 </tr>
               ) : (
                 evaluations.map((row) => (
-                  <tr key={row.evaluationId} style={{ borderBottom: '1px solid var(--og-color-surface-subtle)' }}>
-                    <td style={{ padding: '14px 16px' }}>
-                      <div style={{ fontWeight: 700, color: 'var(--og-color-text-primary)' }}>Seller #{row.sellerId}</div>
-                      <div style={{ fontSize: '0.76rem', color: 'var(--og-color-text-secondary)' }}>
-                        Chu kỳ: {row.cycleMonth} • {row.policyVersion}
+                  <tr key={row.evaluationId}>
+                    <td>
+                      <div className="og-kpi-table__seller">Seller #{row.sellerId}</div>
+                      <div className="og-kpi-table__meta">
+                        Chu kỳ {row.cycleMonth} · {row.policyVersion}
                       </div>
                     </td>
-                    <td style={{ padding: '14px 16px' }}>{row.tenureMet ? 'Đạt (≥ 2 tháng)' : 'Chưa đạt'}</td>
-                    <td style={{ padding: '14px 16px', fontWeight: 600 }}>{row.approvedListingsCount}</td>
-                    <td style={{ padding: '14px 16px', fontWeight: 600 }}>{row.completedOrders2m}</td>
-                    <td style={{ padding: '14px 16px' }}>
+                    <td>
+                      <Badge variant={row.tenureMet ? 'success' : 'neutral'}>
+                        {row.tenureMet ? 'Đạt (≥ 6T)' : 'Chưa đạt'}
+                      </Badge>
+                    </td>
+                    <td className="is-num">{row.approvedListingsCount}</td>
+                    <td className="is-num">{row.completedOrders2m}</td>
+                    <td className="is-num">
                       {row.returnRatePercent !== null && row.returnRatePercent !== undefined
                         ? `${Number(row.returnRatePercent).toFixed(2)}%`
                         : '0.00%'}
                     </td>
-                    <td style={{ padding: '14px 16px' }}>{row.verifiedReports2m}</td>
-                    <td style={{ padding: '14px 16px', fontWeight: 700, color: 'var(--og-color-primary)' }}>
-                      {formatCoins(row.rewardCoins)}
-                    </td>
-                    <td style={{ padding: '14px 16px' }}>{renderEvaluationBadge(row.status)}</td>
-                    <td style={{ padding: '14px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'inline-flex', gap: '8px' }}>
+                    <td className="is-num">{row.verifiedReports2m}</td>
+                    <td className="is-num og-kpi-table__reward">{formatCoins(row.rewardCoins)}</td>
+                    <td>{renderEvaluationBadge(row.status)}</td>
+                    <td className="is-num">
+                      <div className="og-kpi-table__actions">
                         {row.status === 'PENDING_APPROVAL' && (
                           <Button
                             variant="primary"
@@ -540,7 +560,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
                               setApprovalNote('');
                             }}
                           >
-                            Phê duyệt & Cấp xu
+                            Phê duyệt &amp; Cấp xu
                           </Button>
                         )}
                         <Button
@@ -558,7 +578,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
       {/* Confirm Approve & Grant Dialog */}
       <ConfirmDialog
@@ -571,15 +591,13 @@ export const SellerKpiRewardsPage: React.FC = () => {
                 Xác nhận cấp <strong>{formatCoins(approveTarget.rewardCoins)}</strong> vào ví Xu tích lũy cho{' '}
                 <strong>Seller #{approveTarget.sellerId}</strong> (Chu kỳ {approveTarget.cycleMonth})?
               </p>
-              <div>
-                <label
-                  htmlFor="kpi-approval-note"
-                  style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '6px' }}
-                >
+              <div className="og-kpi-field">
+                <label htmlFor="kpi-approval-note" className="og-kpi-field__label">
                   Ghi chú phê duyệt (không bắt buộc)
                 </label>
-                <Input
+                <input
                   id="kpi-approval-note"
+                  className="og-kpi-input"
                   value={approvalNote}
                   onChange={(e) => setApprovalNote(e.target.value)}
                   placeholder="VD: Đã kiểm tra đủ 5 chỉ tiêu KPI tháng"
@@ -606,50 +624,23 @@ export const SellerKpiRewardsPage: React.FC = () => {
       {/* Seller Grant History & Clawback Modal */}
       {grantsSellerId !== null && (
         <div
+          className="og-kpi-modal-backdrop"
           role="dialog"
           aria-modal="true"
           aria-label={`Lịch sử thưởng KPI Seller #${grantsSellerId}`}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
-            backdropFilter: 'blur(2px)',
-          }}
         >
-          <div
-            style={{
-              background: 'var(--og-color-surface)',
-              borderRadius: '14px',
-              border: '1px solid var(--og-color-border)',
-              padding: '24px',
-              width: '100%',
-              maxWidth: '680px',
-              maxHeight: '85vh',
-              overflowY: 'auto',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h2 style={{ margin: 0, fontSize: '1.2rem', color: 'var(--og-color-text-primary)', fontWeight: 700 }}>
-                Lịch sử cấp thưởng & Thu hồi (Clawback) — Seller #{grantsSellerId}
+          <div className="og-kpi-modal">
+            <div className="og-kpi-modal__head">
+              <h2 className="og-kpi-modal__title">
+                Lịch sử cấp thưởng &amp; Thu hồi — Seller #{grantsSellerId}
               </h2>
               <button
                 type="button"
+                className="og-kpi-modal__close"
                 aria-label="Đóng lịch sử thưởng KPI"
                 onClick={() => {
                   setGrantsSellerId(null);
                   setClawbackGrant(null);
-                }}
-                style={{
-                  background: 'transparent',
-                  border: 'none',
-                  color: 'var(--og-color-text-muted)',
-                  fontSize: '1.2rem',
-                  cursor: 'pointer',
                 }}
               >
                 ✕
@@ -657,52 +648,30 @@ export const SellerKpiRewardsPage: React.FC = () => {
             </div>
 
             {grantsLoading ? (
-              <div style={{ padding: '18px', color: 'var(--og-color-text-secondary)' }}>Đang tải lịch sử cấp thưởng...</div>
+              <LoadingSkeleton type="text" count={2} height={48} />
             ) : grantsError ? (
               <Alert type="danger">{grantsError}</Alert>
             ) : sellerGrants.length === 0 ? (
-              <div
-                style={{
-                  padding: '18px',
-                  borderRadius: '8px',
-                  background: 'var(--og-color-bg)',
-                  border: '1px solid var(--og-color-border)',
-                  color: 'var(--og-color-text-secondary)',
-                }}
-              >
+              <div className="og-kpi-eval-result">
                 Người bán này chưa có lần cấp thưởng KPI nào.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div className="og-kpi-grant-list">
                 {sellerGrants.map((g) => {
                   const canClawback = g.status !== 'CLAWED_BACK' && g.grantedAmount > g.clawedBackAmount;
                   return (
-                    <div
-                      key={g.grantId}
-                      style={{
-                        padding: '12px 14px',
-                        borderRadius: '8px',
-                        background: 'var(--og-color-bg)',
-                        border: '1px solid var(--og-color-border)',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        flexWrap: 'wrap',
-                        gap: '12px',
-                        fontSize: '0.84rem',
-                      }}
-                    >
+                    <div key={g.grantId} className="og-kpi-grant-row">
                       <div>
-                        <div style={{ fontWeight: 700, color: 'var(--og-color-text-primary)' }}>
-                          Chu kỳ {g.cycleMonth} • Cấp {formatCoins(g.grantedAmount)} ({g.status})
+                        <div className="og-kpi-grant-row__title">
+                          Chu kỳ {g.cycleMonth} · Cấp {formatCoins(g.grantedAmount)} (
+                          {GRANT_STATUS_LABELS[g.status] ?? g.status})
                         </div>
-                        <div style={{ color: 'var(--og-color-text-secondary)', marginTop: '2px' }}>
-                          Đã thu hồi: {formatCoins(g.clawedBackAmount)} • Cấp lúc: {formatDateTime(g.grantedAt)}
+                        <div className="og-kpi-grant-row__meta">
+                          Đã thu hồi: {formatCoins(g.clawedBackAmount)} · Cấp lúc:{' '}
+                          {formatDateTime(g.grantedAt)}
                         </div>
                         {g.approvalNote && (
-                          <div style={{ color: 'var(--og-color-text-muted)', fontSize: '0.78rem', marginTop: '2px' }}>
-                            Ghi chú: {g.approvalNote}
-                          </div>
+                          <div className="og-kpi-grant-row__note">Ghi chú: {g.approvalNote}</div>
                         )}
                       </div>
                       {canClawback && (
@@ -718,29 +687,18 @@ export const SellerKpiRewardsPage: React.FC = () => {
 
             {/* Clawback inline form */}
             {clawbackGrant && (
-              <form
-                onSubmit={handleSubmitClawback}
-                style={{
-                  marginTop: '18px',
-                  padding: '16px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--og-color-danger-border, rgba(220, 38, 38, 0.35))',
-                  background: 'var(--og-color-danger-bg, rgba(220, 38, 38, 0.06))',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
-                }}
-              >
-                <div style={{ fontWeight: 700, color: 'var(--og-color-danger, #dc2626)' }}>
+              <form className="og-kpi-clawback-form" onSubmit={handleSubmitClawback}>
+                <div className="og-kpi-clawback-form__title">
                   Thu hồi khoản thưởng chu kỳ {clawbackGrant.cycleMonth}
                 </div>
                 {clawbackError && <Alert type="danger">{clawbackError}</Alert>}
-                <div>
-                  <label htmlFor="clawback-amount" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '4px' }}>
+                <div className="og-kpi-field">
+                  <label htmlFor="clawback-amount" className="og-kpi-field__label">
                     Số xu thu hồi (để trống = thu hồi phần còn lại)
                   </label>
-                  <Input
+                  <input
                     id="clawback-amount"
+                    className="og-kpi-input"
                     type="number"
                     min={1}
                     value={clawbackAmount}
@@ -748,12 +706,13 @@ export const SellerKpiRewardsPage: React.FC = () => {
                     disabled={isClawingBack}
                   />
                 </div>
-                <div>
-                  <label htmlFor="clawback-reason" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '4px' }}>
+                <div className="og-kpi-field">
+                  <label htmlFor="clawback-reason" className="og-kpi-field__label">
                     Lý do thu hồi *
                   </label>
-                  <Input
+                  <input
                     id="clawback-reason"
+                    className="og-kpi-input"
                     value={clawbackReason}
                     onChange={(e) => setClawbackReason(e.target.value)}
                     required
@@ -761,7 +720,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
                     placeholder="VD: Phát hiện đơn hàng hoàn trả / gian lận sau khi chốt chu kỳ"
                   />
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <div className="og-kpi-modal__footer" style={{ marginTop: 0 }}>
                   <Button
                     variant="outline"
                     size="sm"
@@ -778,7 +737,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
               </form>
             )}
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '20px' }}>
+            <div className="og-kpi-modal__footer">
               <Button
                 variant="outline"
                 size="sm"

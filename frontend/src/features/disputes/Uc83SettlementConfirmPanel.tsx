@@ -20,7 +20,7 @@ export const Uc83SettlementConfirmPanel: React.FC<Uc83SettlementConfirmPanelProp
       const list = await returnCaseApi.listOrderSettlements(orderId);
       setOperations(list);
     } catch (err) {
-      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Không thể tải danh sách lệnh hoàn tiền UC83.' });
+      setMessage({ type: 'error', text: err instanceof Error ? err.message : 'Không thể tải danh sách lệnh hoàn tiền.' });
     } finally {
       setLoading(false);
     }
@@ -50,24 +50,25 @@ export const Uc83SettlementConfirmPanel: React.FC<Uc83SettlementConfirmPanelProp
         marginTop: 12,
         padding: 12,
         borderRadius: 10,
-        border: '1px solid var(--og-border, #e2e8f0)',
-        background: 'var(--og-surface-subtle, #f8fafc)',
+        border: '1px solid var(--og-color-border)',
+        background: 'var(--og-color-bg-subtle)',
+        color: 'var(--og-color-text-primary)',
         display: 'flex',
         flexDirection: 'column',
         gap: 8,
         fontSize: '0.85rem',
       }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-        <strong>Đối soát &amp; Xác nhận Hoàn tiền UC83 (Đơn #{orderId})</strong>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <strong>Đối soát &amp; Xác nhận Hoàn tiền (Đơn #{orderId})</strong>
         <button
           type="button"
           disabled={loading}
           onClick={() => loadSettlements(false)}
-          className="og-button og-button--secondary"
+          className="og-button og-button--secondary og-button--sm"
           style={{ padding: '4px 10px', fontSize: '0.8rem', fontWeight: 600 }}
         >
-          {loading ? 'Đang tải...' : 'Kiểm tra lệnh hoàn tiền UC83'}
+          {loading ? 'Đang tải...' : 'Kiểm tra lệnh hoàn tiền'}
         </button>
       </div>
 
@@ -75,10 +76,11 @@ export const Uc83SettlementConfirmPanel: React.FC<Uc83SettlementConfirmPanelProp
         <div
           role="status"
           style={{
-            padding: '6px 10px',
+            padding: '8px 10px',
             borderRadius: 6,
-            background: message.type === 'success' ? '#dcfce7' : '#fee2e2',
-            color: message.type === 'success' ? '#166534' : '#991b1b',
+            background: message.type === 'success' ? 'var(--og-color-success-bg)' : 'var(--og-color-danger-bg)',
+            border: `1px solid ${message.type === 'success' ? 'var(--og-color-success-border)' : 'var(--og-color-danger-border)'}`,
+            color: message.type === 'success' ? 'var(--og-color-success)' : 'var(--og-color-danger)',
           }}
         >
           {message.text}
@@ -86,7 +88,7 @@ export const Uc83SettlementConfirmPanel: React.FC<Uc83SettlementConfirmPanelProp
       )}
 
       {operations && operations.length === 0 && (
-        <div style={{ color: '#64748b' }}>Chưa có lệnh hoàn tiền / giải ngân UC83 nào cho đơn hàng này.</div>
+        <div style={{ color: 'var(--og-color-text-secondary)' }}>Chưa có lệnh hoàn tiền / giải ngân nào cho đơn hàng này.</div>
       )}
 
       {operations && operations.length > 0 && (
@@ -101,15 +103,15 @@ export const Uc83SettlementConfirmPanel: React.FC<Uc83SettlementConfirmPanelProp
                 gap: 8,
                 padding: '8px 10px',
                 borderRadius: 6,
-                background: '#fff',
-                border: '1px solid #cbd5e1',
+                background: 'var(--og-color-surface)',
+                border: '1px solid var(--og-color-border)',
               }}
             >
               <div>
-                <div style={{ fontWeight: 600 }}>
+                <div style={{ fontWeight: 600, color: 'var(--og-color-text-primary)' }}>
                   {op.operationType} — {op.amount.toLocaleString('vi-VN')} ₫
                 </div>
-                <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--og-color-text-secondary)' }}>
                   Trạng thái: <strong>{op.state}</strong>
                 </div>
               </div>
@@ -118,7 +120,7 @@ export const Uc83SettlementConfirmPanel: React.FC<Uc83SettlementConfirmPanelProp
                   type="button"
                   disabled={confirmingId === op.operationId}
                   onClick={() => handleConfirm(op.operationId)}
-                  className="og-button og-button--primary"
+                  className="og-button og-button--primary og-button--sm"
                   style={{ padding: '6px 12px', fontSize: '0.8rem', fontWeight: 600 }}
                 >
                   {confirmingId === op.operationId ? 'Đang xác nhận...' : 'Xác nhận hoàn tiền'}

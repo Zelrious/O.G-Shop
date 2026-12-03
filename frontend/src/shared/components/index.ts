@@ -12,6 +12,7 @@ export * from './Feedback/ErrorState';
 export * from './Dialog/ConfirmDialog';
 
 export * from './Select/Select';
+export * from './DateTimePicker/DateTimePicker';
 export * from './Pagination/Pagination';
 export * from './PageHeader/PageHeader';
 export * from './InfoTooltip/InfoTooltip';

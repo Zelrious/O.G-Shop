@@ -66,8 +66,9 @@ public class GroupCheckoutService {
     private String configuredMaxRedemptionPercentage;
 
     // GAP-1 / DEC-10.7A: PO Approval Gate for Coin Redemption Cap.
-    // Default is false (PO decision on max_redemption_percentage is currently OPEN).
-    // DevOps configuration alone CANNOT open Coin checkout while this gate is closed.
+    // Field default stays false (fail-closed) when constructed outside Spring or when app.reward.cap-po-approved is false.
+    // Runtime PO approval (Q1 = 100%, UC22) is enabled via application.yml / REWARD_CAP_PO_APPROVED.
+    @Value("${app.reward.cap-po-approved:false}")
     private boolean capPoApproved = false;
 
     public GroupCheckoutService(ProductRepository productRepository,

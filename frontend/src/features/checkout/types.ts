@@ -86,6 +86,7 @@ export interface OrderCreated {
   buyerSystemFee: number;
   voucherDiscount: number;
   shippingDiscount: number;
+  pointsDiscountAmount?: number;
   totalAmount: number;
   recipientName: string;
   phoneNumber: string;

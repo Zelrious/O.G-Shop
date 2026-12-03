@@ -5,33 +5,95 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../features/auth';
 import { ConsoleIcons } from './ConsoleIcons';
 import { ConfirmDialog } from '../components';
-import { useManagementStore } from '../../features/management/useManagementStore';
 import { NotificationBell } from '../../features/notifications/NotificationBell';
 import { chatModerationApi } from '../../features/chat-moderation/chatModerationApi';
+import { disputeApi } from '../../features/disputes/disputeApi';
+import { returnCaseApi } from '../../features/disputes/returnCaseApi';
+import { ekycKtvApi } from '../../features/verification';
+
+const CLOSED_SYSTEM_ISSUE_STATES = new Set(['CLOSED', 'REJECTED', 'RESOLVED']);
 
 export const KtvLayoutShell: React.FC = () => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
-  const { complaints, kycList, disputes } = useManagementStore();
   const [pendingChatReportsCount, setPendingChatReportsCount] = useState(0);
+  const [pendingComplaintsCount, setPendingComplaintsCount] = useState(0);
+  const [pendingKycCount, setPendingKycCount] = useState(0);
+  const [openDisputesCount, setOpenDisputesCount] = useState(0);
+  const isKtvRole = Boolean(user?.roles?.includes('KTV'));
 
   useEffect(() => {
     let active = true;
-    chatModerationApi.getStats()
-      .then(res => { if (active) setPendingChatReportsCount(res.pendingCount || 0); })
-      .catch(() => {});
-    return () => { active = false; };
-  }, []);
+    const loadCounts = async () => {
+      const disputesPromise = disputeApi.getDisputes({ status: 'WAITING_KTV_REVIEW', page: 0, size: 1 });
+      if (!isKtvRole) {
+        try {
+          const legacyRes = await disputesPromise;
+          if (active) setOpenDisputesCount(legacyRes.totalElements || 0);
+        } catch {
+          // Ignore count fetch failures on shell mount
+        }
+        return;
+      }
+
+      const [chatRes, kycRes, legacyDisputesRes, uc83AvailR1, uc83MyR1, uc83AvailR2, uc83MyR2, issuesRes] =
+        await Promise.allSettled([
+          chatModerationApi.getStats(),
+          ekycKtvApi.getQueue(0, 1),
+          disputesPromise,
+          returnCaseApi.getKtvWorkQueue('AVAILABLE', 1),
+          returnCaseApi.getKtvWorkQueue('MY_CASES', 1),
+          returnCaseApi.getKtvWorkQueue('AVAILABLE', 2),
+          returnCaseApi.getKtvWorkQueue('MY_CASES', 2),
+          returnCaseApi.getKtvSystemIssues(),
+        ]);
+
+      if (!active) return;
+
+      if (chatRes.status === 'fulfilled') {
+        setPendingChatReportsCount(chatRes.value.pendingCount || 0);
+      }
+      if (kycRes.status === 'fulfilled') {
+        setPendingKycCount(kycRes.value.totalElements || 0);
+      }
+      if (issuesRes.status === 'fulfilled' && Array.isArray(issuesRes.value)) {
+        const openIssues = issuesRes.value.filter(
+          (item) => !CLOSED_SYSTEM_ISSUE_STATES.has((item.state || '').toUpperCase())
+        ).length;
+        setPendingComplaintsCount(openIssues);
+      }
+
+      const legacyCount = legacyDisputesRes.status === 'fulfilled' ? legacyDisputesRes.value.totalElements || 0 : 0;
+      const uc83CaseIds = new Set<number>();
+      for (const result of [uc83AvailR1, uc83MyR1, uc83AvailR2, uc83MyR2]) {
+        if (result.status === 'fulfilled' && Array.isArray(result.value)) {
+          for (const item of result.value) {
+            uc83CaseIds.add(item.caseId);
+          }
+        }
+      }
+      if (
+        legacyDisputesRes.status === 'fulfilled' ||
+        uc83AvailR1.status === 'fulfilled' ||
+        uc83MyR1.status === 'fulfilled' ||
+        uc83AvailR2.status === 'fulfilled' ||
+        uc83MyR2.status === 'fulfilled'
+      ) {
+        setOpenDisputesCount(legacyCount + uc83CaseIds.size);
+      }
+    };
+
+    void loadCounts();
+    return () => {
+      active = false;
+    };
+  }, [isKtvRole]);
   const { isHovered, onMouseEnter, onMouseLeave } = useConsoleHover();
   const [isFocused, setIsFocused] = useState(false);
   const [isPinned, setIsPinned] = useState(false);
 
   const isExpanded = isPinned || isHovered || isFocused;
-
-  const pendingComplaintsCount = complaints.filter((c) => c.status === 'PENDING').length;
-  const pendingKycCount = kycList.filter((k) => k.status === 'PENDING').length;
-  const openDisputesCount = disputes.filter((d) => d.status === 'OPEN').length;
 
   return (
     <div className="og-admin-shell">

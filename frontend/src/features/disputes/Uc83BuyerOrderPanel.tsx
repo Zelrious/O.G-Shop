@@ -7,7 +7,15 @@ interface Uc83BuyerOrderPanelProps {
   orderId: number;
   orderStatus: string;
   onUpdated: () => void;
+  receivedAt?: string | null;
+  inspectionVideoOption?: 'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING' | null;
+  returnAllowed?: boolean | null;
 }
+
+const VIDEO_OPTION_LABELS: Record<'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING', string> = {
+  VIDEO_RECORDED: 'Đã quay video mở kiện (tự lưu bằng chứng trên thiết bị)',
+  SKIPPED_AFTER_WARNING: 'Bỏ qua quay video sau khi đã đọc cảnh báo rủi ro',
+};
 
 const CASE_STATE_LABELS: Record<string, string> = {
   OPEN: 'Vòng 1 — Đang chờ Người bán / KTV xem xét',
@@ -23,8 +31,17 @@ export const Uc83BuyerOrderPanel: React.FC<Uc83BuyerOrderPanelProps> = ({
   orderId,
   orderStatus,
   onUpdated,
+  receivedAt,
+  inspectionVideoOption,
+  returnAllowed,
 }) => {
-  const [videoOption, setVideoOption] = useState<'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING'>('VIDEO_RECORDED');
+  const [videoOption, setVideoOption] = useState<'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING'>(
+    inspectionVideoOption || 'VIDEO_RECORDED',
+  );
+  const [recordedChoice, setRecordedChoice] = useState<'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING' | null>(
+    inspectionVideoOption || null,
+  );
+  const [showInspectionGuide, setShowInspectionGuide] = useState<boolean>(true);
   const [earlyConsent, setEarlyConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -70,6 +87,13 @@ export const Uc83BuyerOrderPanel: React.FC<Uc83BuyerOrderPanelProps> = ({
     };
   }, [orderId, orderStatus]);
 
+  useEffect(() => {
+    if (inspectionVideoOption) {
+      setVideoOption(inspectionVideoOption);
+      setRecordedChoice(inspectionVideoOption);
+    }
+  }, [inspectionVideoOption]);
+
   if (orderStatus !== 'DELIVERED' && !returnCase) {
     return null;
   }
@@ -79,6 +103,7 @@ export const Uc83BuyerOrderPanel: React.FC<Uc83BuyerOrderPanelProps> = ({
     setFeedback(null);
     try {
       const res = await ordersApi.confirmReceived(orderId, videoOption);
+      setRecordedChoice(videoOption);
       setFeedback({ type: 'success', text: res.message || 'Đã ghi nhận xác nhận nhận hàng (vẫn giữ quyền kiểm tra 3 ngày).' });
       onUpdated();
     } catch (err) {
@@ -239,11 +264,90 @@ export const Uc83BuyerOrderPanel: React.FC<Uc83BuyerOrderPanelProps> = ({
         </div>
       )}
 
-      {/* UC27 Step 3: Confirm Received with Video Unboxing Option */}
+      {/* UC28 + UC27 Step 3: Inspection Guide & Confirm Received with Video Unboxing Option */}
       {orderStatus === 'DELIVERED' && (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {/* UC28 Hướng dẫn đồng kiểm & quay video mở kiện */}
+        <div
+          data-testid="uc28-inspection-guide"
+          style={{
+            padding: '10px 12px',
+            borderRadius: 8,
+            background: '#ffffff',
+            border: '1px solid #cbd5e1',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <strong style={{ fontSize: '0.82rem', color: '#0f172a' }}>
+              🎥 Hướng dẫn đồng kiểm &amp; quay video mở kiện (UC28)
+            </strong>
+            <button
+              type="button"
+              onClick={() => setShowInspectionGuide((prev) => !prev)}
+              style={{
+                background: 'none',
+                border: 'none',
+                color: '#1d4ed8',
+                fontSize: '0.76rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                padding: 0,
+              }}
+            >
+              {showInspectionGuide ? 'Thu gọn' : 'Xem hướng dẫn'}
+            </button>
+          </div>
+          {showInspectionGuide && (
+            <ul style={{ margin: 0, paddingLeft: 18, color: '#334155', fontSize: '0.78rem', lineHeight: 1.5 }}>
+              <li>Quay 1 video liền mạch từ khi kiện còn nguyên seal, thấy rõ mã vận đơn &amp; 6 mặt gói hàng đến khi mở và kiểm tra sản phẩm.</li>
+              <li><strong>Giữ video riêng trên thiết bị:</strong> chọn &ldquo;Đã quay video&rdquo; chỉ ghi nhận lựa chọn đồng kiểm cho đơn #{orderId}, <strong>không tự tải video lên hệ thống</strong> và video không tự công khai (BR-UC28-03).</li>
+              <li>Nếu phát hiện hàng lỗi/sai mô tả: giữ nguyên bằng chứng để mở yêu cầu trả hàng (UC62) nếu đơn đủ điều kiện trả; kiểm tra hàng không tự mở quyền trả (BR-UC28-04).</li>
+            </ul>
+          )}
+        </div>
+
+        {returnAllowed === false && (
+          <div
+            data-testid="uc28-non-returnable-note"
+            style={{
+              padding: '8px 10px',
+              borderRadius: 6,
+              background: '#f1f5f9',
+              border: '1px solid #cbd5e1',
+              color: '#475569',
+              fontSize: '0.78rem',
+              lineHeight: 1.45,
+            }}
+          >
+            <strong>Lưu ý chính sách trả hàng (BR-UC28-04):</strong> Đơn hàng này không thuộc diện đổi trả thông thường. Nếu phát sinh sự cố hệ thống hoặc thanh toán, bạn vẫn có thể gửi báo cáo hỗ trợ tới KTV (UC64).
+          </div>
+        )}
+
+        {(receivedAt || recordedChoice) && (
+          <div
+            data-testid="uc28-recorded-status"
+            style={{
+              padding: '8px 10px',
+              borderRadius: 6,
+              background: '#ecfdf5',
+              border: '1px solid #a7f3d0',
+              color: '#065f46',
+              fontSize: '0.79rem',
+              lineHeight: 1.45,
+            }}
+          >
+            <strong>✓ Đã ghi nhận nhận hàng cho đơn #{orderId}</strong>
+            {recordedChoice && (
+              <div>Lựa chọn đồng kiểm: {VIDEO_OPTION_LABELS[recordedChoice]}</div>
+            )}
+          </div>
+        )}
+
         <label style={{ fontWeight: 600, fontSize: '0.8rem' }}>
-          Lựa chọn video khui hàng khi xác nhận nhận hàng:
+          Lựa chọn đồng kiểm &amp; video khui hàng khi xác nhận nhận hàng:
         </label>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
@@ -254,7 +358,7 @@ export const Uc83BuyerOrderPanel: React.FC<Uc83BuyerOrderPanelProps> = ({
               checked={videoOption === 'VIDEO_RECORDED'}
               onChange={() => setVideoOption('VIDEO_RECORDED')}
             />
-            <span>Đã quay video khui hàng (khuyên dùng)</span>
+            <span>Đã quay video khui hàng (khuyên dùng — tự lưu trên thiết bị)</span>
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
             <input
@@ -264,9 +368,28 @@ export const Uc83BuyerOrderPanel: React.FC<Uc83BuyerOrderPanelProps> = ({
               checked={videoOption === 'SKIPPED_AFTER_WARNING'}
               onChange={() => setVideoOption('SKIPPED_AFTER_WARNING')}
             />
-            <span>Bỏ qua cảnh báo (không quay video)</span>
+            <span>Bỏ qua cảnh báo (không quay video mở kiện)</span>
           </label>
         </div>
+
+        {videoOption === 'SKIPPED_AFTER_WARNING' && (
+          <div
+            data-testid="uc28-skip-warning"
+            role="note"
+            style={{
+              padding: '8px 10px',
+              borderRadius: 6,
+              background: '#fffbeb',
+              border: '1px solid #fcd34d',
+              color: '#92400e',
+              fontSize: '0.78rem',
+              lineHeight: 1.45,
+            }}
+          >
+            <strong>⚠️ Cảnh báo rủi ro thiếu bằng chứng (UC28):</strong> Bỏ qua quay video mở kiện có thể khiến việc đối soát thiếu/hư hỏng gặp bất lợi khi xảy ra tranh chấp. Bạn vẫn có thể nộp bằng chứng hợp lệ khác nếu phát sinh yêu cầu trả hàng đủ điều kiện UC62 (BR-UC28-01). Nhấn xác nhận bên dưới để ghi nhận việc chấp nhận cảnh báo này cho đơn #{orderId}.
+          </div>
+        )}
+
         <button
           type="button"
           disabled={busy}

@@ -1,7 +1,6 @@
 import '../../features/listing/review.css';
 import { Alert, Button, Badge, EmptyState, PageHeader } from '../../shared/components';
 import React, { useState, useEffect, useCallback } from 'react';
-import { useManagementStore } from '../../features/management/useManagementStore';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import {
   BulkActionBar,
@@ -11,7 +10,7 @@ import { ekycKtvApi, KtvEkycDetail, SecureAssetImage } from '../../features/veri
 
 interface NormalizedKycItem {
   id: string;
-  profileId?: number;
+  profileId: number;
   fullName: string;
   status: string;
   submittedAt: string;
@@ -28,19 +27,9 @@ interface NormalizedKycItem {
 }
 
 export const KtvKycPage: React.FC = () => {
-  const { kycList: mockKycList, approveKyc: mockApprove, rejectKyc: mockReject } = useManagementStore();
-  const [items, setItems] = useState<NormalizedKycItem[]>(() => {
-    return mockKycList.map((m) => ({
-      id: m.id,
-      fullName: m.fullName,
-      status: m.status,
-      submittedAt: m.submittedAt,
-      cccdNumber: m.cccdNumber,
-      dateOfBirth: m.dateOfBirth,
-      address: m.address,
-      rejectReason: m.rejectReason,
-    }));
-  });
+  const [items, setItems] = useState<NormalizedKycItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedKycId, setSelectedKycId] = useState<string | null>(null);
   const [isRejecting, setIsRejecting] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -51,61 +40,77 @@ export const KtvKycPage: React.FC = () => {
   // Multi-select state
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  // Load from server, fallback to mock
-  const fetchServerQueue = useCallback(async () => {
+  const fetchServerQueue = useCallback(async (signal?: { cancelled: boolean }) => {
     try {
       const page = await ekycKtvApi.getQueue(0, 50);
-      if (page && Array.isArray(page.items)) {
-        const mapped: NormalizedKycItem[] = page.items.map((item) => ({
-          id: `server-${item.profileId}`,
-          profileId: item.profileId,
-          fullName: item.fullName,
-          status: item.state === 'PENDING' ? 'PENDING' : item.state === 'VERIFIED' ? 'APPROVED' : 'REJECTED',
-          submittedAt: item.submittedAt ? new Date(item.submittedAt).toLocaleString('vi-VN') : '',
-          cccdNumber: item.maskedCccdNumber || '',
-          dateOfBirth: '',
-          address: '',
-          distance: item.matchDistance,
-        }));
-        setItems(mapped);
-        return;
+      if (signal?.cancelled) return;
+      const mapped: NormalizedKycItem[] = Array.isArray(page?.items)
+        ? page.items.map((item) => ({
+            id: `server-${item.profileId}`,
+            profileId: item.profileId,
+            fullName: item.fullName,
+            status: item.state === 'PENDING' ? 'PENDING' : item.state === 'VERIFIED' ? 'APPROVED' : 'REJECTED',
+            submittedAt: item.submittedAt ? new Date(item.submittedAt).toLocaleString('vi-VN') : '',
+            cccdNumber: item.maskedCccdNumber || '',
+            dateOfBirth: '',
+            address: '',
+            distance: item.matchDistance,
+          }))
+        : [];
+      setItems(mapped);
+      setLoadError(null);
+    } catch (err: unknown) {
+      if (signal?.cancelled) return;
+      setItems([]);
+      setLoadError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể tải danh sách hồ sơ eKYC từ máy chủ. Vui lòng thử lại.'
+      );
+    } finally {
+      if (!signal?.cancelled) {
+        setLoading(false);
       }
-    } catch {
-      // Fallback to mock in test environment or offline
-      const mappedMock: NormalizedKycItem[] = mockKycList.map((m) => ({
-        id: m.id,
-        fullName: m.fullName,
-        status: m.status,
-        submittedAt: m.submittedAt,
-        cccdNumber: m.cccdNumber,
-        dateOfBirth: m.dateOfBirth,
-        address: m.address,
-        rejectReason: m.rejectReason,
-      }));
-      setItems(mappedMock);
     }
-  }, [mockKycList]);
+  }, []);
 
   useEffect(() => {
-    fetchServerQueue();
+    const signal = { cancelled: false };
+    void fetchServerQueue(signal);
+    return () => {
+      signal.cancelled = true;
+    };
   }, [fetchServerQueue]);
 
-  // When selectedKyc changes, if it has profileId, fetch real detail from server
+  const handleReload = () => {
+    setLoading(true);
+    setLoadError(null);
+    void fetchServerQueue();
+  };
+
+  // When selectedKyc changes, fetch real detail from server
   const selectedKyc = items.find((item) => item.id === selectedKycId) ?? items[0] ?? null;
 
   useEffect(() => {
-    if (selectedKyc?.profileId) {
-      ekycKtvApi.getDetail(selectedKyc.profileId)
-        .then((detail) => {
-          setServerDetail(detail);
-        })
-        .catch(() => {
-          setServerDetail(null);
-        });
-    } else {
-      setServerDetail(null);
+    let active = true;
+    if (!selectedKyc?.profileId) {
+      return;
     }
+    ekycKtvApi
+      .getDetail(selectedKyc.profileId)
+      .then((detail) => {
+        if (active) setServerDetail(detail);
+      })
+      .catch(() => {
+        if (active) setServerDetail(null);
+      });
+    return () => {
+      active = false;
+    };
   }, [selectedKyc?.profileId]);
+
+  const activeServerDetail =
+    selectedKyc && serverDetail?.profileId === selectedKyc.profileId ? serverDetail : null;
 
   const isAllSelected = items.length > 0 && items.every((k) => selectedIds.has(k.id));
   const isSomeSelected = items.some((k) => selectedIds.has(k.id)) && !isAllSelected;
@@ -129,40 +134,42 @@ export const KtvKycPage: React.FC = () => {
   };
 
   const handleBulkApprove = async () => {
+    setErrorMessage(null);
     let approvedCount = 0;
+    let failedCount = 0;
     for (const id of selectedIds) {
       const item = items.find((k) => k.id === id);
       if (item && item.status === 'PENDING') {
-        if (item.profileId) {
-          try {
-            await ekycKtvApi.approve(item.profileId, 'Đã đối chiếu thông tin hợp lệ');
-          } catch {
-            // continue
-          }
+        try {
+          await ekycKtvApi.approve(item.profileId, 'Đã đối chiếu thông tin hợp lệ');
+          approvedCount++;
+        } catch {
+          failedCount++;
         }
-        mockApprove(id);
-        approvedCount++;
       }
     }
-    setSuccessMessage(`Đã phê duyệt định danh cho ${approvedCount} hồ sơ.`);
+    if (approvedCount > 0) {
+      setSuccessMessage(`Đã phê duyệt định danh cho ${approvedCount} hồ sơ.`);
+      setTimeout(() => setSuccessMessage(null), 4000);
+    }
+    if (failedCount > 0) {
+      setErrorMessage(`Có ${failedCount} hồ sơ không thể phê duyệt (đã được xử lý hoặc lỗi hệ thống).`);
+    }
     setSelectedIds(new Set());
     await fetchServerQueue();
-    setTimeout(() => setSuccessMessage(null), 4000);
   };
 
   const handleApprove = async (id: string, name: string) => {
     setErrorMessage(null);
     const item = items.find((k) => k.id === id);
-    if (item?.profileId) {
-      try {
-        await ekycKtvApi.approve(item.profileId, 'Đã đối chiếu thông tin hợp lệ');
-      } catch (err: unknown) {
-        setErrorMessage(err instanceof Error ? err.message : 'Phê duyệt thất bại.');
-        await fetchServerQueue();
-        return;
-      }
+    if (!item) return;
+    try {
+      await ekycKtvApi.approve(item.profileId, 'Đã đối chiếu thông tin hợp lệ');
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Phê duyệt thất bại.');
+      await fetchServerQueue();
+      return;
     }
-    mockApprove(id);
     setSuccessMessage(`Đã phê duyệt eKYC cho người bán ${name} thành công.`);
     setSelectedKycId(null);
     await fetchServerQueue();
@@ -173,16 +180,13 @@ export const KtvKycPage: React.FC = () => {
     if (!selectedKyc || !rejectReason.trim()) return;
 
     setErrorMessage(null);
-    if (selectedKyc.profileId) {
-      try {
-        await ekycKtvApi.reject(selectedKyc.profileId, rejectReason.trim());
-      } catch (err: unknown) {
-        setErrorMessage(err instanceof Error ? err.message : 'Từ chối thất bại.');
-        await fetchServerQueue();
-        return;
-      }
+    try {
+      await ekycKtvApi.reject(selectedKyc.profileId, rejectReason.trim());
+    } catch (err: unknown) {
+      setErrorMessage(err instanceof Error ? err.message : 'Từ chối thất bại.');
+      await fetchServerQueue();
+      return;
     }
-    mockReject(selectedKyc.id, rejectReason.trim());
     setSuccessMessage(`Đã từ chối eKYC của ${selectedKyc.fullName}.`);
     setSelectedKycId(null);
     setIsRejecting(false);
@@ -197,9 +201,9 @@ export const KtvKycPage: React.FC = () => {
     </Badge>
   );
 
-  const displayCccd = serverDetail?.submittedData?.cccdNumber || selectedKyc?.cccdNumber || '';
-  const displayDob = serverDetail?.submittedData?.dob || selectedKyc?.dateOfBirth || '';
-  const displayAddress = serverDetail?.submittedData?.address || selectedKyc?.address || '';
+  const displayCccd = activeServerDetail?.submittedData?.cccdNumber || selectedKyc?.cccdNumber || '';
+  const displayDob = activeServerDetail?.submittedData?.dob || selectedKyc?.dateOfBirth || '';
+  const displayAddress = activeServerDetail?.submittedData?.address || selectedKyc?.address || '';
 
   return (
     <section className="og-ktv-workspace og-kyc-workspace">
@@ -208,7 +212,15 @@ export const KtvKycPage: React.FC = () => {
         description="Chọn hồ sơ để đối chiếu thông tin định danh và tài liệu trước khi cấp quyền bán hàng."
       />
       {successMessage && <div role="status"><Alert type="success">{successMessage}</Alert></div>}
-      {errorMessage && <div role="status"><Alert type="danger">{errorMessage}</Alert></div>}
+      {errorMessage && <div><Alert type="danger">{errorMessage}</Alert></div>}
+      {loadError && (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+          <Alert type="danger">{loadError}</Alert>
+          <Button type="button" variant="secondary" onClick={handleReload}>
+            Tải lại
+          </Button>
+        </div>
+      )}
 
       <div className="og-review-columns">
         <aside className="og-review-queue" aria-label="Danh sách hồ sơ eKYC">
@@ -225,7 +237,9 @@ export const KtvKycPage: React.FC = () => {
             onClearSelection={() => setSelectedIds(new Set())}
             actions={[{ label: 'Duyệt eKYC đã chọn', variant: 'primary', onClick: handleBulkApprove }]}
           />
-          {!items.length ? (
+          {loading && !items.length ? (
+            <EmptyState title="Đang tải danh sách hồ sơ eKYC…" description="Vui lòng chờ trong giây lát." />
+          ) : !items.length ? (
             <EmptyState title="Hiện không có hồ sơ eKYC nào đang chờ duyệt." description="Hồ sơ gửi mới sẽ xuất hiện tại đây." />
           ) : (
             <ul className="og-review-queue__list">
@@ -286,16 +300,16 @@ export const KtvKycPage: React.FC = () => {
                     <dt>Địa chỉ</dt>
                     <dd>{displayAddress}</dd>
                   </div>
-                  {serverDetail?.matchDistance !== undefined && (
+                  {activeServerDetail?.matchDistance !== undefined && (
                     <div>
                       <dt>Độ lệch Cosine AI</dt>
-                      <dd>{serverDetail.matchDistance} (&le; {serverDetail.thresholdUsed ? serverDetail.thresholdUsed.toFixed(2) : '0.68'} đạt)</dd>
+                      <dd>{activeServerDetail.matchDistance} (&le; {activeServerDetail.thresholdUsed ? activeServerDetail.thresholdUsed.toFixed(2) : '0.68'} đạt)</dd>
                     </div>
                   )}
-                  {serverDetail?.confidenceScore !== undefined && (
+                  {activeServerDetail?.confidenceScore !== undefined && (
                     <div>
                       <dt>Độ tin cậy sinh trắc học</dt>
-                      <dd>{(serverDetail.confidenceScore * 100).toFixed(1)}%</dd>
+                      <dd>{(activeServerDetail.confidenceScore * 100).toFixed(1)}%</dd>
                     </div>
                   )}
                 </dl>
@@ -306,7 +320,7 @@ export const KtvKycPage: React.FC = () => {
                   <div>
                     <span>CCCD mặt trước</span>
                     <SecureAssetImage
-                      assetId={serverDetail?.frontAssetId}
+                      assetId={activeServerDetail?.frontAssetId}
                       alt="CCCD mặt trước"
                       style={{ width: '100%', height: '140px', objectFit: 'contain', borderRadius: '4px' }}
                       fallbackIcon={<ConsoleIcons.IdCard size={32} />}
@@ -318,7 +332,7 @@ export const KtvKycPage: React.FC = () => {
                   <div>
                     <span>CCCD mặt sau (chip)</span>
                     <SecureAssetImage
-                      assetId={serverDetail?.backAssetId}
+                      assetId={activeServerDetail?.backAssetId}
                       alt="CCCD mặt sau"
                       style={{ width: '100%', height: '140px', objectFit: 'contain', borderRadius: '4px' }}
                       fallbackIcon={<ConsoleIcons.IdCard size={32} />}
@@ -330,7 +344,7 @@ export const KtvKycPage: React.FC = () => {
                   <div>
                     <span style={{ fontWeight: 600, color: 'var(--og-color-primary)' }}>Ảnh thẻ chân dung 3x4</span>
                     <SecureAssetImage
-                      assetId={serverDetail?.portraitAssetId}
+                      assetId={activeServerDetail?.portraitAssetId}
                       alt="Ảnh thẻ chân dung 3x4"
                       style={{ width: '100%', height: '140px', objectFit: 'contain', borderRadius: '4px' }}
                       fallbackIcon={<ConsoleIcons.Users size={32} />}
@@ -342,7 +356,7 @@ export const KtvKycPage: React.FC = () => {
                   <div>
                     <span>Chân dung đối chiếu (Webcam)</span>
                     <SecureAssetImage
-                      assetId={serverDetail?.liveAssetId}
+                      assetId={activeServerDetail?.liveAssetId}
                       alt="Chân dung đối chiếu"
                       style={{ width: '100%', height: '140px', objectFit: 'contain', borderRadius: '4px' }}
                       fallbackIcon={<ConsoleIcons.Users size={32} />}
@@ -351,20 +365,20 @@ export const KtvKycPage: React.FC = () => {
                   </div>
 
                   {/* Hồ sơ eKYC cũ (mẫu sinh trắc học tham chiếu) - chỉ hiển thị khi có revision > 1 */}
-                  {serverDetail?.referenceAssetId && serverDetail?.referenceAssetUrl && (
+                  {activeServerDetail?.referenceAssetId && activeServerDetail?.referenceAssetUrl && (
                     <div style={{ borderTop: '2px dashed var(--og-color-border)', paddingTop: '16px', marginTop: '16px' }}>
                       <span style={{ fontWeight: 600, color: 'var(--og-color-primary)' }}>
                         📋 Hồ sơ eKYC cũ (mẫu sinh trắc học tham chiếu)
                       </span>
                       <SecureAssetImage
-                        assetId={serverDetail.referenceAssetId}
+                        assetId={activeServerDetail.referenceAssetId}
                         alt="Hồ sơ eKYC cũ - Mẫu sinh trắc học"
                         style={{ width: '100%', height: '140px', objectFit: 'contain', borderRadius: '4px', border: '2px solid var(--og-color-primary)' }}
                         fallbackIcon={<ConsoleIcons.Users size={32} />}
                         fallbackText="Không tải được hồ sơ cũ"
                       />
                       <p style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', marginTop: '8px' }}>
-                        Ảnh chân dung từ hồ sơ eKYC đã duyệt trước đó (revision {serverDetail.revisionNo - 1}). Dùng để đối chiếu khuôn mặt khi người dùng làm lại eKYC.
+                        Ảnh chân dung từ hồ sơ eKYC đã duyệt trước đó (revision {activeServerDetail.revisionNo - 1}). Dùng để đối chiếu khuôn mặt khi người dùng làm lại eKYC.
                       </p>
                     </div>
                   )}

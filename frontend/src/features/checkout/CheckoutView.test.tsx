@@ -272,3 +272,136 @@ describe('CheckoutView Component - UC08 Quick Face Auth for High Value Checkout'
     expect(modal).toBeInTheDocument();
   });
 });
+
+describe('CheckoutView Component - UC22 O.G Xu Redemption (TASK-0132)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(profileApi, 'getProvinces').mockResolvedValue([
+      { provinceId: 202, provinceName: 'TP. Hồ Chí Minh' },
+    ]);
+    vi.spyOn(profileApi, 'getDistricts').mockResolvedValue([
+      { districtId: 1442, provinceId: 202, districtName: 'Quận 1' },
+    ]);
+    vi.spyOn(profileApi, 'getWards').mockResolvedValue([
+      { wardCode: '20101', districtId: 1442, wardName: 'Phường Bến Nghé' },
+    ]);
+  });
+
+  it('Hiển thị số dư xu, áp dụng tối đa 100% tiền hàng và truyền coinsToRedeem khi đặt hàng', async () => {
+    const previewWithCoins: CheckoutPreview = {
+      ...createMockPreview(mockValidGhnAddress),
+      listedPrice: 350000,
+      shippingFee: 30000,
+      totalAmount: 380000,
+      buyerCoinBalance: 500000,
+      maxRedeemableCoins: 350000,
+      coinDiscount: 0,
+    };
+    vi.spyOn(checkoutApi, 'getCheckoutPreview').mockResolvedValue(previewWithCoins);
+    const buyNowSpy = vi.spyOn(checkoutApi, 'buyNow').mockResolvedValue({
+      orderId: 2002,
+      checkoutGroupId: 'cg-coin-1',
+      productId: 1,
+      productTitle: 'Áo khoác Vintage',
+      status: 'PAYMENT_PENDING',
+      subtotal: 350000,
+      shippingFee: 30000,
+      buyerSystemFee: 0,
+      voucherDiscount: 0,
+      shippingDiscount: 0,
+      pointsDiscountAmount: 350000,
+      totalAmount: 30000,
+      recipientName: 'Trần Người Nhận',
+      phoneNumber: '0901234567',
+      fullAddress: '123 Lê Lợi, Phường Bến Nghé, Quận 1, TP. Hồ Chí Minh',
+      paymentDueAt: new Date(Date.now() + 3600000).toISOString(),
+      createdAt: new Date().toISOString(),
+    });
+
+    render(
+      <AuthContext.Provider value={mockVerifiedAuth}>
+        <BrowserRouter>
+          <CheckoutView productId={1} />
+        </BrowserRouter>
+      </AuthContext.Provider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('checkout-coins-card')).toBeInTheDocument();
+    });
+
+    expect(screen.getByText(/500\.000 xu/i)).toBeInTheDocument();
+    expect(screen.getByText(/350\.000 xu/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dùng tối đa' }));
+
+    expect(screen.getByTestId('checkout-summary-coins-row')).toHaveTextContent('-350.000 đ');
+    expect(screen.getByTestId('checkout-summary-total')).toHaveTextContent('30.000 đ');
+
+    fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+
+    await waitFor(() => {
+      expect(buyNowSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          productId: 1,
+          coinsToRedeem: 350000,
+        }),
+      );
+    });
+  });
+
+  it('Tự động giới hạn khi nhập xu vượt trần và tự động điều chỉnh xu khi áp Voucher giảm tiền hàng', async () => {
+    const initialPreview: CheckoutPreview = {
+      ...createMockPreview(mockValidGhnAddress),
+      listedPrice: 350000,
+      shippingFee: 30000,
+      totalAmount: 380000,
+      buyerCoinBalance: 500000,
+      maxRedeemableCoins: 350000,
+      coinDiscount: 0,
+    };
+    const afterVoucherPreview: CheckoutPreview = {
+      ...initialPreview,
+      voucherDiscount: 50000,
+      totalAmount: 330000,
+      maxRedeemableCoins: 300000,
+      appliedVoucher: {
+        voucherId: 11,
+        code: 'SEED_ORD_50K',
+        title: 'Giảm 50k',
+        voucherType: 'ORDER_DISCOUNT',
+        discountType: 'FIXED_AMOUNT',
+        discountValue: 50000,
+        minOrderAmount: 200000,
+        sponsorType: 'PLATFORM',
+      },
+    };
+    vi.spyOn(checkoutApi, 'getCheckoutPreview')
+      .mockResolvedValueOnce(initialPreview)
+      .mockResolvedValueOnce(afterVoucherPreview);
+
+    render(
+      <AuthContext.Provider value={mockVerifiedAuth}>
+        <BrowserRouter>
+          <CheckoutView productId={1} />
+        </BrowserRouter>
+      </AuthContext.Provider>
+    );
+
+    const coinInput = (await screen.findByLabelText('Số xu muốn sử dụng')) as HTMLInputElement;
+    fireEvent.change(coinInput, { target: { value: '999999' } });
+    expect(coinInput.value).toBe('350000');
+    expect(screen.getByText(/Tối đa có thể dùng 350\.000 xu/i)).toBeInTheDocument();
+
+    // Apply voucher that reduces goods payable from 350k to 300k -> coins auto-clamped to 300k
+    const voucherBox = screen.getByPlaceholderText(/Nhập mã/i);
+    fireEvent.change(voucherBox, { target: { value: 'SEED_ORD_50K' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
+
+    await waitFor(() => {
+      expect(coinInput.value).toBe('300000');
+    });
+    expect(screen.getByText(/tự động điều chỉnh từ 350\.000 xu xuống 300\.000 xu/i)).toBeInTheDocument();
+    expect(screen.getByTestId('checkout-summary-total')).toHaveTextContent('30.000 đ');
+  });
+});

@@ -1,5 +1,49 @@
 # Project Status
 
+## Tối Ưu Giao Diện Admin Console, Shared `DateTimePicker` & Redesign Kênh Người Bán (Quản Lý Tin Đăng) — TASK-0133 / 2026-12-03
+
+- **Mục tiêu**:
+  - **Không thay đổi API/DB/business logic** (`0` migration Flyway mới); tập trung nâng cấp UX/UI, đồng bộ Light/Dark Mode và chuẩn hóa component dùng chung.
+  - **Admin Console (`AdminDashboardPage`, `AdminSystemFeesPage`, `AdminEscalatedCasesPage`, `SellerKpiRewardsPage`, `AdminLayoutShell`)**:
+    - Tinh gọn `AdminDashboardPage` theo bố cục 1 trang (Executive KPI Strip + 5 tab chuyên biệt), cố định múi giờ `Asia/Ho_Chi_Minh`, chống đè nhãn trục X (`DashboardCharts.tsx` + `dashboardFormatters.ts`), tăng tương phản Dark Mode cho `BarList`, chống giật khung hình khi đổi tab/lọc (`keep-previous-data`, hairline progress bar, `scrollbar-gutter: stable`).
+    - Xây dựng component dùng chung `DateTimePicker` (`date` & `datetime` 24h tiếng Việt, hỗ trợ `futureOnly`, `min`/`max` khóa trực quan ngày/giờ không hợp lệ) và đồng bộ chiều cao control chuẩn (`36px` md / `32px` sm).
+    - Tinh gọn `AdminSystemFeesPage`: gỡ bỏ Tab 2 phí giao dịch đơn hàng đã lỗi thời (`BR-UC72-04`), loại bỏ toàn bộ mã `UCxx`/`BR-UCxx` trên UI, tích hợp `DateTimePicker` khóa quá khứ và tương thích Dark Mode.
+    - Sửa căn lề form & Dark Mode cho `SellerKpiRewardsPage`, gỡ mục GHN chưa tích hợp khỏi `AdminLayoutShell`, sửa Dark Mode & chuyển combobox sang `<Select>` dùng chung cho `AdminEscalatedCasesPage` + gỡ chuỗi `UC83` khỏi `Uc83SettlementConfirmPanel`.
+  - **Seller Center — Quản lý tin đăng (`SellerListingsPage`, `SellerListingItem`, `ListingModerationModal`, `SellerLayoutShell`)**:
+    - Tối ưu bố cục Seller Center (`sidebar 252px`, `gap 22px`, mở rộng content tận dụng chiều ngang), chuẩn hóa toàn bộ màu `Badge` trạng thái (`active`, `sold`, `reserved`, `pending`, `rejected`, `hidden`, `draft`) kèm icon outline đồng nhất (`Icon.tsx`).
+    - Thiết kế lại Product Card 3 khu vực cân đối (Ảnh vuông `76×76px` có fallback `onError` | Trạng thái → Tên → Metadata + tóm tắt lý do từ chối `line-clamp: 2` | Giá bán nổi bật + menu `•••` portal theo trạng thái), bấm trực tiếp vào tin để mở xem hoặc mở modal xét duyệt.
+    - Nâng cấp `ListingModerationModal` 3 vùng (Header cố định / Body cuộn độc lập hỗ trợ phản hồi KTV dài nhiều dòng / Footer cố định; Mobile chuyển thành Bottom Sheet), thay combobox sắp xếp sang `<Select>` dùng chung, bổ sung nút xóa nhanh ô tìm kiếm và thay `window.confirm` bằng `<ConfirmDialog>`.
+- **Kiểm thử**:
+  - Frontend: `eslint . --max-warnings=0` (0 lỗi/0 cảnh báo), `tsc -b --pretty false` (0 lỗi), Vitest **72/72 file active — 372/372 tests PASS** (`2` file `.live.test.tsx` / `5` live tests skipped), `vite build` PASS.
+  - Tài liệu & Agent assets: `validate-docs.ps1` & `validate-agent-assets.ps1` PASS.
+
+## Gói K2: Mở Tiêu Xu Runtime 100% (`UC22`), Thưởng +3.000 Xu Đơn Mua Đầu (`BR-UC22-07`), `CheckoutView` Tiêu Xu & Nâng Cấp UX Đồng Kiểm (`UC28`) — TASK-0132 / 2026-12-02
+
+- **Mục tiêu**:
+  - **Không phát sinh migration Flyway mới** (tái sử dụng hoàn toàn schema `V1–V71`).
+  - **Backend (`commerce`, cấu hình Spring)**:
+    - Mở tiêu xu runtime `Q1 = 100%` trong `application.yml` (`canonical-policy-code: REWARD_CHECKOUT_STANDARD`, `max-redemption-percentage: 100`, `cap-po-approved: true`), gắn `@Value("${app.reward.cap-po-approved:false}")` trên `CheckoutService` & `GroupCheckoutService`; giữ nguyên chốt chặn fail-closed trong `application-test.yml` và Java field default `false`.
+    - Bổ sung `FirstPurchaseRewardRepository` thưởng `+3.000 xu` (`CREDIT_COMPLETION`, `command_key = FIRST_PURCHASE:{buyerId}`, 1 lần duy nhất/tài khoản) trong `OrderManagementService` khi đơn mua hoàn tất hợp lệ (`completeBuyerOrder`, `disburseLegacyOrder`, `disburseUc83Order`).
+    - Mở rộng tương thích ngược `OrderDetailResponse` trả thêm `pointsDiscountAmount`, `receivedAt`, `inspectionVideoOption`, `returnAllowed`.
+  - **Frontend (`CheckoutView`, `Uc83BuyerOrderPanel`, `BuyerOrderDetailView`)**:
+    - Bổ sung khối chọn O.G Xu (1 xu = 1 đ, ưu tiên Voucher trước, auto-clamp, đưa `coinsToRedeem` vào `commandKey` signature & `buyNow`) trên `CheckoutView.tsx`.
+    - Nâng cấp `Uc83BuyerOrderPanel.tsx` với hướng dẫn đồng kiểm & quay video mở kiện `UC28`, cảnh báo rủi ro rõ ràng khi chọn `SKIPPED_AFTER_WARNING`, nhãn trạng thái đã ghi nhận, lưu ý không đổi trả (`BR-UC28-04`), và hiển thị giảm từ O.G Xu trên `BuyerOrderDetailView.tsx`.
+- **Kiểm thử**:
+  - Backend trọng tâm (`CheckoutServiceTest` 42, `OrderManagementServiceTest` 61, `GroupCheckoutPackage2UnitTest` 5, `RewardPolicyReadinessTest` 9, `Package3Uc33Uc62Uc27UnitTest` 3): **120/120 PASS**.
+  - Backend PostgreSQL 17 thật (`pgvector/pgvector:pg17`, V1–V71 — `FirstPurchaseRewardPostgresTest`, `EarlyCompletionPostgresTest`, `GroupCheckoutPostgresTest`, `LegacyCheckoutPersistencePostgresTest`): **28/28 PASS**.
+  - Backend toàn bộ (`mvnw verify -o`): **`Tests run: 1648, Failures: 0, Errors: 0, Skipped: 471`**, `jar` + `spring-boot:3.5.16:repackage` → **`BUILD SUCCESS`**.
+  - Frontend: `eslint --max-warnings=0` (0 lỗi/0 cảnh báo), `tsc -b --pretty false` (0 lỗi), 3 file test trọng tâm (**28/28 PASS**), full Vitest `--maxWorkers=2` (**71/71 file active — 363/363 tests PASS**, `2` file `.live.test.tsx` / `5` live tests skipped), `vite build` PASS (`580ms`).
+
+## Gói K1: Gỡ 100% `useManagementStore` Khỏi 3 File KTV Cuối Cùng (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`) — TASK-0131 / 2026-12-02
+
+- **Mục tiêu**:
+  - Loại bỏ hoàn toàn 3 tham chiếu `useManagementStore` cuối cùng còn sót lại ở phía KTV Console (`0` thay đổi Backend/DB).
+  - `KtvLayoutShell.tsx`: tải 4 badge hàng đợi thật qua `Promise.allSettled` (`chatModerationApi.getStats`, `ekycKtvApi.getQueue(0, 1)`, `disputeApi.getDisputes`, `returnCaseApi.getKtvWorkQueue` khử trùng `caseId`, `returnCaseApi.getKtvSystemIssues`), giữ an toàn cho vai trò `ADMIN` khi mở shell KTV.
+  - `KtvDisputesPage.tsx` & `KtvKycPage.tsx`: gỡ toàn bộ fallback dữ liệu giả (`mockDisputes`, `mockKycList`, `mockResolveDispute`, `mockApprove`, `mockReject`), hiển thị `EmptyState` khi rỗng và thông báo lỗi `Alert type="danger"` kèm nút tải lại khi API thất bại.
+- **Kiểm thử**:
+  - `git grep useManagementStore frontend/src`: 0 tham chiếu trong toàn bộ `pages/`, `shared/layout/` và `features/` (chỉ còn file định nghĩa `useManagementStore.ts`).
+  - Frontend: `eslint --max-warnings=0` (0 lỗi/0 cảnh báo), `tsc -b --pretty false` (0 lỗi), 3 file test trọng tâm (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`: **13/13 PASS**), full Vitest `--maxWorkers=2` (**71/71 file active — 360/360 tests PASS**, `2` file `.live.test.tsx` / `5` live tests skipped), `vite build` PASS (`542ms`, bundle giảm `~28 kB` xuống `1,684.46 kB`).
+
 ## Gói 1 (Đợt 1B): Chuyển Toàn Bộ 5 Màn Hình Admin Console & `AdminLayoutShell` Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) — TASK-0130 / 2026-12-02
 
 - **Mục tiêu**:

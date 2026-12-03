@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { PageHeader } from '../../shared/components';
 import { Select } from '../../shared/components/Select/Select';
@@ -12,10 +12,9 @@ import {
   TableCheckbox,
 } from '../../shared/layout/ConsoleTableActions';
 import { formatVnd } from '../../shared/utils/currency';
-import { useManagementStore } from '../../features/management/useManagementStore';
 import { disputeApi } from '../../features/disputes/disputeApi';
 import { PrivateEvidenceImage, PrivateEvidenceVideo } from '../../features/disputes/PrivateEvidenceMedia';
-import type { DisputeDetail, DisputeVerdictAction } from '../../features/disputes/types';
+import type { DisputeDetail, DisputeSummary, DisputeVerdictAction } from '../../features/disputes/types';
 
 interface UnifiedDisputeItem {
   id: string;
@@ -56,21 +55,20 @@ const matchesStatus = (status: string, filter: string) => {
   return status === filter;
 };
 
-const matchesSearch = (item: UnifiedDisputeItem, q: string) => {
-  if (!q.trim()) return true;
-  const lower = q.trim().toLowerCase();
-  const digits = lower.replace(/\D/g, '');
-  return (
-    item.orderCode.toLowerCase().includes(lower) ||
-    item.productTitle.toLowerCase().includes(lower) ||
-    item.buyerName.toLowerCase().includes(lower) ||
-    item.sellerName.toLowerCase().includes(lower) ||
-    item.reason.toLowerCase().includes(lower) ||
-    Boolean(item.description && item.description.toLowerCase().includes(lower)) ||
-    item.id.toLowerCase().includes(lower) ||
-    (digits.length > 0 && (item.id.includes(digits) || item.orderCode.includes(digits)))
-  );
-};
+const toUnifiedDispute = (item: DisputeSummary): UnifiedDisputeItem => ({
+  id: String(item.disputeId),
+  disputeId: item.disputeId,
+  orderId: item.orderId,
+  orderCode: item.orderCode,
+  buyerName: item.buyerName,
+  sellerName: item.sellerName,
+  productTitle: item.productTitle,
+  disputeAmount: item.disputeAmount,
+  reason: item.reason,
+  buyerEvidenceUrls: [],
+  status: item.status,
+  createdAt: item.createdAt,
+});
 
 export const KtvDisputesPage: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -82,16 +80,10 @@ export const KtvDisputesPage: React.FC = () => {
   const focusedUc83CaseId = caseSource !== 'LEGACY_DISPUTE' ? parsedCaseId : null;
   const focusedLegacyDisputeId = caseSource === 'LEGACY_DISPUTE' ? parsedCaseId : null;
 
-  const { disputes: mockDisputes, resolveDispute: mockResolveDispute } = useManagementStore();
-  const mockDisputesRef = useRef(mockDisputes);
-
-  useEffect(() => {
-    mockDisputesRef.current = mockDisputes;
-  }, [mockDisputes]);
-
   const [disputes, setDisputes] = useState<UnifiedDisputeItem[]>([]);
   const [allDisputesPool, setAllDisputesPool] = useState<UnifiedDisputeItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -160,135 +152,34 @@ export const KtvDisputesPage: React.FC = () => {
 
   const fetchDisputes = useCallback(async (activeSignal?: { cancelled: boolean }) => {
     setLoading(true);
+    setLoadError(null);
     try {
-      let pool: UnifiedDisputeItem[] = [];
-
-      try {
-        const allRes = await disputeApi.getDisputes({ page: 0, size: 100 });
-        if (allRes && allRes.items && allRes.items.length > 0) {
-          pool = allRes.items.map((item) => ({
-            id: String(item.disputeId),
-            disputeId: item.disputeId,
-            orderId: item.orderId,
-            orderCode: item.orderCode,
-            buyerName: item.buyerName,
-            sellerName: item.sellerName,
-            productTitle: item.productTitle,
-            disputeAmount: item.disputeAmount,
-            reason: item.reason,
-            buyerEvidenceUrls: [],
-            status: item.status,
-            createdAt: item.createdAt,
-          }));
-        }
-      } catch {
-        // Fallback to mock pool if backend unreachable
-      }
-
-      if (pool.length === 0) {
-        pool = mockDisputesRef.current.map((d) => ({
-          id: d.id,
-          disputeId: parseInt(d.id.replace(/\D/g, '') || '1', 10),
-          orderId: 1000 + parseInt(d.id.replace(/\D/g, '') || '1', 10),
-          orderCode: d.orderCode,
-          buyerName: d.buyerName,
-          sellerName: d.sellerName,
-          productTitle: d.productTitle,
-          disputeAmount: d.disputeAmount,
-          reason: d.reason,
-          description: d.description,
-          buyerEvidenceUrls: d.buyerEvidenceUrls || [],
-          videoUnboxingUrl: d.buyerEvidenceUrls?.find((u) => u.includes('mp4') || u.includes('video')),
-          sellerResponse: d.sellerResponse,
-          sellerEvidenceUrls: [],
-          status: d.status,
-          createdAt: d.createdAt,
-        }));
-      }
-
-      if (activeSignal?.cancelled) return;
-      setAllDisputesPool(pool);
-
-      // Query filtered items via API or client pool fallback
-      let filteredItems: UnifiedDisputeItem[] | null = null;
-      try {
-        const res = await disputeApi.getDisputes({
+      const [allRes, filteredRes] = await Promise.all([
+        disputeApi.getDisputes({ page: 0, size: 100 }),
+        disputeApi.getDisputes({
           status: statusFilter === 'ALL' ? undefined : statusFilter,
           query: debouncedQuery || undefined,
           page: 0,
           size: 50,
-        });
+        }),
+      ]);
 
-        if (activeSignal?.cancelled) return;
-
-        if (res && Array.isArray(res.items)) {
-          filteredItems = res.items.map((item) => ({
-            id: String(item.disputeId),
-            disputeId: item.disputeId,
-            orderId: item.orderId,
-            orderCode: item.orderCode,
-            buyerName: item.buyerName,
-            sellerName: item.sellerName,
-            productTitle: item.productTitle,
-            disputeAmount: item.disputeAmount,
-            reason: item.reason,
-            buyerEvidenceUrls: [],
-            status: item.status,
-            createdAt: item.createdAt,
-          }));
-        }
-      } catch {
-        // Fallback to pool filter
-      }
-
-      if (filteredItems === null || pool.length === mockDisputesRef.current.length) {
-        filteredItems = pool.filter(
-          (item) => matchesStatus(item.status, statusFilter) && matchesSearch(item, debouncedQuery)
-        );
-      }
-
-      setDisputes(filteredItems);
-    } catch {
       if (activeSignal?.cancelled) return;
-      const fallback = mockDisputesRef.current
-        .map((d) => ({
-          id: d.id,
-          disputeId: parseInt(d.id.replace(/\D/g, '') || '1', 10),
-          orderId: 1000 + parseInt(d.id.replace(/\D/g, '') || '1', 10),
-          orderCode: d.orderCode,
-          buyerName: d.buyerName,
-          sellerName: d.sellerName,
-          productTitle: d.productTitle,
-          disputeAmount: d.disputeAmount,
-          reason: d.reason,
-          description: d.description,
-          buyerEvidenceUrls: d.buyerEvidenceUrls || [],
-          videoUnboxingUrl: d.buyerEvidenceUrls?.find((u) => u.includes('mp4') || u.includes('video')),
-          sellerResponse: d.sellerResponse,
-          sellerEvidenceUrls: [],
-          status: d.status,
-          createdAt: d.createdAt,
-        }))
-        .filter((item) => matchesStatus(item.status, statusFilter) && matchesSearch(item, debouncedQuery));
-      setAllDisputesPool(mockDisputesRef.current.map((d) => ({
-        id: d.id,
-        disputeId: parseInt(d.id.replace(/\D/g, '') || '1', 10),
-        orderId: 1000 + parseInt(d.id.replace(/\D/g, '') || '1', 10),
-        orderCode: d.orderCode,
-        buyerName: d.buyerName,
-        sellerName: d.sellerName,
-        productTitle: d.productTitle,
-        disputeAmount: d.disputeAmount,
-        reason: d.reason,
-        description: d.description,
-        buyerEvidenceUrls: d.buyerEvidenceUrls || [],
-        videoUnboxingUrl: d.buyerEvidenceUrls?.find((u) => u.includes('mp4') || u.includes('video')),
-        sellerResponse: d.sellerResponse,
-        sellerEvidenceUrls: [],
-        status: d.status,
-        createdAt: d.createdAt,
-      })));
-      setDisputes(fallback);
+
+      const pool = Array.isArray(allRes?.items) ? allRes.items.map(toUnifiedDispute) : [];
+      const filteredItems = Array.isArray(filteredRes?.items) ? filteredRes.items.map(toUnifiedDispute) : [];
+
+      setAllDisputesPool(pool);
+      setDisputes(filteredItems);
+    } catch (error) {
+      if (activeSignal?.cancelled) return;
+      setAllDisputesPool([]);
+      setDisputes([]);
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : 'Không thể tải danh sách tranh chấp từ máy chủ. Vui lòng thử lại.'
+      );
     } finally {
       if (!activeSignal?.cancelled) {
         setLoading(false);
@@ -354,19 +245,6 @@ export const KtvDisputesPage: React.FC = () => {
         verdictNotes: verdictNotes.trim(),
         penaltyPoints: Number(penaltyPoints) || 0,
       });
-
-      // Also sync mock store for client-side state
-      try {
-        const mockVerdict =
-          verdictAction === 'RESOLVED_RELEASE' ? 'RELEASE_SELLER' : 'FULL_REFUND';
-        const mockId =
-          'id' in selectedDispute
-            ? (selectedDispute as UnifiedDisputeItem).id
-            : String(selectedDispute.disputeId);
-        mockResolveDispute(mockId, mockVerdict, verdictNotes.trim());
-      } catch {
-        // Ignore if dispute exists only in backend DB and not in local mock store
-      }
 
       setSuccessMessage(
         `Đã ghi nhận phán quyết (${verdictAction}) cho vụ việc đơn ${selectedDispute.orderCode} thành công.`
@@ -520,6 +398,36 @@ export const KtvDisputesPage: React.FC = () => {
         focusedCaseType={caseTypeParam}
         onClearFocusedCase={clearFocusedCaseParams}
       />
+
+      {loadError && (
+        <div
+          role="alert"
+          style={{
+            background: '#fef2f2',
+            border: '1px solid #f87171',
+            borderRadius: '8px',
+            padding: '12px 16px',
+            color: '#b91c1c',
+            fontSize: '0.88rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+          }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <ConsoleIcons.AlertTriangle size={18} />
+            <span>{loadError}</span>
+          </span>
+          <button
+            type="button"
+            className="og-button og-button--outline og-button--sm"
+            onClick={() => void fetchDisputes()}
+          >
+            Thử lại
+          </button>
+        </div>
+      )}
 
       {actionError && (
         <div

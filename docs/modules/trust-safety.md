@@ -1,5 +1,11 @@
 # Trust & Safety Module
 
+## Gói K1: Gỡ 100% `useManagementStore` Khỏi 3 File KTV Cuối Cùng (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`) — TASK-0131 / 2026-12-02
+
+- `KtvLayoutShell.tsx`: thay 3 badge mock (`disputes`, `kycList`, `complaints`) bằng lời gọi song song `Promise.allSettled` tới các API KTV thật (`chatModerationApi.getStats`, `ekycKtvApi.getQueue(0, 1)`, `disputeApi.getDisputes({ status: 'WAITING_KTV_REVIEW', page: 0, size: 1 })`, `returnCaseApi.getKtvWorkQueue` khử trùng `caseId`, `returnCaseApi.getKtvSystemIssues`), kiểm tra vai trò `KTV` trước khi gọi các endpoint khóa `hasRole('KTV')`.
+- `KtvDisputesPage.tsx` & `KtvKycPage.tsx`: gỡ hoàn toàn `useManagementStore` và dữ liệu giả fallback (`mockDisputes`, `mockResolveDispute`, `mockKycList`, `mockApprove`, `mockReject`); hiển thị `EmptyState` thật khi hàng đợi rỗng và `Alert type="danger"` kèm nút thử lại khi API lỗi.
+- Kiểm chứng: `git grep useManagementStore frontend/src` còn 0 tham chiếu ngoài file định nghĩa; Frontend `eslint` (0 lỗi/0 cảnh báo), `tsc -b` (0 lỗi), 3 file test trọng tâm (`13/13` PASS), full Vitest (`71/71` active files, `360/360` tests PASS), `vite build` PASS (`542ms`, bundle giảm từ `1,712.37 kB` xuống `1,684.46 kB`).
+
 ## Khắc phục review PR #24: Kho bằng chứng riêng tư (V63), Schema V64, PO-01/PO-02/PO-03 & Video Inspector — 2026-11-27
 
 - `V63__private_evidence_storage_map.sql`, `EvidenceStorageService`, `PublicMediaAccessGuard`, `VideoMetadataInspector`: bảo toàn `og_compat.case_evidence` append-only, chuyển upload/đọc bằng chứng sang kho riêng tư có xác thực (`Cache-Control: private, no-store`), chặn public URL cũ và kiểm tra định dạng/thời lượng video `<= 60s` ở backend (từ chối khi thiếu metadata).

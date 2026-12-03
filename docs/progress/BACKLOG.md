@@ -1,5 +1,19 @@
 # Project Backlog
 
+## TASK-0132 — Gói K2: Mở Tiêu Xu Runtime 100% (`UC22`), Thưởng +3.000 Xu Đơn Mua Đầu (`BR-UC22-07`), `CheckoutView` Tiêu Xu & Nâng Cấp UX Đồng Kiểm (`UC28`) / VERIFIED
+
+- [x] **UC22 Runtime Gate (`Q1 = 100%`)**: gắn `@Value("${app.reward.cap-po-approved:false}")` trên `CheckoutService` & `GroupCheckoutService`, mở mặc định runtime trong `application.yml` (`REWARD_CHECKOUT_STANDARD`, `100%`, `cap-po-approved=true`), giữ fail-closed trong `application-test.yml`.
+- [x] **UC22 `BR-UC22-07` (`+3.000 xu` đơn mua đầu)**: tạo `FirstPurchaseRewardRepository` (khóa user, duy nhất 1 lần/tài khoản, `CREDIT_COMPLETION`), nối vào `OrderManagementService` (`completeBuyerOrder`, `disburseLegacyOrder`, `disburseUc83Order`), không thưởng trên `EXEMPT_GOODS_REFUND`.
+- [x] **Frontend `CheckoutView` tiêu xu (`UC22`)**: bổ sung thẻ chọn O.G Xu dưới Voucher, auto-clamp khi đổi Voucher, cập nhật tổng trực tiếp, truyền `coinsToRedeem` vào `buyNow` và `commandKey` fingerprint.
+- [x] **UX đồng kiểm (`UC28`)**: mở rộng tương thích ngược `OrderDetailResponse` (`pointsDiscountAmount`, `receivedAt`, `inspectionVideoOption`, `returnAllowed`); nâng cấp `Uc83BuyerOrderPanel` (hướng dẫn quay video/riêng tư, cảnh báo rủi ro `SKIPPED_AFTER_WARNING`, nhãn đã ghi nhận, lưu ý không đổi trả) & `BuyerOrderDetailView`.
+- [x] **Kiểm thử**: Backend trọng tâm **120/120 PASS**, PostgreSQL 17 thật (V1–V71) **28/28 PASS**, full offline `mvnw verify -o` (**1648 run / 0 fail / 0 error / 471 skipped**, `BUILD SUCCESS`); Frontend `lint`/`typecheck`/`vitest --maxWorkers=2` (**71/71 active files — 363/363 tests PASS**)/`build` (`580ms`) PASS.
+
+## TASK-0131 — Gói K1: Gỡ 100% `useManagementStore` Khỏi 3 File KTV Cuối Cùng (`KtvLayoutShell`, `KtvDisputesPage`, `KtvKycPage`) / VERIFIED
+
+- [x] `KtvLayoutShell.tsx`: nối 4 badge đếm hàng đợi KTV thật từ API (`chatModerationApi`, `ekycKtvApi`, `disputeApi`, `returnCaseApi`) qua `Promise.allSettled`, gỡ `useManagementStore`.
+- [x] `KtvDisputesPage.tsx` & `KtvKycPage.tsx`: gỡ hoàn toàn `useManagementStore` và fallback dữ liệu giả, hiển thị `EmptyState` thật khi rỗng và thông báo lỗi kèm nút thử lại khi API lỗi.
+- [x] **Kiểm thử**: `git grep useManagementStore` = 0 tham chiếu màn hình/layout; Frontend `eslint` (0 lỗi/0 cảnh báo), `tsc -b` (0 lỗi), 3 test trọng tâm (`13/13` PASS), full Vitest `--maxWorkers=2` (`71/71` active files, `360/360` tests PASS), `vite build` PASS (`542ms`).
+
 ## TASK-0130 — Gói 1 (Đợt 1B): Chuyển 5 Màn Hình Admin Còn Lại Sang Dữ Liệu Thật (`UC66`, `UC77`, `UC72`/`UC50`, `UC57`/`UC58`, `UC52`) / VERIFIED
 
 - [x] `AdminKtvAccountsPage` (`UC66`): quản lý danh sách/tạo/sửa/khóa/mở/đặt lại mật khẩu KTV qua `/api/v1/admin/ktv-accounts/**` (tăng `credential_version` + thu hồi `refresh_sessions` + ghi `audit_logs`), gỡ 100% `useManagementStore`.

@@ -402,6 +402,13 @@ export const BuyerOrderDetailView: React.FC<BuyerOrderDetailViewProps> = ({ orde
                 </div>
               )}
 
+              {(order.pointsDiscountAmount ?? 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#16a34a' }}>
+                  <span>Giảm từ O.G Xu:</span>
+                  <span>-{formatVnd(order.pointsDiscountAmount ?? 0)}</span>
+                </div>
+              )}
+
               <div style={{
                 borderTop: '1px dashed var(--og-color-border)',
                 paddingTop: 12,
@@ -515,6 +522,9 @@ export const BuyerOrderDetailView: React.FC<BuyerOrderDetailViewProps> = ({ orde
                     orderId={order.orderId}
                     orderStatus={order.status}
                     onUpdated={loadOrder}
+                    receivedAt={order.receivedAt}
+                    inspectionVideoOption={order.inspectionVideoOption}
+                    returnAllowed={order.returnAllowed}
                   />
                 </div>
               )}

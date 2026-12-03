@@ -58,7 +58,7 @@ public class ChatModerationRepository {
     public List<ReportSummaryDto> searchReports(String query, String status, String severity, String type,
                                                 Boolean hasPenalty, Integer minViolationScore, int page, int size) {
         StringBuilder sql = new StringBuilder("""
-            SELECT 
+            SELECT
                 MAX(r.report_id) AS report_id,
                 r.conversation_id,
                 MAX(r.flagged_message_id) AS flagged_message_id,
@@ -67,13 +67,13 @@ public class ChatModerationRepository {
                 u.email AS offender_email,
                 MAX(r.reporter_id) AS reporter_id,
                 MAX(r.violation_type) AS violation_type,
-                CASE 
+                CASE
                   WHEN MIN(CASE r.severity_level WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END) = 1 THEN 'CRITICAL'
                   WHEN MIN(CASE r.severity_level WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END) = 2 THEN 'HIGH'
                   WHEN MIN(CASE r.severity_level WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END) = 3 THEN 'MEDIUM'
                   ELSE 'LOW'
                 END AS severity_level,
-                CASE 
+                CASE
                   WHEN MIN(CASE r.status WHEN 'PENDING' THEN 1 WHEN 'RESOLVED' THEN 2 ELSE 3 END) = 1 THEN 'PENDING'
                   WHEN MIN(CASE r.status WHEN 'PENDING' THEN 1 WHEN 'RESOLVED' THEN 2 ELSE 3 END) = 2 THEN 'RESOLVED'
                   ELSE 'DISMISSED'
@@ -91,7 +91,7 @@ public class ChatModerationRepository {
 
         sql.append("""
              GROUP BY r.conversation_id, r.offender_id, u.full_name, u.email
-             ORDER BY CASE 
+             ORDER BY CASE
                         WHEN MIN(CASE r.severity_level WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END) = 1 THEN 1
                         WHEN MIN(CASE r.severity_level WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END) = 2 THEN 2
                         WHEN MIN(CASE r.severity_level WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4 END) = 3 THEN 3
@@ -734,7 +734,7 @@ public class ChatModerationRepository {
 
     public List<PendingViolationDto> findPendingViolations(long conversationId) {
         String sql = """
-            SELECT 
+            SELECT
                 COALESCE(r.flagged_message_id, 0) AS message_id,
                 r.report_id,
                 r.violation_type,

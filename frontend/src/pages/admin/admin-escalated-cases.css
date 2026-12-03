@@ -1,0 +1,264 @@
+/* ==========================================================================
+   Admin Escalated Cases Page (SLA & System Issues) — Light & Dark Native
+   Inherits semantic tokens from ui-theme.css & ui-system.css.
+   ========================================================================== */
+
+.og-esc-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.og-esc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+}
+
+.og-esc-toolbar__group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.og-esc-toolbar__count {
+  font-size: 0.84rem;
+  color: var(--og-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-esc-toolbar__count strong {
+  color: var(--og-color-text-primary);
+}
+
+.og-esc-input,
+.og-esc-select,
+.og-esc-textarea {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--og-color-input-border);
+  background: var(--og-color-input-bg);
+  color: var(--og-color-text-primary);
+  font: inherit;
+  font-size: 0.88rem;
+  box-sizing: border-box;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.og-esc-input,
+.og-esc-select {
+  min-height: 36px;
+}
+
+.og-esc-textarea {
+  width: 100%;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.og-esc-input::placeholder,
+.og-esc-textarea::placeholder {
+  color: var(--og-color-text-muted);
+  opacity: 0.9;
+}
+
+.og-esc-input:focus,
+.og-esc-select:focus,
+.og-esc-textarea:focus {
+  outline: none;
+  border-color: var(--og-color-border-focus);
+  box-shadow: var(--og-focus-ring);
+}
+
+.og-esc-card {
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+  overflow: hidden;
+}
+
+.og-esc-empty {
+  padding: 36px 20px;
+  border-radius: 12px;
+  border: 1px dashed var(--og-color-border-strong);
+  background: var(--og-color-surface);
+  color: var(--og-color-text-secondary);
+  text-align: center;
+  font-size: 0.9rem;
+}
+
+.og-esc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.og-esc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.88rem;
+  text-align: left;
+}
+
+.og-esc-table th {
+  padding: 12px 14px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--og-color-text-muted);
+  background: var(--og-color-bg-subtle);
+  border-bottom: 1px solid var(--og-color-border);
+  white-space: nowrap;
+}
+
+.og-esc-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--og-color-border);
+  color: var(--og-color-text-primary);
+  vertical-align: middle;
+}
+
+.og-esc-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.og-esc-table tbody tr:hover {
+  background: var(--og-color-surface-hover);
+}
+
+.og-esc-pagination {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  align-items: center;
+  color: var(--og-color-text-secondary);
+  font-size: 0.86rem;
+}
+
+/* Slide-over Decision Drawer */
+.og-esc-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 56%);
+  backdrop-filter: blur(2px);
+  z-index: 1200;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.og-esc-drawer {
+  width: 100%;
+  max-width: 520px;
+  height: 100%;
+  overflow-y: auto;
+  padding: 22px 24px;
+  background: var(--og-color-surface);
+  border-left: 1px solid var(--og-color-border-strong);
+  box-shadow: var(--og-shadow-lg);
+  color: var(--og-color-text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.og-esc-drawer__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+
+.og-esc-drawer__title {
+  margin: 0;
+  font-size: 1.08rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+.og-esc-drawer__meta {
+  font-size: 0.86rem;
+  color: var(--og-color-text-secondary);
+}
+
+.og-esc-drawer__meta strong {
+  color: var(--og-color-text-primary);
+}
+
+.og-esc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.og-esc-field__label {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--og-color-text-secondary);
+}
+
+.og-esc-divider-section {
+  border-top: 1px solid var(--og-color-border);
+  padding-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* System Issues Escalated Section */
+.og-esc-panel {
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.og-esc-panel__title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+.og-esc-issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.og-esc-issue-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--og-color-bg-subtle);
+  border: 1px solid var(--og-color-border);
+}
+
+.og-esc-issue-row__desc {
+  font-size: 0.83rem;
+  color: var(--og-color-text-secondary);
+  margin-top: 3px;
+}
+
+.og-esc-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
