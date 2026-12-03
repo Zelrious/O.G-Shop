@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.communication.api.ChatDtos.ReportMessage;
 import com.oldbutgold.shop.modules.communication.api.ChatDtos.Send;
 import com.oldbutgold.shop.modules.communication.api.ChatDtos.Start;
+import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.BatchDecisionRequest;
+import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.ManualFlagRequest;
 import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.ReportDecisionRequest;
 import com.oldbutgold.shop.modules.communication.infrastructure.persistence.ChatModerationRepository;
 import com.oldbutgold.shop.modules.communication.infrastructure.persistence.ChatRepository;
@@ -360,6 +362,245 @@ class Uc56ChatModerationNotificationsPostgresTest {
         );
         assertThatThrownBy(() -> isolated.send(buyerId, conversationId, new Send(UUID.randomUUID(), "nhắn zalo 0901234567", null)))
             .isInstanceOf(DataAccessResourceFailureException.class);
+    }
+
+    @Test
+    @DisplayName("UC56/UC74: prevents duplicate sanctions across decide(), applyBatchDecision(), and manualFlagAndDecide() under retries & concurrent pairs")
+    void threeEntrypointsPreventDuplicateSanctionsUnderRetriesAndConcurrency() throws Exception {
+        // Pair 1: decide() <-> applyBatchDecision() on same report
+        var msg1 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin 1 cho pair decide vs batch", null));
+        chatService.reportMessage(sellerId, conversationId, msg1.id(), new ReportMessage("Bao cao 1"));
+        long report1 = jdbc.queryForObject(
+            "SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id = ?", Long.class, msg1.id());
+
+        int rep0 = moderationRepository.getOffenderReputation(buyerId);
+        List<Integer> pair1 = runConcurrentPair(
+            () -> {
+                ktvModerationService.decide(report1, ktvId, new ReportDecisionRequest("RESTRICT_CHAT", 5, 7, "decide vs batch"));
+                return 200;
+            },
+            () -> {
+                ktvModerationService.applyBatchDecision(
+                    new BatchDecisionRequest(conversationId, List.of(msg1.id()), List.of(report1), "RESTRICT_CHAT", 5, 7, "batch vs decide"),
+                    ktvId
+                );
+                return 200;
+            }
+        );
+        assertThat(pair1).containsExactlyInAnyOrder(200, 409);
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(rep0 - 5);
+        assertThat(violationScore(buyerId)).isEqualTo(1);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(1);
+        drainOutbox();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(1);
+
+        // Retry via HTTP on both decide and batch -> 409
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/" + report1 + "/decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("WARN", 5, null, "retry decide"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(msg1.id()), List.of(report1), "WARN", 5, null, "retry batch"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+
+        // Pair 2: decide() <-> manualFlagAndDecide() on same reported message
+        jdbc.update("UPDATE public.users SET chat_restricted_until = NULL WHERE user_id = ?", buyerId);
+        var msg2 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin 2 cho pair decide vs manual", null));
+        chatService.reportMessage(sellerId, conversationId, msg2.id(), new ReportMessage("Bao cao 2"));
+        long report2 = jdbc.queryForObject(
+            "SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id = ?", Long.class, msg2.id());
+
+        List<Integer> pair2 = runConcurrentPair(
+            () -> {
+                ktvModerationService.decide(report2, ktvId, new ReportDecisionRequest("WARN", 6, null, "decide vs manual"));
+                return 200;
+            },
+            () -> {
+                ktvModerationService.manualFlagAndDecide(
+                    conversationId, msg2.id(), ktvId,
+                    new ManualFlagRequest("HARASSMENT_THREAT", "WARN", 6, null, "manual vs decide")
+                );
+                return 200;
+            }
+        );
+        assertThat(pair2).containsExactlyInAnyOrder(200, 409);
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(rep0 - 11);
+        assertThat(violationScore(buyerId)).isEqualTo(2);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(2);
+        drainOutbox();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(2);
+
+        // Retry manualFlag via HTTP on already-decided msg2 -> 409
+        mvc.perform(post("/api/v1/ktv/chat-moderation/conversations/" + conversationId + "/messages/" + msg2.id() + "/manual-flag")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ManualFlagRequest("HARASSMENT_THREAT", "WARN", 6, null, "retry manual"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+
+        // Pair 3: applyBatchDecision() <-> manualFlagAndDecide() on unflagged message
+        var msg3 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin 3 cho pair batch vs manual", null));
+        List<Integer> pair3 = runConcurrentPair(
+            () -> {
+                ktvModerationService.applyBatchDecision(
+                    new BatchDecisionRequest(conversationId, List.of(msg3.id()), List.of(), "RESTRICT_CHAT", 4, 14, "batch vs manual"),
+                    ktvId
+                );
+                return 200;
+            },
+            () -> {
+                ktvModerationService.manualFlagAndDecide(
+                    conversationId, msg3.id(), ktvId,
+                    new ManualFlagRequest("PHONE_LEAK", "RESTRICT_CHAT", 4, 14, "manual vs batch")
+                );
+                return 200;
+            }
+        );
+        assertThat(pair3).containsExactlyInAnyOrder(200, 409);
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(rep0 - 15);
+        assertThat(violationScore(buyerId)).isEqualTo(3);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(3);
+        drainOutbox();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("UC56/UC74: DISMISS forces zero penalty across all 3 HTTP APIs and batch rejects mixed conversation/offender payloads")
+    void dismissIsSideEffectFreeAcrossAllThreeApisAndBatchRejectsMixedScope() throws Exception {
+        // Set existing restriction & baseline to verify DISMISS preserves existing user state
+        java.time.Instant existingBan = java.time.Instant.now().plus(java.time.Duration.ofDays(3)).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        jdbc.update("UPDATE public.users SET chat_restricted_until = ? WHERE user_id = ?", java.sql.Timestamp.from(existingBan), buyerId);
+
+        int baselineRep = moderationRepository.getOffenderReputation(buyerId);
+        int baselineScore = violationScore(buyerId);
+        int baselineLedger = penaltyLedgerCount(buyerId);
+
+        // Prepare 3 messages/reports (reset restriction briefly to send, then restore existingBan before DISMISS)
+        jdbc.update("UPDATE public.users SET chat_restricted_until = NULL WHERE user_id = ?", buyerId);
+        var m1 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin A cho DISMISS decide", null));
+        var m2 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin B cho DISMISS batch", null));
+        var m3 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin C cho DISMISS manual", null));
+        chatService.reportMessage(sellerId, conversationId, m1.id(), new ReportMessage("Nghi van 1"));
+        chatService.reportMessage(sellerId, conversationId, m2.id(), new ReportMessage("Nghi van 2"));
+        long r1 = jdbc.queryForObject("SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id = ?", Long.class, m1.id());
+        long r2 = jdbc.queryForObject("SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id = ?", Long.class, m2.id());
+        jdbc.update("UPDATE public.users SET chat_restricted_until = ? WHERE user_id = ?", java.sql.Timestamp.from(existingBan), buyerId);
+
+        // 1. DISMISS with non-zero penalty via decide()
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/" + r1 + "/decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("DISMISS", 15, 30, "Bác qua decide"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DISMISSED"))
+            .andExpect(jsonPath("$.reputationPenalty").value(0))
+            .andExpect(jsonPath("$.resolvedBy").value(ktvId));
+
+        // 2. DISMISS with non-zero penalty via applyBatchDecision()
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(m2.id()), List.of(r2), "DISMISS", 20, 30, "Bác qua batch"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.action").value("DISMISS"))
+            .andExpect(jsonPath("$.reputationPenalty").value(0));
+
+        // 3. DISMISS with non-zero penalty via manualFlagAndDecide()
+        mvc.perform(post("/api/v1/ktv/chat-moderation/conversations/" + conversationId + "/messages/" + m3.id() + "/manual-flag")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ManualFlagRequest("PHONE_LEAK", "DISMISS", 10, 14, "Bác qua manual"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DISMISSED"))
+            .andExpect(jsonPath("$.decisionAction").value("DISMISS"))
+            .andExpect(jsonPath("$.reputationPenalty").value(0))
+            .andExpect(jsonPath("$.resolvedBy").value(ktvId));
+
+        // Verify ZERO side effects on reputation, violationScore, penalty_ledger, existing chat_restricted_until, and sanction notices
+        drainOutbox();
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(baselineRep);
+        assertThat(violationScore(buyerId)).isEqualTo(baselineScore);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(baselineLedger);
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(0);
+        assertThat(userStatus(buyerId)).isEqualTo("ACTIVE");
+        java.sql.Timestamp actualBan = jdbc.queryForObject("SELECT chat_restricted_until FROM public.users WHERE user_id = ?", java.sql.Timestamp.class, buyerId);
+        assertThat(actualBan.toInstant()).isEqualTo(existingBan);
+
+        // 4. Batch rejects mixed conversation or mixed offender payloads with 400 and ZERO mutations
+        jdbc.update("UPDATE public.users SET chat_restricted_until = NULL WHERE user_id = ?", buyerId);
+        long otherConvId = chatService.start(outsiderId, new Start(productId, null)).conversation().id();
+        var otherMsg = chatService.send(outsiderId, otherConvId, new Send(UUID.randomUUID(), "Tin hoi thoai khac", null));
+        chatService.reportMessage(sellerId, otherConvId, otherMsg.id(), new ReportMessage("Bao cao khac"));
+        long otherReportId = jdbc.queryForObject("SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id = ?", Long.class, otherMsg.id());
+
+        var buyerMsg4 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin 4 hop le", null));
+        var sellerMsg = chatService.send(sellerId, conversationId, new Send(UUID.randomUUID(), "Tin cua seller", null));
+
+        // Mix report from other conversation
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(), List.of(otherReportId), "WARN", 5, null, "mix report"))))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("BATCH_SCOPE_MISMATCH"));
+
+        // Mix message from other conversation
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(buyerMsg4.id(), otherMsg.id()), List.of(), "WARN", 5, null, "mix conv"))))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("BATCH_SCOPE_MISMATCH"));
+
+        // Mix messages from two different senders (buyer + seller) in same conversation
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(buyerMsg4.id(), sellerMsg.id()), List.of(), "WARN", 5, null, "mix offender"))))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("BATCH_OFFENDER_MISMATCH"));
+
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(baselineRep);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(baselineLedger);
+    }
+
+    private List<Integer> runConcurrentPair(Callable<Integer> first, Callable<Integer> second) throws Exception {
+        var pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch go = new CountDownLatch(1);
+        Callable<Integer> wrapFirst = () -> {
+            ready.countDown();
+            go.await();
+            try { return first.call(); } catch (CommunicationException ex) { return ex.status(); }
+        };
+        Callable<Integer> wrapSecond = () -> {
+            ready.countDown();
+            go.await();
+            try { return second.call(); } catch (CommunicationException ex) { return ex.status(); }
+        };
+        Future<Integer> f1 = pool.submit(wrapFirst);
+        Future<Integer> f2 = pool.submit(wrapSecond);
+        ready.await();
+        go.countDown();
+        List<Integer> res = List.of(f1.get(), f2.get());
+        pool.shutdownNow();
+        return res;
+    }
+
+    private int penaltyLedgerCount(long userId) {
+        Integer c = jdbc.queryForObject("SELECT COUNT(*) FROM og_compat.penalty_ledger WHERE user_id = ?", Integer.class, userId);
+        return c != null ? c : 0;
+    }
+
+    private long sanctionNoticeCount(long userId) {
+        return notificationService.list(userId, 0, 50).items().stream()
+            .filter(n -> "CHAT_SANCTION".equals(n.type()))
+            .count();
     }
 
     private org.springframework.test.web.servlet.request.RequestPostProcessor auth(long userId, String... roles) {

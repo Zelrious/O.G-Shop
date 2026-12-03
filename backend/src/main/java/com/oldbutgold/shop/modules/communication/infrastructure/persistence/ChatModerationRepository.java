@@ -307,6 +307,88 @@ public class ChatModerationRepository {
             """, Boolean.class, userId));
     }
 
+    public void lockConversation(long conversationId) {
+        jdbc.query(
+            "SELECT conversation_id FROM public.conversations WHERE record_type = 'conversations' AND conversation_id = ? FOR UPDATE",
+            (rs, n) -> rs.getLong(1),
+            conversationId
+        );
+    }
+
+    public Optional<Long> findReportConversationId(long reportId) {
+        return jdbc.query(
+            "SELECT conversation_id FROM public.chat_moderation_reports WHERE report_id = ?",
+            (rs, n) -> rs.getLong(1),
+            reportId
+        ).stream().findFirst();
+    }
+
+    public record LockedReportSummary(long reportId, long conversationId, long offenderId, Long flaggedMessageId, String status) {}
+
+    public List<LockedReportSummary> findReportsByIdsForUpdate(List<Long> reportIds) {
+        if (reportIds == null || reportIds.isEmpty()) return List.of();
+        String inSql = String.join(",", Collections.nCopies(reportIds.size(), "?"));
+        return jdbc.query(
+            "SELECT report_id, conversation_id, offender_id, flagged_message_id, status "
+                + "FROM public.chat_moderation_reports WHERE report_id IN (" + inSql + ") ORDER BY report_id ASC FOR UPDATE",
+            (rs, n) -> new LockedReportSummary(
+                rs.getLong("report_id"),
+                rs.getLong("conversation_id"),
+                rs.getLong("offender_id"),
+                rs.getObject("flagged_message_id", Long.class),
+                rs.getString("status")
+            ),
+            reportIds.toArray()
+        );
+    }
+
+    public List<LockedReportSummary> findReportsByMessageIdsForUpdate(List<Long> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) return List.of();
+        String inSql = String.join(",", Collections.nCopies(messageIds.size(), "?"));
+        return jdbc.query(
+            "SELECT report_id, conversation_id, offender_id, flagged_message_id, status "
+                + "FROM public.chat_moderation_reports WHERE flagged_message_id IN (" + inSql + ") ORDER BY report_id ASC FOR UPDATE",
+            (rs, n) -> new LockedReportSummary(
+                rs.getLong("report_id"),
+                rs.getLong("conversation_id"),
+                rs.getLong("offender_id"),
+                rs.getObject("flagged_message_id", Long.class),
+                rs.getString("status")
+            ),
+            messageIds.toArray()
+        );
+    }
+
+    public List<LockedReportSummary> findPendingReportsByConversationForUpdate(long conversationId) {
+        return jdbc.query(
+            "SELECT report_id, conversation_id, offender_id, flagged_message_id, status "
+                + "FROM public.chat_moderation_reports WHERE conversation_id = ? AND status = 'PENDING' ORDER BY report_id ASC FOR UPDATE",
+            (rs, n) -> new LockedReportSummary(
+                rs.getLong("report_id"),
+                rs.getLong("conversation_id"),
+                rs.getLong("offender_id"),
+                rs.getObject("flagged_message_id", Long.class),
+                rs.getString("status")
+            ),
+            conversationId
+        );
+    }
+
+    public record MessageOwnerInfo(long messageId, long conversationId, long senderId) {}
+
+    public List<MessageOwnerInfo> findMessagesByIds(List<Long> messageIds) {
+        if (messageIds == null || messageIds.isEmpty()) return List.of();
+        String inSql = String.join(",", Collections.nCopies(messageIds.size(), "?"));
+        return jdbc.query(
+            "SELECT message_id, conversation_id, sender_id FROM og_compat.messages WHERE message_id IN (" + inSql + ") ORDER BY message_id ASC",
+            (rs, n) -> new MessageOwnerInfo(
+                rs.getLong("message_id"),
+                rs.getLong("conversation_id"),
+                rs.getLong("sender_id")
+            ),
+            messageIds.toArray()
+        );
+    }
     public Optional<ReportDetailDto> findReportForUpdate(long reportId) {
         List<Long> locked = jdbc.query(
             "SELECT report_id FROM public.chat_moderation_reports WHERE report_id = ? FOR UPDATE",
@@ -615,16 +697,19 @@ public class ChatModerationRepository {
                                    String violationType, String action, int penalty, String note,
                                    String rawText, String contextJson) {
         ensureReportsTableExists();
+        boolean dismissed = "DISMISS".equalsIgnoreCase(action);
+        String targetStatus = dismissed ? "DISMISSED" : "RESOLVED";
+        int effectivePenalty = dismissed ? 0 : Math.max(0, penalty);
         return jdbc.queryForObject("""
             INSERT INTO public.chat_moderation_reports(conversation_id, offender_id, reporter_id,
                                                        flagged_message_id, violation_type, severity_level,
                                                        status, flagged_content, context_snippet,
                                                        decision_action, reputation_penalty, decision_note,
                                                        resolved_by, resolved_at, created_at)
-            VALUES(?, ?, ?, ?, ?, 'HIGH', 'RESOLVED', ?, ?, ?, ?, ?, ?, clock_timestamp(), clock_timestamp())
+            VALUES(?, ?, ?, ?, ?, 'HIGH', ?, ?, ?, ?, ?, ?, ?, clock_timestamp(), clock_timestamp())
             RETURNING report_id
-            """, Long.class, conversationId, offenderId, ktvId, messageId, violationType, rawText,
-            contextJson, action, penalty, note, ktvId);
+            """, Long.class, conversationId, offenderId, ktvId, messageId, violationType, targetStatus, rawText,
+            contextJson, action, effectivePenalty, note, ktvId);
     }
 
     // =========================================================================
@@ -673,20 +758,23 @@ public class ChatModerationRepository {
     public int resolveBatchReports(long conversationId, long offenderId, List<Long> messageIds, List<Long> reportIds,
                                    String action, int penalty, String note, long ktvUserId, Instant now) {
         ensureReportsTableExists();
-        String newStatus = "DISMISS".equalsIgnoreCase(action) ? "DISMISSED" : "RESOLVED";
+        boolean dismissed = "DISMISS".equalsIgnoreCase(action);
+        String newStatus = dismissed ? "DISMISSED" : "RESOLVED";
+        int effectivePenalty = dismissed ? 0 : Math.max(0, penalty);
         Set<Long> processedMessageIds = new HashSet<>();
+        Set<Long> updatedReportIds = new HashSet<>();
         int count = 0;
 
-        // 1. Update existing reports explicitly passed in reportIds
+        // 1. Update existing PENDING reports explicitly passed in reportIds
         if (reportIds != null && !reportIds.isEmpty()) {
-            for (int i = 0; i < reportIds.size(); i++) {
-                long rId = reportIds.get(i);
-                int repPenalty = (i == 0) ? penalty : 0;
+            for (Long rId : reportIds) {
+                if (rId == null || !updatedReportIds.add(rId)) continue;
+                int repPenalty = (count == 0) ? effectivePenalty : 0;
                 int updated = jdbc.update("""
                     UPDATE public.chat_moderation_reports
                     SET status = ?, decision_action = ?, reputation_penalty = ?, decision_note = ?, resolved_by = ?, resolved_at = ?
-                    WHERE report_id = ?
-                    """, newStatus, action, repPenalty, note, ktvUserId, Timestamp.from(now), rId);
+                    WHERE report_id = ? AND conversation_id = ? AND offender_id = ? AND status = 'PENDING'
+                    """, newStatus, action, repPenalty, note, ktvUserId, Timestamp.from(now), rId, conversationId, offenderId);
                 if (updated > 0) count++;
             }
             String inSql = String.join(",", Collections.nCopies(reportIds.size(), "?"));
@@ -697,30 +785,31 @@ public class ChatModerationRepository {
             );
         }
 
-        // 2. Also resolve any existing pending reports in this conversation matching messageIds
+        // 2. Also resolve any existing PENDING reports in this conversation matching messageIds
         if (messageIds != null && !messageIds.isEmpty()) {
             for (Long mId : messageIds) {
                 if (mId == null || mId <= 0 || processedMessageIds.contains(mId)) continue;
                 List<Long> matchedReportIds = jdbc.query(
-                    "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ?",
+                    "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ? AND status = 'PENDING' ORDER BY report_id ASC",
                     (rs, n) -> rs.getLong("report_id"),
                     conversationId, mId
                 );
                 if (!matchedReportIds.isEmpty()) {
                     for (Long rId : matchedReportIds) {
-                        int repPenalty = (count == 0) ? penalty : 0;
-                        jdbc.update("""
+                        if (!updatedReportIds.add(rId)) continue;
+                        int repPenalty = (count == 0) ? effectivePenalty : 0;
+                        int updated = jdbc.update("""
                             UPDATE public.chat_moderation_reports
                             SET status = ?, decision_action = ?, reputation_penalty = ?, decision_note = ?, resolved_by = ?, resolved_at = ?
-                            WHERE report_id = ?
+                            WHERE report_id = ? AND status = 'PENDING'
                             """, newStatus, action, repPenalty, note, ktvUserId, Timestamp.from(now), rId);
-                        count++;
+                        if (updated > 0) count++;
                     }
                     processedMessageIds.add(mId);
                 }
             }
 
-            // 3. For any messageId that had NO report record yet, create a resolved report for audit trail
+            // 3. For any messageId that had NO report record yet, create a resolved/dismissed report for audit trail
             for (Long mId : messageIds) {
                 if (mId == null || mId <= 0 || processedMessageIds.contains(mId)) continue;
                 var msgOpt = findMessageInfo(mId);
@@ -737,7 +826,7 @@ public class ChatModerationRepository {
                             if (meta.containsKey("violationType")) vType = Objects.toString(meta.get("violationType"), vType);
                         } catch (Exception ignored) {}
                     }
-                    int repPenalty = (count == 0) ? penalty : 0;
+                    int repPenalty = (count == 0) ? effectivePenalty : 0;
                     jdbc.update("""
                         INSERT INTO public.chat_moderation_reports(
                             conversation_id, offender_id, reporter_id, flagged_message_id, violation_type,
@@ -756,18 +845,18 @@ public class ChatModerationRepository {
         // 4. Fallback if no specific IDs passed
         if ((reportIds == null || reportIds.isEmpty()) && (messageIds == null || messageIds.isEmpty())) {
             List<Long> allPending = jdbc.query(
-                "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND status = 'PENDING'",
+                "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND offender_id = ? AND status = 'PENDING' ORDER BY report_id ASC",
                 (rs, n) -> rs.getLong("report_id"),
-                conversationId
+                conversationId, offenderId
             );
-            for (int i = 0; i < allPending.size(); i++) {
-                int repPenalty = (i == 0) ? penalty : 0;
-                jdbc.update("""
+            for (Long rId : allPending) {
+                int repPenalty = (count == 0) ? effectivePenalty : 0;
+                int updated = jdbc.update("""
                     UPDATE public.chat_moderation_reports
                     SET status = ?, decision_action = ?, reputation_penalty = ?, decision_note = ?, resolved_by = ?, resolved_at = ?
-                    WHERE report_id = ?
-                    """, newStatus, action, repPenalty, note, ktvUserId, Timestamp.from(now), allPending.get(i));
-                count++;
+                    WHERE report_id = ? AND status = 'PENDING'
+                    """, newStatus, action, repPenalty, note, ktvUserId, Timestamp.from(now), rId);
+                if (updated > 0) count++;
             }
         }
 

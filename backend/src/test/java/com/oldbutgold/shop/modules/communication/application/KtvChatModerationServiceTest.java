@@ -115,7 +115,9 @@ class KtvChatModerationServiceTest {
             "createdAt", now
         );
 
+        when(repository.isActiveKtv(10L)).thenReturn(true);
         when(repository.findMessageInfo(505L)).thenReturn(Optional.of(msgInfo));
+        when(repository.findReportsByMessageIdsForUpdate(List.of(505L))).thenReturn(List.of());
         when(chatRepository.getRecentContextJson(eq(12L), eq(30L), anyString())).thenReturn("[]");
         when(repository.createManualReport(eq(12L), eq(505L), eq(30L), eq(10L), eq("HARASSMENT_THREAT"), eq("RESTRICT_CHAT"), eq(15), anyString(), anyString(), anyString()))
             .thenReturn(99L);
@@ -158,7 +160,19 @@ class KtvChatModerationServiceTest {
             "Gửi nhiều số điện thoại vi phạm"
         );
 
-        when(repository.findOffenderIdForConversation(12L, List.of(501L, 502L), List.of(101L, 102L))).thenReturn(30L);
+        when(repository.isActiveKtv(999L)).thenReturn(true);
+        when(repository.findReportsByIdsForUpdate(List.of(101L, 102L))).thenReturn(List.of(
+            new ChatModerationRepository.LockedReportSummary(101L, 12L, 30L, 501L, "PENDING"),
+            new ChatModerationRepository.LockedReportSummary(102L, 12L, 30L, 502L, "PENDING")
+        ));
+        when(repository.findMessagesByIds(List.of(501L, 502L))).thenReturn(List.of(
+            new ChatModerationRepository.MessageOwnerInfo(501L, 12L, 30L),
+            new ChatModerationRepository.MessageOwnerInfo(502L, 12L, 30L)
+        ));
+        when(repository.findReportsByMessageIdsForUpdate(List.of(501L, 502L))).thenReturn(List.of(
+            new ChatModerationRepository.LockedReportSummary(101L, 12L, 30L, 501L, "PENDING"),
+            new ChatModerationRepository.LockedReportSummary(102L, 12L, 30L, 502L, "PENDING")
+        ));
         when(repository.resolveBatchReports(eq(12L), eq(30L), eq(List.of(501L, 502L)), eq(List.of(101L, 102L)),
             eq("RESTRICT_CHAT"), eq(10), eq("Gửi nhiều số điện thoại vi phạm"), eq(999L), any(Instant.class)))
             .thenReturn(2);
