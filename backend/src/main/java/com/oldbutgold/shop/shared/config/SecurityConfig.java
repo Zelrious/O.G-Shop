@@ -95,6 +95,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/account/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/chat/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/profile/security/2fa", "/api/v1/profile/security/2fa/**").hasAnyRole("BUYER", "SELLER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/catalog/recommendations").hasRole("BUYER")
                         .requestMatchers(
                                 "/api/v1/auth/me",
                                 "/api/v1/profile",
