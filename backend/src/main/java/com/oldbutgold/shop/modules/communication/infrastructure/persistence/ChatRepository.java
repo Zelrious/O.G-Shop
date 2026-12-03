@@ -107,10 +107,55 @@ public class ChatRepository {
           AND (u.full_name ILIKE '%'||?||'%' OR u.user_id::text=?) ORDER BY u.user_id DESC LIMIT 20
         """,seller,query,query);}
     public void logModeration(long conversationId, long senderId, String originalContent, String maskedContent, String violationType, String triggeredRule) {
-        jdbc.update("""
+        logModerationReturningId(conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
+    }
+    public long logModerationReturningId(long conversationId, long senderId, String originalContent, String maskedContent, String violationType, String triggeredRule) {
+        Long logId = jdbc.queryForObject("""
             INSERT INTO public.chat_moderation_logs(conversation_id, sender_id, original_content, masked_content, violation_type, triggered_rule)
             VALUES(?, ?, ?, ?, ?, ?)
-            """, conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
+            RETURNING log_id
+            """, Long.class, conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
+        return logId != null ? logId : 0L;
+    }
+    public record BlockedReportMatch(long reportId, String violationType, String severityLevel, String flaggedContent) {}
+    public Optional<BlockedReportMatch> findBlockedReportByClientId(long conversationId, long offenderId, UUID clientId) {
+        if (clientId == null) return Optional.empty();
+        ensureReportsTableExists();
+        String marker = "\"clientId\":\"" + clientId + "\"";
+        var candidates = jdbc.query("""
+            SELECT report_id, violation_type, severity_level, flagged_content, context_snippet
+            FROM public.chat_moderation_reports
+            WHERE conversation_id = ?
+              AND offender_id = ?
+              AND reporter_id IS NULL
+              AND context_snippet LIKE ?
+            ORDER BY report_id ASC
+            LIMIT 5
+            """,
+            (rs, n) -> Map.entry(
+                new BlockedReportMatch(
+                    rs.getLong("report_id"),
+                    rs.getString("violation_type"),
+                    rs.getString("severity_level"),
+                    rs.getString("flagged_content")
+                ),
+                rs.getString("context_snippet")
+            ),
+            conversationId, offenderId, "%" + marker + "%"
+        );
+        for (var entry : candidates) {
+            try {
+                Map<String, Object> meta = decode(entry.getValue());
+                if (clientId.toString().equals(Objects.toString(meta.get("clientId"), null))) {
+                    return Optional.of(entry.getKey());
+                }
+            } catch (Exception ignored) {
+                if (entry.getValue() != null && entry.getValue().contains(marker)) {
+                    return Optional.of(entry.getKey());
+                }
+            }
+        }
+        return Optional.empty();
     }
     public void incrementViolationScore(long senderId) {
         jdbc.update("UPDATE public.users SET chat_violation_score = chat_violation_score + 1 WHERE user_id = ?", senderId);

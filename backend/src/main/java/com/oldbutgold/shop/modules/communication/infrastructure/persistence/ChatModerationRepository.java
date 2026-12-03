@@ -293,32 +293,74 @@ public class ChatModerationRepository {
         }
     }
 
-    public void applyDecision(long reportId, String action, int reputationPenalty, String decisionNote, long ktvUserId, Instant now) {
+    public boolean isActiveKtv(long userId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(
+                SELECT 1 FROM public.users u
+                WHERE u.record_type = 'users'
+                  AND u.user_id = ?
+                  AND u.deleted_at IS NULL
+                  AND u.status = 'ACTIVE'
+                  AND COALESCE(u.governance_state, 'ACTIVE') = 'ACTIVE'
+                  AND public.og_has_role(u.user_id, 'KTV')
+            )
+            """, Boolean.class, userId));
+    }
+
+    public Optional<ReportDetailDto> findReportForUpdate(long reportId) {
+        List<Long> locked = jdbc.query(
+            "SELECT report_id FROM public.chat_moderation_reports WHERE report_id = ? FOR UPDATE",
+            (rs, n) -> rs.getLong(1),
+            reportId
+        );
+        if (locked.isEmpty()) {
+            return Optional.empty();
+        }
+        return findReportById(reportId);
+    }
+
+    public int applyDecision(long reportId, String action, int reputationPenalty, String decisionNote, long ktvUserId, Instant now) {
         String newStatus = "DISMISS".equalsIgnoreCase(action) ? "DISMISSED" : "RESOLVED";
-        jdbc.update("""
+        return jdbc.update("""
             UPDATE public.chat_moderation_reports
             SET status = ?, decision_action = ?, reputation_penalty = ?, decision_note = ?, resolved_by = ?, resolved_at = ?
-            WHERE report_id = ?
+            WHERE report_id = ? AND status = 'PENDING'
             """, newStatus, action, reputationPenalty, decisionNote, ktvUserId, Timestamp.from(now), reportId);
+    }
+
+    public void incrementConfirmedViolationScore(long offenderId) {
+        jdbc.update("UPDATE public.users SET chat_violation_score = COALESCE(chat_violation_score, 0) + 1 WHERE user_id = ?", offenderId);
     }
 
     public void applyPenalty(long offenderId, int pointsDelta, String reason, long ktvUserId) {
         if (pointsDelta <= 0) return;
         UUID entryId = UUID.randomUUID();
-        try {
-            jdbc.update("""
-                INSERT INTO og_compat.penalty_ledger(entry_id, user_id, points_delta, reason, decided_by, created_at)
-                VALUES(?, ?, ?, ?, ?, clock_timestamp())
-                """, entryId, offenderId, pointsDelta, reason, ktvUserId);
-        } catch (Exception e) {
-            try {
-                jdbc.update("""
-                    INSERT INTO public.penalty_ledger(entry_id, user_id, points_delta, reason, decided_by, created_at)
-                    VALUES(?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-                    """, entryId, offenderId, pointsDelta, reason, ktvUserId);
-            } catch (Exception ignored) {
-            }
+        String safeReason = (reason != null && !reason.isBlank()) ? reason : "KTV xử phạt vi phạm tin nhắn (UC56/UC74)";
+        Long policyId = ensureDefaultPenaltyPolicy(ktvUserId);
+        Long ledgerReportId = jdbc.queryForObject("""
+            INSERT INTO og_compat.reports(reporter_id, reported_user_id, reason, description, status, resolution_note, resolved_by, resolved_at)
+            VALUES(?, ?, 'OTHER', ?, 'RESOLVED', ?, ?, clock_timestamp())
+            RETURNING report_id
+            """, Long.class, ktvUserId, offenderId, safeReason, safeReason, ktvUserId);
+        jdbc.update("""
+            INSERT INTO og_compat.penalty_ledger(entry_id, user_id, report_id, policy_id, points_delta, reason, decided_by, created_at, command_key)
+            VALUES(?, ?, ?, ?, ?, ?, ?, clock_timestamp(), ?)
+            """, entryId, offenderId, ledgerReportId, policyId, pointsDelta, safeReason, ktvUserId, "chat-moderation-penalty:" + entryId);
+    }
+
+    private Long ensureDefaultPenaltyPolicy(long actorId) {
+        List<Long> existing = jdbc.query(
+            "SELECT policy_id FROM og_compat.penalty_policies ORDER BY policy_id ASC LIMIT 1",
+            (rs, n) -> rs.getLong(1)
+        );
+        if (!existing.isEmpty()) {
+            return existing.getFirst();
         }
+        return jdbc.queryForObject("""
+            INSERT INTO og_compat.penalty_policies(policy_code, thresholds, created_by, created_at)
+            VALUES('CHAT_MODERATION_DEFAULT', '[]'::jsonb, ?, clock_timestamp())
+            RETURNING policy_id
+            """, Long.class, actorId);
     }
 
     public void restrictChat(long offenderId, Instant until) {

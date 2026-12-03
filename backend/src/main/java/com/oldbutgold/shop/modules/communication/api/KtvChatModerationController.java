@@ -22,6 +22,7 @@ public class KtvChatModerationController {
 
     @GetMapping("/reports")
     public ReportPageResponse getQueue(
+        @AuthenticationPrincipal Jwt jwt,
         @RequestParam(name = "q", required = false) String query,
         @RequestParam(name = "status", required = false, defaultValue = "PENDING") String status,
         @RequestParam(name = "severity", required = false) String severity,
@@ -31,11 +32,16 @@ public class KtvChatModerationController {
         @RequestParam(name = "page", defaultValue = "0") int page,
         @RequestParam(name = "size", defaultValue = "15") int size
     ) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         return service.getQueue(query, status, severity, type, hasPenalty, minScore, page, size);
     }
 
     @GetMapping("/reports/{id}")
-    public ReportDetailDto getDetail(@PathVariable("id") long id) {
+    public ReportDetailDto getDetail(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable("id") long id
+    ) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         return service.getDetail(id);
     }
 
@@ -51,17 +57,23 @@ public class KtvChatModerationController {
 
     @GetMapping("/conversations/{id}/messages")
     public ConversationChunkResponse getConversationMessages(
+        @AuthenticationPrincipal Jwt jwt,
         @PathVariable("id") long id,
         @RequestParam(name = "around", required = false) Long aroundMessageId,
         @RequestParam(name = "before", required = false) Long before,
         @RequestParam(name = "after", required = false) Long after,
         @RequestParam(name = "size", defaultValue = "60") int size
     ) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         return service.getConversationChunk(id, aroundMessageId, before, after, size);
     }
 
     @GetMapping("/users/{userId}/violation-history")
-    public UserViolationHistoryResponse getUserViolationHistory(@PathVariable("userId") long userId) {
+    public UserViolationHistoryResponse getUserViolationHistory(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable("userId") long userId
+    ) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         return service.getUserViolationHistory(userId);
     }
 
@@ -73,6 +85,7 @@ public class KtvChatModerationController {
         @RequestBody ManualFlagRequest request
     ) {
         long ktvUserId = Long.parseLong(jwt.getSubject());
+        service.requireActiveKtv(ktvUserId);
         return service.manualFlagAndDecide(conversationId, messageId, ktvUserId, request);
     }
 
@@ -84,6 +97,7 @@ public class KtvChatModerationController {
         @RequestBody ManualFlagRequest request
     ) {
         long ktvUserId = Long.parseLong(jwt.getSubject());
+        service.requireActiveKtv(ktvUserId);
         return service.manualFlagAndDecide(convId, messageId, ktvUserId, request);
     }
 
@@ -93,16 +107,25 @@ public class KtvChatModerationController {
         @RequestBody BatchDecisionRequest request
     ) {
         long ktvUserId = Long.parseLong(jwt.getSubject());
+        service.requireActiveKtv(ktvUserId);
         return service.applyBatchDecision(request, ktvUserId);
     }
 
     @GetMapping("/conversations/{id}/pending-violations")
-    public java.util.List<PendingViolationDto> getPendingViolations(@PathVariable("id") long id) {
+    public java.util.List<PendingViolationDto> getPendingViolations(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable("id") long id
+    ) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         return service.getPendingViolations(id);
     }
 
     @GetMapping("/messages/{messageId}/media")
-    public org.springframework.http.ResponseEntity<byte[]> getMessageMedia(@PathVariable("messageId") long messageId) {
+    public org.springframework.http.ResponseEntity<byte[]> getMessageMedia(
+        @AuthenticationPrincipal Jwt jwt,
+        @PathVariable("messageId") long messageId
+    ) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         var file = service.readMessageMedia(messageId);
         return org.springframework.http.ResponseEntity.ok()
             .contentType(org.springframework.http.MediaType.parseMediaType(file.mime()))
@@ -114,7 +137,8 @@ public class KtvChatModerationController {
     }
 
     @GetMapping("/stats")
-    public Map<String, Object> getStats() {
+    public Map<String, Object> getStats(@AuthenticationPrincipal Jwt jwt) {
+        service.requireActiveKtv(Long.parseLong(jwt.getSubject()));
         return Map.of("pendingCount", service.getPendingCount());
     }
 }
