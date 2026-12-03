@@ -125,3 +125,35 @@ export interface GhnWard {
   districtId: number;
   wardName: string;
 }
+
+export interface TwoFactorStatusResponse {
+  enabled: boolean;
+  maskedEmail: string;
+  verifiedAt?: string | null;
+  updatedAt?: string | null;
+  hasValidEkyc: boolean;
+  hasValidFaceAuth: boolean;
+  validQuickAuthResultId?: string | null;
+  faceAuthExpiresAt?: string | null;
+}
+
+export interface TwoFactorOtpRequest {
+  targetEnabled: boolean;
+  quickAuthResultId: string;
+}
+
+export interface TwoFactorOtpResponse {
+  challengeId: string;
+  targetEnabled: boolean;
+  maskedEmail: string;
+  expiresAt: string;
+  resendAt: string;
+  attemptsRemaining: number;
+}
+
+export interface TwoFactorConfirmRequest {
+  targetEnabled: boolean;
+  quickAuthResultId: string;
+  challengeId: string;
+  code: string;
+}

@@ -1,9 +1,11 @@
 package com.oldbutgold.shop.modules.catalog.api;
 
+import com.oldbutgold.shop.modules.catalog.application.BuyerRecommendationService;
 import com.oldbutgold.shop.modules.catalog.application.CatalogService;
 import com.oldbutgold.shop.modules.catalog.application.InteractionEventRecorder;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -21,6 +23,7 @@ import java.util.List;
 public class CatalogController {
     private final CatalogService catalogService;
     private InteractionEventRecorder interactionEventRecorder;
+    private BuyerRecommendationService buyerRecommendationService;
 
     public CatalogController(CatalogService catalogService) {
         this.catalogService = catalogService;
@@ -29,6 +32,11 @@ public class CatalogController {
     @Autowired(required = false)
     public void setInteractionEventRecorder(InteractionEventRecorder interactionEventRecorder) {
         this.interactionEventRecorder = interactionEventRecorder;
+    }
+
+    @Autowired(required = false)
+    public void setBuyerRecommendationService(BuyerRecommendationService buyerRecommendationService) {
+        this.buyerRecommendationService = buyerRecommendationService;
     }
 
     @GetMapping("/categories")
@@ -107,6 +115,20 @@ public class CatalogController {
             interactionEventRecorder.recordProductView(buyerId, guestFingerprint(httpRequest), productId);
         }
         return ResponseEntity.ok(detail);
+    }
+
+    @GetMapping("/catalog/recommendations")
+    public ResponseEntity<CatalogDtos.RecommendationResponse> getRecommendations(
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue = "8") int limit
+    ) {
+        long buyerId = Long.parseLong(jwt.getSubject());
+        CatalogDtos.RecommendationResponse response = buyerRecommendationService != null
+                ? buyerRecommendationService.recommendForBuyer(buyerId, limit)
+                : new CatalogDtos.RecommendationResponse(List.of(), 0);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .body(response);
     }
 
     private static String guestFingerprint(HttpServletRequest req) {

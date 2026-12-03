@@ -5,6 +5,7 @@ import { ProductSummary } from '../types';
 
 interface ProductCardProps {
   product: ProductSummary;
+  onCardClick?: (product: ProductSummary, event: React.MouseEvent<HTMLAnchorElement>) => void;
 }
 
 // Concise Vietnamese condition labels matching modern second-hand platforms (Image 3)
@@ -16,7 +17,7 @@ const CONDITION_TAGS: Record<string, string> = {
   FOR_PARTS: 'Rã xác',
 };
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({ product, onCardClick }) => {
   // Format price matching Image 3: e.g. "3.000.000 đ"
   const formattedPrice = `${new Intl.NumberFormat('vi-VN').format(product.listedPrice)} đ`;
 
@@ -44,6 +45,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
         to={`/products/${product.productId}`}
         className="og-product-card__link"
         aria-label={`Xem chi tiết ${product.title}`}
+        onClick={onCardClick ? (e) => onCardClick(product, e) : undefined}
       >
         {/* 1:1 Aspect Ratio Image Container */}
         <div className="og-product-card__image-container">

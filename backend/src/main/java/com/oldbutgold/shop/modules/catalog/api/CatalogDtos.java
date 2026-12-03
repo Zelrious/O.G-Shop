@@ -51,6 +51,12 @@ public final class CatalogDtos {
         }
     }
 
+    public record RecommendationResponse(
+            List<ProductSummaryResponse> items,
+            int total
+    ) {
+    }
+
     public record ProductMediaResponse(
             long mediaId,
             String mediaType,

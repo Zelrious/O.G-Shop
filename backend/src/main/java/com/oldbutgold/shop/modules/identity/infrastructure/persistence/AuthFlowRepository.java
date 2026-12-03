@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.identity.infrastructure.persistence;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.identity.application.RegistrationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -10,12 +11,18 @@ import java.util.*;
 
 @Repository
 public class AuthFlowRepository {
+    public static final String UC09_TWO_FACTOR_SUBJECT_PREFIX = "uc09:2fa:";
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     public AuthFlowRepository(JdbcTemplate jdbc,ObjectMapper json) { this.jdbc=jdbc;this.json=json; }
-    public record Data(Long userId,long version,String googleSubject,String email,String fullName,boolean verified) {
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record Data(Long userId,long version,String googleSubject,String email,String fullName,boolean verified,String securityAction) {
+        public Data(Long userId,long version,String googleSubject,String email,String fullName,boolean verified) {
+            this(userId,version,googleSubject,email,fullName,verified,null);
+        }
         @Override public String toString() { return "AuthFlowData[redacted]"; }
     }
+    public record TwoFactorSetting(boolean enabled, Instant verifiedAt, long version, Instant updatedAt) {}
     public record Challenge(UUID id,String purpose,String email,String digest,String state,Instant expiresAt,
                             Instant resendAt,int attempts,int maxAttempts,Data data) {
         @Override public String toString() { return "AuthFlowChallenge[redacted]"; }
@@ -24,6 +31,10 @@ public class AuthFlowRepository {
     public void lockUser(long id) { jdbc.queryForObject("SELECT user_id FROM public.users WHERE user_id=? AND record_type='users' FOR UPDATE",Long.class,id); }
     public void lockUserByEmail(String email) {
         jdbc.queryForList("SELECT user_id FROM public.users WHERE email=? AND record_type='users' FOR UPDATE",Long.class,email);
+    }
+    public Optional<String> findUserEmail(long userId) {
+        return jdbc.queryForList("SELECT email FROM public.users WHERE user_id=? AND record_type='users'", String.class, userId)
+                .stream().findFirst();
     }
     public Optional<Challenge> find(UUID id,boolean locked) {
         return jdbc.query("""
@@ -63,12 +74,50 @@ public class AuthFlowRepository {
                   AND purpose = ?
                   AND state = 'CONSUMED'
                   AND consumed_at >= ?
+                  AND subject_key NOT LIKE ?
                   AND record_type = 'auth_challenges'
             )
-            """, Boolean.class, id, userId, purpose, Timestamp.from(since)));
+            """, Boolean.class, id, userId, purpose, Timestamp.from(since), UC09_TWO_FACTOR_SUBJECT_PREFIX + "%"));
     }
     public boolean twoFactor(long id) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.user_security_settings WHERE user_id=? AND email_2fa_enabled)",Boolean.class,id));
+    }
+    public Optional<TwoFactorSetting> findTwoFactorSetting(long userId) {
+        return jdbc.query("""
+            SELECT email_2fa_enabled, verified_at, version, updated_at
+            FROM og_compat.user_security_settings
+            WHERE user_id = ?
+            """, (r, n) -> new TwoFactorSetting(
+                r.getBoolean(1),
+                r.getTimestamp(2) != null ? r.getTimestamp(2).toInstant() : null,
+                r.getLong(3),
+                r.getTimestamp(4) != null ? r.getTimestamp(4).toInstant() : null
+        ), userId).stream().findFirst();
+    }
+    public void upsertTwoFactorSetting(long userId, boolean enabled, Instant now) {
+        Timestamp ts = Timestamp.from(now);
+        Optional<TwoFactorSetting> existing = findTwoFactorSetting(userId);
+        if (existing.isPresent()) {
+            jdbc.update("""
+                UPDATE og_compat.user_security_settings
+                SET email_2fa_enabled = ?,
+                    verified_at = CASE WHEN ? THEN ? ELSE verified_at END,
+                    version = version + 1,
+                    updated_at = ?
+                WHERE user_id = ?
+                """, enabled, enabled, ts, ts, userId);
+        } else {
+            jdbc.update("""
+                INSERT INTO og_compat.user_security_settings(user_id, email_2fa_enabled, verified_at, version, updated_at)
+                VALUES (?, ?, ?, 1, ?)
+                """, userId, enabled, enabled ? ts : null, ts);
+        }
+    }
+    public void insertTwoFactorAudit(long userId, String action, String oldValuesJson, String newValuesJson, Instant now) {
+        jdbc.update("""
+            INSERT INTO og_compat.audit_logs(user_id, action, entity_type, entity_id, old_values, new_values, created_at)
+            VALUES (?, ?, 'USER_SECURITY_SETTINGS', ?, ?::jsonb, ?::jsonb, ?)
+            """, userId, action, userId, oldValuesJson, newValuesJson, Timestamp.from(now));
     }
     public Optional<Long> googleUser(String subject) { return jdbc.queryForList("SELECT user_id FROM public.users WHERE record_type='users' AND google_subject=?",Long.class,subject).stream().findFirst(); }
     public void linkGoogle(long userId,String subject) {

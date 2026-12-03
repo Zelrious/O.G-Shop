@@ -184,6 +184,25 @@ public class ApiExceptionHandler {
         return response(HttpStatus.NOT_FOUND, "CATEGORY_NOT_FOUND", exception.getMessage(), request, List.of());
     }
 
+    @ExceptionHandler(com.oldbutgold.shop.modules.catalog.application.RecommendationUnavailableException.class)
+    ResponseEntity<ApiError> recommendationUnavailable(
+            com.oldbutgold.shop.modules.catalog.application.RecommendationUnavailableException exception,
+            HttpServletRequest request
+    ) {
+        var result = response(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "RECOMMENDATION_UNAVAILABLE",
+                exception.getMessage() != null && !exception.getMessage().isBlank()
+                        ? exception.getMessage()
+                        : "Không thể tải gợi ý sản phẩm lúc này. Vui lòng thử lại sau.",
+                request,
+                List.of()
+        );
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Cache-Control", "private, no-store")
+                .body(result.getBody());
+    }
+
     @ExceptionHandler(com.oldbutgold.shop.modules.catalog.application.SellerRequiredException.class)
     ResponseEntity<ApiError> sellerRequired(com.oldbutgold.shop.modules.catalog.application.SellerRequiredException exception, HttpServletRequest request) {
         return response(HttpStatus.FORBIDDEN, "SELLER_REQUIRED", exception.getMessage(), request, List.of());
