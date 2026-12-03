@@ -4,6 +4,8 @@ import { useNavigate, useLocation, Link } from 'react-router-dom';
 
 import { Alert } from '../shared/components';
 import { LoginForm, LoginVisualPanel, useAuth, UserPrincipal } from '../features/auth';
+import { notificationHomePath } from '../features/notifications/notificationApi';
+import { PENDING_RESUME_STORAGE_KEY } from '../features/notifications/useNotificationRouting';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
@@ -13,6 +15,18 @@ export const LoginPage: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
 
   const resolveRedirectPath = useCallback((targetUser: UserPrincipal) => {
+    let pendingResumeId: string | null = null;
+    try {
+      pendingResumeId = window.sessionStorage.getItem(PENDING_RESUME_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    if (from?.search && new URLSearchParams(from.search).has('resumeNotificationId')) {
+      return `${notificationHomePath(targetUser.roles)}${from.search}`;
+    }
+    if (pendingResumeId && /^\d+$/.test(pendingResumeId)) {
+      return `${notificationHomePath(targetUser.roles)}?resumeNotificationId=${pendingResumeId}`;
+    }
     if (targetUser.roles.includes('ADMIN')) {
       return '/admin';
     }
