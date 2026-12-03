@@ -799,6 +799,18 @@ export const SellerVerificationPage: React.FC = () => {
           title="Đăng ký mở gian hàng Người bán"
           subtitle="Tài khoản của bạn đã hoàn tất xác thực eKYC. Thiết lập thông tin gian hàng và địa chỉ kho để bắt đầu bán đồ cũ ngay lập tức."
         >
+          {resumeNotificationId && (
+            <div style={{ marginBottom: '16px' }}>
+              <Alert type="warning">
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <span>Hoàn tất kích hoạt Người bán để tiếp tục mở thông báo #{resumeNotificationId}.</span>
+                  <Link to="/notifications" className="og-button og-button--outline og-button--sm">
+                    Hủy và về danh sách thông báo
+                  </Link>
+                </div>
+              </Alert>
+            </div>
+          )}
           {sellerFormSuccess && <Alert type="success">{sellerFormSuccess}</Alert>}
           {sellerFormError && <Alert type="danger">{sellerFormError}</Alert>}
 
@@ -2207,6 +2219,16 @@ export const SellerVerificationPage: React.FC = () => {
         subtitle="Thiết lập quyền Người bán cho tài khoản trên sàn giao dịch O.G Shop"
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+          {resumeNotificationId && (
+            <Alert type="warning">
+              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                <span>Hoàn tất xác minh eKYC để tiếp tục mở thông báo #{resumeNotificationId}.</span>
+                <Link to="/notifications" className="og-button og-button--outline og-button--sm">
+                  Hủy và về danh sách thông báo
+                </Link>
+              </div>
+            </Alert>
+          )}
           {/* Cảnh báo rõ ràng về chế độ MVP */}
           <Alert type="info">
             <strong>Chế độ MVP:</strong> Bước xác minh eKYC thật đang tạm thời được bỏ qua. Đây không phải xác minh danh tính production.

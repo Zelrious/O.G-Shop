@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../features/auth';
 import {
@@ -8,13 +8,13 @@ import {
   type NotificationItem,
   type NotificationPage,
 } from '../features/notifications/notificationApi';
-import { useNotificationRouting } from '../features/notifications/useNotificationRouting';
+import { PENDING_RESUME_STORAGE_KEY, useNotificationRouting } from '../features/notifications/useNotificationRouting';
 import { Alert } from '../shared/components';
 import { Icon } from '../shared/components/Icon/Icon';
 import '../features/notifications/notifications.css';
 
 export function NotificationsPage() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const userId = user?.userId;
   const navigate = useNavigate();
   const location = useLocation();
@@ -89,17 +89,42 @@ export function NotificationsPage() {
     };
   }, [page, refresh, userId, clearRouteFeedback]);
 
+  const resumeNotificationRef = useRef(resumeNotification);
+  useLayoutEffect(() => {
+    resumeNotificationRef.current = resumeNotification;
+  }, [resumeNotification]);
+
   // Resume pending notification open after login or eKYC completion
   useEffect(() => {
     if (!resumeNotificationId || !userId) return;
+    let cancelled = false;
+    try {
+      window.sessionStorage.removeItem(PENDING_RESUME_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
     const key = `${userId}:${resumeNotificationId}`;
     if (resumedKeyRef.current === key) return;
     resumedKeyRef.current = key;
-    const next = new URLSearchParams(searchParams);
-    next.delete('resumeNotificationId');
-    setSearchParams(next, { replace: true });
-    void resumeNotification(resumeNotificationId);
-  }, [resumeNotificationId, userId, searchParams, setSearchParams, resumeNotification]);
+    void resumeNotificationRef.current(resumeNotificationId).then(navigated => {
+      if (cancelled || navigated) return;
+      setSearchParams(
+        prev => {
+          if (!prev.has('resumeNotificationId')) return prev;
+          const next = new URLSearchParams(prev);
+          next.delete('resumeNotificationId');
+          return next;
+        },
+        { replace: true }
+      );
+    });
+    return () => {
+      cancelled = true;
+      if (resumedKeyRef.current === key) {
+        resumedKeyRef.current = null;
+      }
+    };
+  }, [resumeNotificationId, userId, setSearchParams]);
 
   // Load selected notification detail (e.g. ADMIN_BROADCAST on any page or direct URL/reload)
   useEffect(() => {
@@ -167,6 +192,7 @@ export function NotificationsPage() {
       } catch (err: unknown) {
         if (ignore || controller.signal.aborted) return;
         if (err instanceof NotificationAuthRequiredError) {
+          await logout?.();
           navigate('/login', {
             state: {
               from: location,
@@ -190,7 +216,7 @@ export function NotificationsPage() {
       ignore = true;
       controller.abort();
     };
-  }, [selectedNotificationId, userId, markLocalItemRead, navigate, location]);
+  }, [selectedNotificationId, userId, markLocalItemRead, logout, navigate, location]);
 
   const markAllAsRead = async () => {
     if (markingAll || !data) return;
