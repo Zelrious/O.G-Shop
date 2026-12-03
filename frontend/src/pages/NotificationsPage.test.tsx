@@ -2,12 +2,18 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationsPage } from './NotificationsPage';
-import { notificationApi, notificationTarget, type NotificationItem } from '../features/notifications/notificationApi';
+import {
+  notificationApi,
+  notificationTarget,
+  type NotificationItem,
+  type NotificationTargetResolution,
+} from '../features/notifications/notificationApi';
 
-vi.mock('../features/auth', () => ({ useAuth: () => ({ user: { userId: 1, roles: ['BUYER','SELLER'] } }) }));
+const actor = vi.hoisted(() => ({ userId: 1, roles: ['BUYER', 'SELLER'] }));
+vi.mock('../features/auth', () => ({ useAuth: () => ({ user: actor, reloadCurrentUser: vi.fn() }) }));
 vi.mock('../features/notifications/notificationApi', async original => ({
   ...await original<typeof import('../features/notifications/notificationApi')>(),
-  notificationApi: { list: vi.fn(), read: vi.fn(), readAll: vi.fn() },
+  notificationApi: { list: vi.fn(), resolveTarget: vi.fn(), read: vi.fn(), readAll: vi.fn() },
 }));
 
 const item: NotificationItem = {
@@ -23,58 +29,213 @@ const item: NotificationItem = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(notificationApi.list).mockResolvedValue({ items: [item], page: 0, size: 20, totalElements: 1, unreadCount: 1 });
+  actor.userId = 1;
+  actor.roles = ['BUYER', 'SELLER'];
+  vi.mocked(notificationApi.list).mockResolvedValue({
+    items: [item],
+    page: 0,
+    size: 20,
+    totalElements: 1,
+    unreadCount: 1,
+  });
+  vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
+    notificationId: 1,
+    status: 'ALLOWED',
+    destination: 'SELLER_LISTING',
+    referenceType: 'PRODUCT',
+    referenceId: 10,
+    targetPath: '/seller/listings/10/review',
+    fallbackPath: '/notifications',
+    nextStepPath: null,
+    reason: null,
+  });
+  vi.mocked(notificationApi.read).mockResolvedValue();
   vi.mocked(notificationApi.readAll).mockResolvedValue();
 });
 
-describe('Private notifications', () => {
-  it('opens only destinations supported by the current role', () => {
+describe('Private notifications & UC60 routing', () => {
+  it('maps standardized destinations with explicit typed IDs', () => {
     expect(notificationTarget(item, ['SELLER'])).toBe('/seller/listings/10/review');
     expect(notificationTarget(item, ['BUYER'])).toBeNull();
     expect(notificationTarget({ ...item, destination: 'KTV_MODERATION' }, ['KTV'])).toBe('/ktv/moderation?productId=10');
+    expect(
+      notificationTarget(
+        { ...item, destination: 'KTV_CHAT_MODERATION', reportId: 42, productId: null },
+        ['KTV']
+      )
+    ).toBe('/ktv/chat-moderation?reportId=42');
+    expect(
+      notificationTarget(
+        { ...item, destination: 'KTV_ESCROW', orderId: 88, productId: null },
+        ['KTV']
+      )
+    ).toBe('/ktv/escrow/orders/88');
+    expect(
+      notificationTarget(
+        { ...item, destination: 'KTV_ESCROW', orderId: null, productId: null },
+        ['KTV']
+      )
+    ).toBe('/ktv/escrow');
+    expect(
+      notificationTarget(
+        { ...item, destination: 'PRODUCT_DETAIL', productId: 55 },
+        ['BUYER']
+      )
+    ).toBe('/products/55');
+    expect(
+      notificationTarget(
+        { ...item, id: 7, type: 'ADMIN_BROADCAST', destination: 'ADMIN_BROADCAST', productId: null },
+        ['BUYER']
+      )
+    ).toBe('/notifications?notificationId=7');
   });
 
-  it.each(['BUYER','SELLER'] as const)('opens the correct order for the %s role of a dual-role account', async role => {
-    vi.mocked(notificationApi.list).mockResolvedValueOnce({items:[{...item,destination:'ORDER_DETAIL',orderId:81,orderRole:role}],page:0,size:20,totalElements:1,unreadCount:1});
-    function OrderDestination() { return <output>{useLocation().pathname}</output>; }
-    render(<MemoryRouter initialEntries={['/notifications']}><Routes>
-      <Route path="/notifications" element={<NotificationsPage />} /><Route path="*" element={<OrderDestination />} />
-    </Routes></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button',{name:/Mở thông báo/}));
-    await screen.findByText(role === 'SELLER' ? '/seller/orders/81' : '/orders/81');
-  });
-
-  it.each(['BUYER','SELLER'] as const)('opens the order reviews anchor for %s when clicking a review notification', async role => {
+  it.each(['BUYER', 'SELLER'] as const)('opens the correct order for the %s role of a dual-role account', async role => {
+    const targetPath = role === 'SELLER' ? '/seller/orders/81' : '/orders/81';
     vi.mocked(notificationApi.list).mockResolvedValueOnce({
-      items: [{ ...item, type: 'ORDER_REVIEW_RECEIVED', title: 'Bạn nhận được đánh giá 5 sao cho đơn #81', destination: 'ORDER_DETAIL', orderId: 81, orderRole: role }],
+      items: [{ ...item, destination: 'ORDER_DETAIL', orderId: 81, orderRole: role }],
       page: 0,
       size: 20,
       totalElements: 1,
       unreadCount: 1,
     });
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValueOnce({
+      notificationId: 1,
+      status: 'ALLOWED',
+      destination: 'ORDER_DETAIL',
+      referenceType: 'ORDER',
+      referenceId: 81,
+      targetPath,
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: null,
+    });
+    function OrderDestination() {
+      return <output>{useLocation().pathname}</output>;
+    }
+    render(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="*" element={<OrderDestination />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Mở thông báo/ }));
+    await screen.findByText(targetPath);
+  });
+
+  it.each(['BUYER', 'SELLER'] as const)('opens the order reviews anchor for %s when clicking a review notification', async role => {
+    const targetPath = role === 'SELLER' ? '/seller/orders/81#order-reviews' : '/orders/81#order-reviews';
+    vi.mocked(notificationApi.list).mockResolvedValueOnce({
+      items: [
+        {
+          ...item,
+          type: 'ORDER_REVIEW_RECEIVED',
+          title: 'Bạn nhận được đánh giá 5 sao cho đơn #81',
+          destination: 'ORDER_DETAIL',
+          orderId: 81,
+          orderRole: role,
+        },
+      ],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      unreadCount: 1,
+    });
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValueOnce({
+      notificationId: 1,
+      status: 'ALLOWED',
+      destination: 'ORDER_DETAIL',
+      referenceType: 'ORDER',
+      referenceId: 81,
+      targetPath,
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: null,
+    });
     function OrderDestination() {
       const loc = useLocation();
       return <output>{loc.pathname + loc.hash}</output>;
     }
-    render(<MemoryRouter initialEntries={['/notifications']}><Routes>
-      <Route path="/notifications" element={<NotificationsPage />} /><Route path="*" element={<OrderDestination />} />
-    </Routes></MemoryRouter>);
+    render(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="*" element={<OrderDestination />} />
+        </Routes>
+      </MemoryRouter>
+    );
     fireEvent.click(await screen.findByRole('button', { name: /Mở thông báo/ }));
-    await screen.findByText(role === 'SELLER' ? '/seller/orders/81#order-reviews' : '/orders/81#order-reviews');
+    await screen.findByText(targetPath);
   });
+
+  it('opens ADMIN_BROADCAST detail inline inside UC59', async () => {
+    const broadcastItem: NotificationItem = {
+      id: 77,
+      type: 'ADMIN_BROADCAST',
+      title: 'Thông báo bảo trì định kỳ',
+      content: 'Hệ thống bảo trì từ 23:00 đến 23:30.',
+      read: false,
+      createdAt: '2026-10-12T02:00:00Z',
+      destination: 'ADMIN_BROADCAST',
+      productId: null,
+    };
+    vi.mocked(notificationApi.list).mockResolvedValue({
+      items: [broadcastItem],
+      page: 0,
+      size: 20,
+      totalElements: 1,
+      unreadCount: 1,
+    });
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
+      notificationId: 77,
+      status: 'ALLOWED',
+      destination: 'ADMIN_BROADCAST',
+      referenceType: 'BROADCAST',
+      referenceId: null,
+      targetPath: '/notifications?notificationId=77',
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: null,
+    });
+    render(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Thông báo bảo trì định kỳ' }));
+    const detailPanel = await screen.findByRole('complementary', { name: 'Chi tiết thông báo' });
+    expect(detailPanel).toHaveTextContent('Hệ thống bảo trì từ 23:00 đến 23:30.');
+  });
+
   it('marks notice as read when clicked directly', async () => {
     let finish!: () => void;
-    vi.mocked(notificationApi.read).mockReturnValue(new Promise<void>(resolve => { finish = resolve; }));
-    render(<MemoryRouter><NotificationsPage /></MemoryRouter>);
+    vi.mocked(notificationApi.read).mockReturnValue(
+      new Promise<void>(resolve => {
+        finish = resolve;
+      })
+    );
+    render(
+      <MemoryRouter>
+        <NotificationsPage />
+      </MemoryRouter>
+    );
     const noticeCard = await screen.findByRole('button', { name: 'Mở thông báo: Tin đã được duyệt' });
     fireEvent.click(noticeCard);
-    expect(notificationApi.read).toHaveBeenCalledWith(1);
+    await waitFor(() => expect(notificationApi.read).toHaveBeenCalledWith(1));
     finish();
     await screen.findByText(/0 thông báo chưa đọc/);
   });
 
   it('marks all as read when button is clicked', async () => {
-    render(<MemoryRouter><NotificationsPage /></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <NotificationsPage />
+      </MemoryRouter>
+    );
     const markAllBtn = await screen.findByRole('button', { name: 'Đánh dấu đã đọc hết' });
     fireEvent.click(markAllBtn);
     expect(notificationApi.readAll).toHaveBeenCalledOnce();
@@ -84,16 +245,99 @@ describe('Private notifications', () => {
 
   it('keeps an authorized destination available when marking read fails', async () => {
     vi.mocked(notificationApi.read).mockRejectedValue(new Error('Chưa cập nhật được trạng thái đã đọc.'));
-    render(<MemoryRouter><NotificationsPage /></MemoryRouter>);
+    render(
+      <MemoryRouter>
+        <NotificationsPage />
+      </MemoryRouter>
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đã được duyệt' }));
     expect(await screen.findByText('Chưa cập nhật được trạng thái đã đọc.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Mở nội dung dù chưa ghi được đã đọc' })).toHaveAttribute('href', '/seller/listings/10/review');
+    expect(screen.getByRole('link', { name: 'Mở nội dung dù chưa ghi được đã đọc' })).toHaveAttribute(
+      'href',
+      '/seller/listings/10/review'
+    );
     expect(screen.getByText(/1 thông báo chưa đọc/)).toBeInTheDocument();
   });
 
+  it('shows safe fallback feedback when destination is unsupported or missing reference', async () => {
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValueOnce({
+      notificationId: 1,
+      status: 'UNSUPPORTED',
+      destination: 'FUTURE_DEST',
+      referenceType: null,
+      referenceId: null,
+      targetPath: null,
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: 'Thông báo này chưa có màn hình đích phù hợp.',
+    });
+    render(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <NotificationsPage />
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đã được duyệt' }));
+    expect(await screen.findByText('Thông báo này chưa có màn hình đích phù hợp.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Về danh sách thông báo' })).toHaveAttribute('href', '/notifications');
+  });
+
+  it('ignores late target resolution when account switches while open is pending', async () => {
+    let finishTarget!: (r: NotificationTargetResolution) => void;
+    vi.mocked(notificationApi.resolveTarget).mockReturnValueOnce(
+      new Promise(resolve => {
+        finishTarget = resolve;
+      })
+    );
+    function Dest() {
+      return <h1>Đích cũ không được mở</h1>;
+    }
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/seller/listings/10/review" element={<Dest />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đã được duyệt' }));
+
+    actor.userId = 2;
+    vi.mocked(notificationApi.list).mockResolvedValue({ items: [], page: 0, size: 20, totalElements: 0, unreadCount: 0 });
+    rerender(
+      <MemoryRouter initialEntries={['/notifications']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/seller/listings/10/review" element={<Dest />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    finishTarget({
+      notificationId: 1,
+      status: 'ALLOWED',
+      destination: 'SELLER_LISTING',
+      referenceType: 'PRODUCT',
+      referenceId: 10,
+      targetPath: '/seller/listings/10/review',
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: null,
+    });
+
+    await screen.findByText('Chưa có thông báo');
+    expect(screen.queryByRole('heading', { name: 'Đích cũ không được mở' })).not.toBeInTheDocument();
+    expect(notificationApi.read).not.toHaveBeenCalled();
+  });
+
   it('has empty and retry states without pretending a failed load succeeded', async () => {
-    vi.mocked(notificationApi.list).mockRejectedValueOnce(new Error('Không tải được thông báo')).mockResolvedValue({ items: [], page: 0, size: 20, totalElements: 0, unreadCount: 0 });
-    render(<MemoryRouter><NotificationsPage /></MemoryRouter>);
+    vi.mocked(notificationApi.list)
+      .mockRejectedValueOnce(new Error('Không tải được thông báo'))
+      .mockResolvedValue({ items: [], page: 0, size: 20, totalElements: 0, unreadCount: 0 });
+    render(
+      <MemoryRouter>
+        <NotificationsPage />
+      </MemoryRouter>
+    );
     await screen.findByText('Không tải được thông báo');
     fireEvent.click(screen.getByRole('button', { name: 'Làm mới' }));
     await waitFor(() => expect(screen.getByText('Chưa có thông báo')).toBeInTheDocument());

@@ -1,14 +1,19 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationBell } from './NotificationBell';
-import { notificationApi, type NotificationPage } from './notificationApi';
+import {
+  notificationApi,
+  NotificationAuthRequiredError,
+  type NotificationPage,
+  type NotificationTargetResolution,
+} from './notificationApi';
 
 const actor = vi.hoisted(() => ({ userId: 1, roles: ['SELLER'] }));
-vi.mock('../auth', () => ({ useAuth: () => ({ user: actor }) }));
+vi.mock('../auth', () => ({ useAuth: () => ({ user: actor, reloadCurrentUser: vi.fn() }) }));
 vi.mock('./notificationApi', async original => ({
   ...await original<typeof import('./notificationApi')>(),
-  notificationApi: { list: vi.fn(), read: vi.fn(), readAll: vi.fn() },
+  notificationApi: { list: vi.fn(), resolveTarget: vi.fn(), read: vi.fn(), readAll: vi.fn() },
 }));
 
 const page: NotificationPage = {
@@ -16,8 +21,25 @@ const page: NotificationPage = {
   size: 6,
   totalElements: 1,
   unreadCount: 1,
-  items: [{ id: 9, type: 'LISTING', title: 'Tin đăng được duyệt', content: 'Xem kết quả kiểm duyệt', read: false, createdAt: '2026-10-13T01:00:00Z', destination: 'SELLER_LISTING', productId: 10 }],
+  items: [
+    {
+      id: 9,
+      type: 'LISTING',
+      title: 'Tin đăng được duyệt',
+      content: 'Xem kết quả kiểm duyệt',
+      read: false,
+      createdAt: '2026-10-13T01:00:00Z',
+      destination: 'SELLER_LISTING',
+      productId: 10,
+    },
+  ],
 };
+
+function LoginProbe() {
+  const loc = useLocation();
+  const notice = (loc.state as { notice?: string } | null)?.notice ?? '';
+  return <h1>Đăng nhập: {notice}</h1>;
+}
 
 function App() {
   return (
@@ -26,6 +48,9 @@ function App() {
       <Routes>
         <Route path="/seller/listings/10/review" element={<h1>Kết quả kiểm duyệt</h1>} />
         <Route path="/notifications" element={<h1>Toàn bộ thông báo</h1>} />
+        <Route path="/ktv/notifications" element={<h1>Thông báo KTV</h1>} />
+        <Route path="/seller-verification" element={<h1>Xác minh eKYC</h1>} />
+        <Route path="/login" element={<LoginProbe />} />
         <Route path="*" element={<h1>Trang đang xem</h1>} />
       </Routes>
     </MemoryRouter>
@@ -37,6 +62,17 @@ beforeEach(() => {
   actor.userId = 1;
   actor.roles = ['SELLER'];
   vi.mocked(notificationApi.list).mockResolvedValue(page);
+  vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
+    notificationId: 9,
+    status: 'ALLOWED',
+    destination: 'SELLER_LISTING',
+    referenceType: 'PRODUCT',
+    referenceId: 10,
+    targetPath: '/seller/listings/10/review',
+    fallbackPath: '/notifications',
+    nextStepPath: null,
+    reason: null,
+  });
   vi.mocked(notificationApi.read).mockResolvedValue();
   vi.mocked(notificationApi.readAll).mockResolvedValue();
 });
@@ -47,6 +83,7 @@ describe('Notification quick menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
     expect(await screen.findByRole('heading', { name: 'Kết quả kiểm duyệt' })).toBeInTheDocument();
+    expect(notificationApi.resolveTarget).toHaveBeenCalledWith(9, expect.any(AbortSignal));
     expect(notificationApi.read).toHaveBeenCalledWith(9);
     expect(screen.queryByRole('dialog', { name: 'Thông báo' })).not.toBeInTheDocument();
   });
@@ -73,6 +110,53 @@ describe('Notification quick menu', () => {
     expect(await screen.findByRole('heading', { name: 'Kết quả kiểm duyệt' })).toBeInTheDocument();
   });
 
+  it('shows safe reason and role-aware UC59 fallback when target is deleted or forbidden', async () => {
+    actor.roles = ['KTV'];
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
+      notificationId: 9,
+      status: 'NOT_FOUND',
+      destination: 'KTV_CHAT_MODERATION',
+      referenceType: 'CHAT_REPORT',
+      referenceId: 55,
+      targetPath: null,
+      fallbackPath: '/ktv/notifications',
+      nextStepPath: null,
+      reason: 'Hồ sơ kiểm duyệt tin nhắn không còn tồn tại.',
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
+    expect(await screen.findByText('Hồ sơ kiểm duyệt tin nhắn không còn tồn tại.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Về danh sách thông báo' })).toHaveAttribute('href', '/ktv/notifications');
+  });
+
+  it('guides to eKYC when backend reports REQUIRES_EKYC', async () => {
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
+      notificationId: 9,
+      status: 'REQUIRES_EKYC',
+      destination: 'SELLER_LISTING',
+      referenceType: 'PRODUCT',
+      referenceId: 10,
+      targetPath: null,
+      fallbackPath: '/notifications',
+      nextStepPath: '/seller-verification',
+      reason: 'Bạn cần hoàn tất eKYC Người bán để mở tin đăng.',
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
+    expect(await screen.findByText('Bạn cần hoàn tất eKYC Người bán để mở tin đăng.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Hoàn tất xác minh eKYC' })).toHaveAttribute('href', '/seller-verification');
+  });
+
+  it('redirects to login when resolveTarget returns 401', async () => {
+    vi.mocked(notificationApi.resolveTarget).mockRejectedValue(new NotificationAuthRequiredError());
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
+    expect(await screen.findByRole('heading', { name: /Đăng nhập:/ })).toBeInTheDocument();
+  });
+
   it('closes with Escape and restores focus to the bell', () => {
     render(<App />);
     const bell = screen.getByRole('button', { name: /^Thông báo/ });
@@ -93,5 +177,38 @@ describe('Notification quick menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
     await waitFor(() => expect(screen.getByText('Chưa có thông báo')).toBeInTheDocument());
     expect(screen.queryByText('Tin đăng được duyệt')).not.toBeInTheDocument();
+  });
+
+  it('ignores a late resolveTarget result after switching accounts', async () => {
+    let resolveOldTarget!: (result: NotificationTargetResolution) => void;
+    vi.mocked(notificationApi.resolveTarget).mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveOldTarget = resolve;
+      })
+    );
+    const { rerender } = render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
+
+    actor.userId = 2;
+    vi.mocked(notificationApi.list).mockResolvedValue({ ...page, items: [], unreadCount: 0 });
+    rerender(<App />);
+
+    resolveOldTarget({
+      notificationId: 9,
+      status: 'ALLOWED',
+      destination: 'SELLER_LISTING',
+      referenceType: 'PRODUCT',
+      referenceId: 10,
+      targetPath: '/seller/listings/10/review',
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: null,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Trang đang xem' })).toBeInTheDocument();
+    });
+    expect(notificationApi.read).not.toHaveBeenCalled();
   });
 });
