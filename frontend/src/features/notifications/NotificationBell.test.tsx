@@ -37,8 +37,15 @@ const page: NotificationPage = {
 
 function LoginProbe() {
   const loc = useLocation();
-  const notice = (loc.state as { notice?: string } | null)?.notice ?? '';
-  return <h1>Đăng nhập: {notice}</h1>;
+  const state = loc.state as { notice?: string; from?: { pathname?: string; search?: string } } | null;
+  const notice = state?.notice ?? '';
+  const fromPath = state?.from ? `${state.from.pathname ?? ''}${state.from.search ?? ''}` : '';
+  return (
+    <div>
+      <h1>Đăng nhập: {notice}</h1>
+      <output data-testid="login-from">{fromPath}</output>
+    </div>
+  );
 }
 
 function App() {
@@ -130,7 +137,7 @@ describe('Notification quick menu', () => {
     expect(screen.getByRole('link', { name: 'Về danh sách thông báo' })).toHaveAttribute('href', '/ktv/notifications');
   });
 
-  it('guides to eKYC when backend reports REQUIRES_EKYC', async () => {
+  it('guides to eKYC with resumeNotificationId when backend reports REQUIRES_EKYC', async () => {
     vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
       notificationId: 9,
       status: 'REQUIRES_EKYC',
@@ -139,22 +146,26 @@ describe('Notification quick menu', () => {
       referenceId: 10,
       targetPath: null,
       fallbackPath: '/notifications',
-      nextStepPath: '/seller-verification',
+      nextStepPath: '/seller-verification?resumeNotificationId=9',
       reason: 'Bạn cần hoàn tất eKYC Người bán để mở tin đăng.',
     });
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
     expect(await screen.findByText('Bạn cần hoàn tất eKYC Người bán để mở tin đăng.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Hoàn tất xác minh eKYC' })).toHaveAttribute('href', '/seller-verification');
+    expect(screen.getByRole('link', { name: 'Hoàn tất xác minh eKYC' })).toHaveAttribute(
+      'href',
+      '/seller-verification?resumeNotificationId=9'
+    );
   });
 
-  it('redirects to login when resolveTarget returns 401', async () => {
+  it('redirects to login preserving resumeNotificationId when resolveTarget returns 401', async () => {
     vi.mocked(notificationApi.resolveTarget).mockRejectedValue(new NotificationAuthRequiredError());
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Tin đăng được duyệt' }));
     expect(await screen.findByRole('heading', { name: /Đăng nhập:/ })).toBeInTheDocument();
+    expect(screen.getByTestId('login-from')).toHaveTextContent('/notifications?resumeNotificationId=9');
   });
 
   it('closes with Escape and restores focus to the bell', () => {

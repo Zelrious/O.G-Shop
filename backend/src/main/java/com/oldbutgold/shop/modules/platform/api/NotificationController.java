@@ -25,6 +25,14 @@ public class NotificationController {
         return service.list(Long.parseLong(jwt.getSubject()), page, size);
     }
 
+    @GetMapping("/{id}")
+    public NotificationDtos.Item getDetail(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable long id
+    ) {
+        return service.getDetail(Long.parseLong(jwt.getSubject()), id);
+    }
+
     @GetMapping("/{id}/target")
     public NotificationDtos.TargetResolution resolveTarget(
             @AuthenticationPrincipal Jwt jwt,

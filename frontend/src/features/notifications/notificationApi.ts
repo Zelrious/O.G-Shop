@@ -81,6 +81,14 @@ export class NotificationAuthRequiredError extends Error {
   }
 }
 
+export class NotificationNotFoundError extends Error {
+  readonly code = 'NOT_FOUND';
+  constructor(message = 'Thông báo không còn tồn tại hoặc bạn không có quyền truy cập.') {
+    super(message);
+    this.name = 'NotificationNotFoundError';
+  }
+}
+
 async function response<T>(value: Response): Promise<T> {
   if (value.status === 401) {
     throw new NotificationAuthRequiredError();
@@ -95,6 +103,20 @@ async function response<T>(value: Response): Promise<T> {
 export const notificationApi = {
   async list(page = 0, size = 20) {
     return response<NotificationPage>(await authApi.authorizedFetch(`/notifications?page=${page}&size=${size}`));
+  },
+  async getDetail(id: number, signal?: AbortSignal): Promise<NotificationItem> {
+    const value = await authApi.authorizedFetch(`/notifications/${id}`, { signal });
+    if (value.status === 401) {
+      throw new NotificationAuthRequiredError();
+    }
+    if (value.status === 404) {
+      throw new NotificationNotFoundError();
+    }
+    if (!value.ok) {
+      const body = await value.json().catch(() => ({}));
+      throw new Error(body.message || `Không tải được chi tiết thông báo (${value.status}).`);
+    }
+    return value.json() as Promise<NotificationItem>;
   },
   async resolveTarget(id: number, signal?: AbortSignal): Promise<NotificationTargetResolution> {
     const value = await authApi.authorizedFetch(`/notifications/${id}/target`, { signal });
@@ -149,7 +171,7 @@ export function notificationTarget(item: NotificationItem, roles: string[]): str
     return item.reportId && roles.includes('KTV') ? `/ktv/chat-moderation?reportId=${item.reportId}` : null;
   }
   if (item.destination === 'KTV_ESCROW') {
-    if (!roles.some(role => ['KTV', 'ADMIN'].includes(role))) return null;
+    if (!roles.includes('KTV')) return null;
     return item.orderId ? `/ktv/escrow/orders/${item.orderId}` : '/ktv/escrow';
   }
   if (item.destination === 'PRODUCT_DETAIL') {

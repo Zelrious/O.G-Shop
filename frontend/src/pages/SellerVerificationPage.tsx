@@ -13,6 +13,7 @@ export const SellerVerificationPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const isSeller = Boolean(user?.roles?.includes('SELLER'));
+  const resumeNotificationId = Number(new URLSearchParams(location.search).get('resumeNotificationId')) || null;
 
   // State and refs to guard against infinite re-render loops
   const hasReloadedOnVerifiedRef = useRef<boolean>(false);
@@ -185,6 +186,13 @@ export const SellerVerificationPage: React.FC = () => {
     void loadSellerRegistrationData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, showFullEkyc, location.search, navigate]);
+
+  useEffect(() => {
+    const isReverify = location.search.includes('reverify');
+    if (resumeNotificationId && isSeller && !isReverify && currentStep === 1 && status?.state !== 'IN_PROGRESS') {
+      navigate(`/notifications?resumeNotificationId=${resumeNotificationId}`, { replace: true });
+    }
+  }, [resumeNotificationId, isSeller, location.search, currentStep, status?.state, navigate]);
 
   const handleOpenComplaint = () => {
     const profileTag = status?.profileId ? `Hồ sơ #${status.profileId}` : 'Hồ sơ eKYC';
@@ -465,7 +473,7 @@ export const SellerVerificationPage: React.FC = () => {
       setSellerFormSuccess('Đăng ký gian hàng Người bán thành công!');
       setSuccessMessage('🎉 Chúc mừng! Quyền Người bán của bạn đã được kích hoạt thành công. Đang chuyển vào Kênh Người Bán...');
       setTimeout(() => {
-        navigate('/seller/products');
+        navigate(resumeNotificationId ? `/notifications?resumeNotificationId=${resumeNotificationId}` : '/seller/products', { replace: Boolean(resumeNotificationId) });
       }, 1500);
     } catch (err: unknown) {
       setSellerFormError(err instanceof Error ? err.message : 'Kích hoạt quyền Người bán thất bại.');
@@ -1168,6 +1176,19 @@ export const SellerVerificationPage: React.FC = () => {
           title={pageTitle}
           subtitle={pageSubtitle}
         >
+          {resumeNotificationId && (
+            <div style={{ marginBottom: '16px' }}>
+              <Alert type="warning">
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                  <span>Hoàn tất xác minh eKYC để tiếp tục mở thông báo #{resumeNotificationId}.</span>
+                  <Link to="/notifications" className="og-button og-button--outline og-button--sm">
+                    Hủy và về danh sách thông báo
+                  </Link>
+                </div>
+              </Alert>
+            </div>
+          )}
+
           {location.state?.registrationCoins === 3000 && (
             <Alert type="success">Đăng ký thành công. Bạn đã nhận 3.000 xu.</Alert>
           )}

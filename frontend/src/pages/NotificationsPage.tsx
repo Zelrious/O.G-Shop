@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../features/auth';
 import {
   notificationApi,
+  NotificationAuthRequiredError,
   notificationTarget,
   type NotificationItem,
   type NotificationPage,
@@ -15,8 +16,11 @@ import '../features/notifications/notifications.css';
 export function NotificationsPage() {
   const { user } = useAuth();
   const userId = user?.userId;
+  const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedNotificationId = Number(searchParams.get('notificationId')) || null;
+  const resumeNotificationId = Number(searchParams.get('resumeNotificationId')) || null;
 
   const [page, setPage] = useState(0);
   const [refresh, setRefresh] = useState(0);
@@ -25,29 +29,42 @@ export function NotificationsPage() {
   const [markingAll, setMarkingAll] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [detailState, setDetailState] = useState<{
+    owner: number | undefined;
+    notificationId: number;
+    item: NotificationItem | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const resumedKeyRef = useRef<string | null>(null);
+
   const data = snapshot && snapshot.owner === userId ? snapshot.data : null;
 
+  const markLocalItemRead = useCallback((owner: number, id: number) => {
+    setSnapshot(old => {
+      if (!old || old.owner !== owner) return old;
+      const alreadyRead = old.data.items.find(i => i.id === id)?.read ?? false;
+      if (alreadyRead) return old;
+      return {
+        ...old,
+        data: {
+          ...old.data,
+          unreadCount: Math.max(0, old.data.unreadCount - 1),
+          items: old.data.items.map(i => (i.id === id ? { ...i, read: true } : i)),
+        },
+      };
+    });
+  }, []);
+
   const {
+    homePath,
     failedTarget,
     routeFeedback,
     clearRouteFeedback,
     openNotification,
+    resumeNotification,
   } = useNotificationRouting({
-    onMarkedRead: (owner, id) => {
-      setSnapshot(old => {
-        if (!old || old.owner !== owner) return old;
-        const alreadyRead = old.data.items.find(i => i.id === id)?.read ?? false;
-        if (alreadyRead) return old;
-        return {
-          ...old,
-          data: {
-            ...old.data,
-            unreadCount: Math.max(0, old.data.unreadCount - 1),
-            items: old.data.items.map(i => (i.id === id ? { ...i, read: true } : i)),
-          },
-        };
-      });
-    },
+    onMarkedRead: markLocalItemRead,
     onError: setError,
   });
 
@@ -71,6 +88,109 @@ export function NotificationsPage() {
       ignore = true;
     };
   }, [page, refresh, userId, clearRouteFeedback]);
+
+  // Resume pending notification open after login or eKYC completion
+  useEffect(() => {
+    if (!resumeNotificationId || !userId) return;
+    const key = `${userId}:${resumeNotificationId}`;
+    if (resumedKeyRef.current === key) return;
+    resumedKeyRef.current = key;
+    const next = new URLSearchParams(searchParams);
+    next.delete('resumeNotificationId');
+    setSearchParams(next, { replace: true });
+    void resumeNotification(resumeNotificationId);
+  }, [resumeNotificationId, userId, searchParams, setSearchParams, resumeNotification]);
+
+  // Load selected notification detail (e.g. ADMIN_BROADCAST on any page or direct URL/reload)
+  useEffect(() => {
+    if (!selectedNotificationId || !userId) {
+      setDetailState(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    let ignore = false;
+    setDetailState({
+      owner: userId,
+      notificationId: selectedNotificationId,
+      item: null,
+      loading: true,
+      error: null,
+    });
+
+    const loadDetail = async () => {
+      try {
+        const fetched =
+          typeof notificationApi.getDetail === 'function'
+            ? await notificationApi.getDetail(selectedNotificationId, controller.signal)
+            : null;
+
+        if (ignore || controller.signal.aborted) return;
+
+        if (!fetched) {
+          setDetailState({
+            owner: userId,
+            notificationId: selectedNotificationId,
+            item: null,
+            loading: false,
+            error: 'Thông báo không còn tồn tại hoặc bạn không có quyền truy cập.',
+          });
+          return;
+        }
+
+        setDetailState({
+          owner: userId,
+          notificationId: selectedNotificationId,
+          item: fetched,
+          loading: false,
+          error: null,
+        });
+
+        if (!fetched.read) {
+          try {
+            await notificationApi.read(fetched.id);
+            if (!ignore && !controller.signal.aborted) {
+              markLocalItemRead(userId, fetched.id);
+              setDetailState(prev =>
+                prev && prev.owner === userId && prev.notificationId === fetched.id && prev.item
+                  ? { ...prev, item: { ...prev.item, read: true } }
+                  : prev
+              );
+              window.dispatchEvent(new Event('og-notifications-read'));
+            }
+          } catch (readErr: unknown) {
+            if (!ignore && !controller.signal.aborted) {
+              setError(readErr instanceof Error ? readErr.message : 'Chưa cập nhật được trạng thái đã đọc.');
+            }
+          }
+        }
+      } catch (err: unknown) {
+        if (ignore || controller.signal.aborted) return;
+        if (err instanceof NotificationAuthRequiredError) {
+          navigate('/login', {
+            state: {
+              from: location,
+              notice: err.message,
+            },
+          });
+          return;
+        }
+        setDetailState({
+          owner: userId,
+          notificationId: selectedNotificationId,
+          item: null,
+          loading: false,
+          error: err instanceof Error ? err.message : 'Không tải được chi tiết thông báo.',
+        });
+      }
+    };
+
+    void loadDetail();
+    return () => {
+      ignore = true;
+      controller.abort();
+    };
+  }, [selectedNotificationId, userId, markLocalItemRead, navigate, location]);
 
   const markAllAsRead = async () => {
     if (markingAll || !data) return;
@@ -102,15 +222,22 @@ export function NotificationsPage() {
     void openNotification(item);
   };
 
-  const selectedBroadcast =
-    selectedNotificationId && data
-      ? data.items.find(i => i.id === selectedNotificationId) ?? null
+  const activeDetail =
+    selectedNotificationId && detailState && detailState.owner === userId && detailState.notificationId === selectedNotificationId
+      ? detailState
       : null;
+
+  const selectedBroadcast =
+    activeDetail?.item ??
+    (selectedNotificationId && !activeDetail?.error && data
+      ? data.items.find(i => i.id === selectedNotificationId) ?? null
+      : null);
 
   const closeSelectedBroadcast = () => {
     const next = new URLSearchParams(searchParams);
     next.delete('notificationId');
     setSearchParams(next, { replace: true });
+    setDetailState(null);
   };
 
   return (
@@ -181,6 +308,29 @@ export function NotificationsPage() {
           <Link to={failedTarget} className="og-button og-button--outline og-button--sm">
             Mở nội dung dù chưa ghi được đã đọc
           </Link>
+        </div>
+      )}
+
+      {activeDetail?.loading && !selectedBroadcast && (
+        <div role="status" aria-busy="true" style={{ marginBottom: 16 }}>
+          <p>Đang tải chi tiết thông báo...</p>
+        </div>
+      )}
+
+      {activeDetail?.error && (
+        <div role="alert" style={{ marginBottom: 16 }}>
+          <Alert type="danger">
+            <div>
+              <p style={{ margin: '0 0 10px' }}>{activeDetail.error}</p>
+              <Link
+                to={homePath}
+                className="og-button og-button--outline og-button--sm"
+                onClick={closeSelectedBroadcast}
+              >
+                Về danh sách thông báo
+              </Link>
+            </div>
+          </Alert>
         </div>
       )}
 

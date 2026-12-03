@@ -452,7 +452,7 @@ class Uc60NotificationRoutingPostgresTest {
         mockMvc.perform(get("/api/v1/notifications/{id}/target", requiresEkycNotifId).header("Authorization", buyerToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("REQUIRES_EKYC"))
-                .andExpect(jsonPath("$.nextStepPath").value("/seller-verification"))
+                .andExpect(jsonPath("$.nextStepPath").value("/seller-verification?resumeNotificationId=" + requiresEkycNotifId))
                 .andExpect(jsonPath("$.fallbackPath").value("/notifications"));
 
         // Side-effect invariance (BR-UC60-02): snapshot business state before & after target resolve + mark read
@@ -482,5 +482,182 @@ class Uc60NotificationRoutingPostgresTest {
         assertThat(payableAfter).isEqualByComparingTo(payableBefore);
         assertThat(productStatusAfter).isEqualTo(productStatusBefore);
         assertThat(userStatusAfter).isEqualTo(userStatusBefore);
+    }
+
+    @Test
+    @DisplayName("3. Permission parity with target APIs: ADMIN-only KTV_ESCROW -> FORBIDDEN/403; PRODUCT_DETAIL mirrors hidden, deleted, and V71 PURCHASE/ALL blocks")
+    void targetPermissionParityWithEscrowAndCatalogApis() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        long adminOnlyId = createUser("uc60-admin-only-" + suffix + "@test.local", "ADMIN");
+        long buyerId = createUser("uc60-parity-buyer-" + suffix + "@test.local", "BUYER");
+        long sellerId = createUser("uc60-parity-seller-" + suffix + "@test.local", "BUYER", "SELLER");
+        long blockedSellerId = createUser("uc60-parity-blocked-" + suffix + "@test.local", "BUYER", "SELLER");
+        long categoryId = ensureCategory();
+
+        long orderId = createOrder(buyerId, sellerId);
+        long hiddenProductId = createProduct(sellerId, categoryId, "Hidden Product " + suffix, "HIDDEN", false);
+        long blockedProductId = createProduct(blockedSellerId, categoryId, "Blocked Product " + suffix, "ACTIVE", false);
+
+        // V71 bidirectional block (seller blocks buyer with PURCHASE scope)
+        jdbc.update("""
+                INSERT INTO public.seller_buyer_blocks(seller_id, buyer_id, block_scope, reason, blocked_at)
+                VALUES (?, ?, 'PURCHASE', 'UC60 parity test block', CURRENT_TIMESTAMP)
+                """, blockedSellerId, buyerId);
+
+        Long adminEscrowNotifId = jdbc.queryForObject("""
+                INSERT INTO public.notifications(user_id, type, title, content, reference_type, reference_id, target_data, is_read, created_at, record_type)
+                VALUES (?, 'ESCROW_ORDER_ALERT', 'Tiền giữ cho Admin', 'Kiểm tra quyền', 'ORDER', ?, '{"destination":"KTV_ESCROW"}'::jsonb, FALSE, CURRENT_TIMESTAMP, 'notifications')
+                RETURNING notification_id
+                """, Long.class, adminOnlyId, orderId);
+
+        Long sellerHiddenProductNotifId = jdbc.queryForObject("""
+                INSERT INTO public.notifications(user_id, type, title, content, reference_type, reference_id, target_data, is_read, created_at, record_type)
+                VALUES (?, 'PRODUCT_NOTICE', 'Tin ẩn', 'Tin đang ẩn', 'PRODUCT', ?, '{"destination":"PRODUCT_DETAIL"}'::jsonb, FALSE, CURRENT_TIMESTAMP, 'notifications')
+                RETURNING notification_id
+                """, Long.class, sellerId, hiddenProductId);
+
+        Long buyerBlockedProductNotifId = jdbc.queryForObject("""
+                INSERT INTO public.notifications(user_id, type, title, content, reference_type, reference_id, target_data, is_read, created_at, record_type)
+                VALUES (?, 'PRODUCT_NOTICE', 'Tin bị chặn V71', 'Tin của seller chặn mua', 'PRODUCT', ?, '{"destination":"PRODUCT_DETAIL"}'::jsonb, FALSE, CURRENT_TIMESTAMP, 'notifications')
+                RETURNING notification_id
+                """, Long.class, buyerId, blockedProductId);
+
+        String adminToken = bearerFor(adminOnlyId, "uc60-admin-only-" + suffix + "@test.local", List.of("ADMIN"));
+        String sellerToken = bearerFor(sellerId, "uc60-parity-seller-" + suffix + "@test.local", List.of("BUYER", "SELLER"));
+        String buyerToken = bearerFor(buyerId, "uc60-parity-buyer-" + suffix + "@test.local", List.of("BUYER"));
+
+        // ADMIN-only: resolve KTV_ESCROW -> FORBIDDEN + /admin/notifications fallback, matching GET /api/v1/ktv/escrow -> 403
+        mockMvc.perform(get("/api/v1/notifications/{id}/target", adminEscrowNotifId).header("Authorization", adminToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FORBIDDEN"))
+                .andExpect(jsonPath("$.fallbackPath").value("/admin/notifications"));
+        mockMvc.perform(get("/api/v1/ktv/escrow").header("Authorization", adminToken))
+                .andExpect(status().isForbidden());
+
+        // Hidden product: resolve PRODUCT_DETAIL -> NOT_FOUND even for owner seller, matching GET /api/v1/products/{id} -> 404
+        mockMvc.perform(get("/api/v1/notifications/{id}/target", sellerHiddenProductNotifId).header("Authorization", sellerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.fallbackPath").value("/notifications"));
+        mockMvc.perform(get("/api/v1/products/{id}", hiddenProductId).header("Authorization", sellerToken))
+                .andExpect(status().isNotFound());
+
+        // V71 PURCHASE block: resolve PRODUCT_DETAIL -> NOT_FOUND, matching GET /api/v1/products/{id} -> 404
+        mockMvc.perform(get("/api/v1/notifications/{id}/target", buyerBlockedProductNotifId).header("Authorization", buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.fallbackPath").value("/notifications"));
+        mockMvc.perform(get("/api/v1/products/{id}", blockedProductId).header("Authorization", buyerToken))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("4. Broadcast detail by notificationId across pages (outside page 0) with recipient authorization")
+    void broadcastDetailAcrossPagesAndRecipientIsolation() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        long buyerId = createUser("uc60-bc-buyer-" + suffix + "@test.local", "BUYER");
+        long otherBuyerId = createUser("uc60-bc-other-" + suffix + "@test.local", "BUYER");
+
+        Long oldBroadcastId = jdbc.queryForObject("""
+                INSERT INTO public.notifications(user_id, type, title, content, reference_type, target_data, is_read, created_at, record_type)
+                VALUES (?, 'ADMIN_BROADCAST', 'Broadcast trang 2', 'Nội dung broadcast nằm ngoài trang đầu', NULL,
+                        '{"destination":"ADMIN_BROADCAST","referenceType":"BROADCAST"}'::jsonb, FALSE, CURRENT_TIMESTAMP - INTERVAL '2 days', 'notifications')
+                RETURNING notification_id
+                """, Long.class, buyerId);
+
+        for (int i = 0; i < 22; i++) {
+            jdbc.update("""
+                    INSERT INTO public.notifications(user_id, type, title, content, reference_type, target_data, is_read, created_at, record_type)
+                    VALUES (?, 'INFO_FILLER', ?, 'Filler', NULL, '{}'::jsonb, FALSE, CURRENT_TIMESTAMP - (? * INTERVAL '1 minute'), 'notifications')
+                    """, buyerId, "Filler #" + i, i);
+        }
+
+        String buyerToken = bearerFor(buyerId, "uc60-bc-buyer-" + suffix + "@test.local", List.of("BUYER"));
+        String otherToken = bearerFor(otherBuyerId, "uc60-bc-other-" + suffix + "@test.local", List.of("BUYER"));
+
+        // Confirm oldBroadcastId is NOT in page 0 (size 20)
+        String page0 = mockMvc.perform(get("/api/v1/notifications?page=0&size=20").header("Authorization", buyerToken))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        assertThat(page0).doesNotContain("Broadcast trang 2");
+
+        // Recipient can still fetch full detail directly by ID
+        mockMvc.perform(get("/api/v1/notifications/{id}", oldBroadcastId).header("Authorization", buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(oldBroadcastId))
+                .andExpect(jsonPath("$.destination").value("ADMIN_BROADCAST"))
+                .andExpect(jsonPath("$.content").value("Nội dung broadcast nằm ngoài trang đầu"));
+
+        // Another user gets 404; unauthenticated gets 401
+        mockMvc.perform(get("/api/v1/notifications/{id}", oldBroadcastId).header("Authorization", otherToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/notifications/{id}", oldBroadcastId))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("5. Expired >72h return notification still opens order, while POST return-request fails with 400 ILLEGAL_STATE and creates 0 cases")
+    void expiredReturnNotificationOpensOrderButBlocksReturnRequest() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        long buyerId = createUser("uc60-ret-buyer-" + suffix + "@test.local", "BUYER");
+        long sellerId = createUser("uc60-ret-seller-" + suffix + "@test.local", "BUYER", "SELLER");
+
+        Long expiredOrderId = new TransactionTemplate(transactionManager).execute(txStatus ->
+                jdbc.queryForObject("""
+                        INSERT INTO og_compat.orders(
+                            checkout_group_id, buyer_id, seller_id, shipping_recipient_name, shipping_phone_number,
+                            shipping_province, shipping_district, shipping_ward, shipping_detail_address,
+                            subtotal, shipping_fee, total_amount, seller_proceeds,
+                            voucher_discount_amount, buyer_system_fee, seller_system_fee,
+                            payment_due_at, status, workflow_model, return_allowed, valid_delivered_at, return_due_at
+                        ) VALUES (
+                            ?, ?, ?, 'Buyer Expired', '0912345678',
+                            'HN', 'BD', 'Ward', 'Detail address',
+                            100000, 20000, 120000, 100000,
+                            0, 0, 0,
+                            CURRENT_TIMESTAMP + INTERVAL '1 hour', 'DELIVERED', 'LEGACY_V14', true,
+                            CURRENT_TIMESTAMP - INTERVAL '10 days', CURRENT_TIMESTAMP - INTERVAL '7 days'
+                        ) RETURNING order_id
+                        """, Long.class, UUID.randomUUID(), buyerId, sellerId)
+        );
+        assertThat(expiredOrderId).isNotNull();
+
+        Long returnNotifId = jdbc.queryForObject("""
+                INSERT INTO public.notifications(user_id, type, title, content, reference_type, reference_id, target_data, is_read, created_at, record_type)
+                VALUES (?, 'UC48_RETURN_DEADLINE_REMINDER', 'Nhắc hạn trả hàng đã quá 72h', 'Đơn đã quá hạn trả', 'ORDER', ?,
+                        jsonb_build_object('destination','ORDER_DETAIL','orderId',?), FALSE, CURRENT_TIMESTAMP, 'notifications')
+                RETURNING notification_id
+                """, Long.class, buyerId, expiredOrderId, expiredOrderId);
+
+        String buyerToken = bearerFor(buyerId, "uc60-ret-buyer-" + suffix + "@test.local", List.of("BUYER"));
+
+        // Notification still resolves ALLOWED -> /orders/{expiredOrderId}
+        mockMvc.perform(get("/api/v1/notifications/{id}/target", returnNotifId).header("Authorization", buyerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ALLOWED"))
+                .andExpect(jsonPath("$.targetPath").value("/orders/" + expiredOrderId));
+
+        // Submitting a valid return request after 72h MUST fail with 400 ILLEGAL_STATE
+        String validReturnPayload = """
+                {
+                  "reasonCode": "DAMAGED_OR_DEFECTIVE",
+                  "detail": "Kiểm chứng chặn trả hàng quá hạn 72 giờ từ thông báo cũ",
+                  "evidenceList": [],
+                  "commandKey": "UC60-EXPIRED-%s"
+                }
+                """.formatted(suffix);
+        mockMvc.perform(post("/api/v1/commerce/orders/{orderId}/return-request", expiredOrderId)
+                        .header("Authorization", buyerToken)
+                        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                        .content(validReturnPayload))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("ILLEGAL_STATE"));
+
+        Integer casesCount = jdbc.queryForObject(
+                "SELECT count(*) FROM og_compat.cases WHERE order_id = ?",
+                Integer.class,
+                expiredOrderId
+        );
+        assertThat(casesCount).isEqualTo(0);
     }
 }

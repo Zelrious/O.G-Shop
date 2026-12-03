@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationsPage } from './NotificationsPage';
 import {
   notificationApi,
+  NotificationNotFoundError,
   notificationTarget,
   type NotificationItem,
   type NotificationTargetResolution,
@@ -13,7 +14,7 @@ const actor = vi.hoisted(() => ({ userId: 1, roles: ['BUYER', 'SELLER'] }));
 vi.mock('../features/auth', () => ({ useAuth: () => ({ user: actor, reloadCurrentUser: vi.fn() }) }));
 vi.mock('../features/notifications/notificationApi', async original => ({
   ...await original<typeof import('../features/notifications/notificationApi')>(),
-  notificationApi: { list: vi.fn(), resolveTarget: vi.fn(), read: vi.fn(), readAll: vi.fn() },
+  notificationApi: { list: vi.fn(), getDetail: vi.fn(), resolveTarget: vi.fn(), read: vi.fn(), readAll: vi.fn() },
 }));
 
 const item: NotificationItem = {
@@ -76,6 +77,12 @@ describe('Private notifications & UC60 routing', () => {
         ['KTV']
       )
     ).toBe('/ktv/escrow');
+    expect(
+      notificationTarget(
+        { ...item, destination: 'KTV_ESCROW', orderId: 88, productId: null },
+        ['ADMIN']
+      )
+    ).toBeNull();
     expect(
       notificationTarget(
         { ...item, destination: 'PRODUCT_DETAIL', productId: 55 },
@@ -170,45 +177,96 @@ describe('Private notifications & UC60 routing', () => {
     await screen.findByText(targetPath);
   });
 
-  it('opens ADMIN_BROADCAST detail inline inside UC59', async () => {
+  it('opens ADMIN_BROADCAST detail inline inside UC59 even when outside page 0 via getDetail API', async () => {
     const broadcastItem: NotificationItem = {
-      id: 77,
+      id: 999,
       type: 'ADMIN_BROADCAST',
-      title: 'Thông báo bảo trì định kỳ',
-      content: 'Hệ thống bảo trì từ 23:00 đến 23:30.',
+      title: 'Thông báo bảo trì ngoài trang đầu',
+      content: 'Hệ thống bảo trì từ 23:00 đến 23:30 (tải theo ID).',
       read: false,
       createdAt: '2026-10-12T02:00:00Z',
       destination: 'ADMIN_BROADCAST',
       productId: null,
     };
     vi.mocked(notificationApi.list).mockResolvedValue({
-      items: [broadcastItem],
+      items: [item],
       page: 0,
       size: 20,
-      totalElements: 1,
+      totalElements: 25,
       unreadCount: 1,
     });
-    vi.mocked(notificationApi.resolveTarget).mockResolvedValue({
-      notificationId: 77,
-      status: 'ALLOWED',
-      destination: 'ADMIN_BROADCAST',
-      referenceType: 'BROADCAST',
-      referenceId: null,
-      targetPath: '/notifications?notificationId=77',
-      fallbackPath: '/notifications',
-      nextStepPath: null,
-      reason: null,
-    });
+    vi.mocked(notificationApi.getDetail).mockResolvedValueOnce(broadcastItem);
     render(
-      <MemoryRouter initialEntries={['/notifications']}>
+      <MemoryRouter initialEntries={['/notifications?notificationId=999']}>
         <Routes>
           <Route path="/notifications" element={<NotificationsPage />} />
         </Routes>
       </MemoryRouter>
     );
-    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Thông báo bảo trì định kỳ' }));
     const detailPanel = await screen.findByRole('complementary', { name: 'Chi tiết thông báo' });
-    expect(detailPanel).toHaveTextContent('Hệ thống bảo trì từ 23:00 đến 23:30.');
+    expect(detailPanel).toHaveTextContent('Hệ thống bảo trì từ 23:00 đến 23:30 (tải theo ID).');
+    expect(notificationApi.getDetail).toHaveBeenCalledWith(999, expect.any(AbortSignal));
+    await waitFor(() => expect(notificationApi.read).toHaveBeenCalledWith(999));
+  });
+
+  it('shows safe error and fallback when another account opens a broadcast notificationId directly', async () => {
+    vi.mocked(notificationApi.getDetail).mockRejectedValueOnce(new NotificationNotFoundError());
+    render(
+      <MemoryRouter initialEntries={['/notifications?notificationId=999']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('Thông báo không còn tồn tại hoặc bạn không có quyền truy cập.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Về danh sách thông báo' })).toHaveAttribute('href', '/notifications');
+  });
+
+  it('resumes pending notification via resumeNotificationId after login or eKYC and re-checks current session permissions', async () => {
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValueOnce({
+      notificationId: 15,
+      status: 'ALLOWED',
+      destination: 'SELLER_LISTING',
+      referenceType: 'PRODUCT',
+      referenceId: 10,
+      targetPath: '/seller/listings/10/review',
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: null,
+    });
+    render(
+      <MemoryRouter initialEntries={['/notifications?resumeNotificationId=15']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+          <Route path="/seller/listings/10/review" element={<h1>Đã tiếp tục mở UC17</h1>} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByRole('heading', { name: 'Đã tiếp tục mở UC17' })).toBeInTheDocument();
+    expect(notificationApi.resolveTarget).toHaveBeenCalledWith(15, expect.any(AbortSignal));
+  });
+
+  it('blocks resumed notification safely when another user logs in or permission was lost while waiting', async () => {
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValueOnce({
+      notificationId: 15,
+      status: 'NOT_FOUND',
+      destination: null,
+      referenceType: null,
+      referenceId: null,
+      targetPath: null,
+      fallbackPath: '/notifications',
+      nextStepPath: null,
+      reason: 'Thông báo không còn tồn tại hoặc bạn không có quyền truy cập.',
+    });
+    render(
+      <MemoryRouter initialEntries={['/notifications?resumeNotificationId=15']}>
+        <Routes>
+          <Route path="/notifications" element={<NotificationsPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('Thông báo không còn tồn tại hoặc bạn không có quyền truy cập.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Về danh sách thông báo' })).toHaveAttribute('href', '/notifications');
   });
 
   it('marks notice as read when clicked directly', async () => {

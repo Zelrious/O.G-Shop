@@ -1,6 +1,9 @@
 package com.oldbutgold.shop.modules.platform.application;
 
+import com.oldbutgold.shop.modules.communication.application.NegotiatedCheckoutFacade;
 import com.oldbutgold.shop.modules.platform.infrastructure.persistence.NotificationRepository;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,9 +23,19 @@ public class NotificationService implements PlatformNotificationFacade {
     private static final String STATUS_REQUIRES_EKYC = "REQUIRES_EKYC";
 
     private final NotificationRepository repository;
+    private final NegotiatedCheckoutFacade negotiatedCheckoutFacade;
 
     public NotificationService(NotificationRepository repository) {
+        this(repository, null);
+    }
+
+    @Autowired
+    public NotificationService(
+            NotificationRepository repository,
+            @Autowired(required = false) @Lazy NegotiatedCheckoutFacade negotiatedCheckoutFacade
+    ) {
         this.repository = repository;
+        this.negotiatedCheckoutFacade = negotiatedCheckoutFacade;
     }
 
     @Override
@@ -47,6 +60,12 @@ public class NotificationService implements PlatformNotificationFacade {
                 repository.count(userId, false),
                 repository.count(userId, true)
         );
+    }
+
+    @Transactional(readOnly = true)
+    public NotificationDtos.Item getDetail(long userId, long notificationId) {
+        return repository.findByIdForUser(userId, notificationId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Không tìm thấy thông báo."));
     }
 
     @Transactional
@@ -213,9 +232,9 @@ public class NotificationService implements PlatformNotificationFacade {
             Set<String> roles,
             String fallbackPath
     ) {
-        if (!roles.contains("KTV") && !roles.contains("ADMIN")) {
+        if (!roles.contains("KTV")) {
             return blocked(item, STATUS_FORBIDDEN, "KTV_ESCROW", "ORDER", item.orderId(),
-                    fallbackPath, null, "Bạn không có quyền giám sát tiền giữ để mở màn hình này.");
+                    fallbackPath, null, "Màn hình giám sát tiền giữ chỉ dành cho Kiểm Tra Viên (KTV).");
         }
         if (item.orderId() == null || item.orderId() <= 0) {
             return allowed(item, "KTV_ESCROW", "ESCROW", null, "/ktv/escrow", fallbackPath);
@@ -245,18 +264,22 @@ public class NotificationService implements PlatformNotificationFacade {
                     fallbackPath, null, "Thông báo thiếu mã tin sản phẩm nên không thể mở.");
         }
         var infoOpt = repository.findProductAccessInfo(item.productId());
-        if (infoOpt.isEmpty() || infoOpt.get().deleted()) {
+        if (infoOpt.isEmpty() || infoOpt.get().deleted() || !"ACTIVE".equalsIgnoreCase(infoOpt.get().status())) {
             return blocked(item, STATUS_NOT_FOUND, "PRODUCT_DETAIL", "PRODUCT", item.productId(),
-                    fallbackPath, null, "Tin sản phẩm không còn tồn tại hoặc đã bị gỡ.");
+                    fallbackPath, null, "Tin sản phẩm không còn tồn tại, đã bị ẩn hoặc đã bị gỡ.");
         }
         var info = infoOpt.get();
-        boolean canView = "ACTIVE".equalsIgnoreCase(info.status())
-                || info.sellerId() == userId
-                || roles.contains("KTV")
-                || roles.contains("ADMIN");
-        if (!canView) {
-            return blocked(item, STATUS_NOT_FOUND, "PRODUCT_DETAIL", "PRODUCT", item.productId(),
-                    fallbackPath, null, "Tin sản phẩm hiện không còn công khai để xem.");
+        if (info.sellerId() != userId && negotiatedCheckoutFacade != null) {
+            try {
+                Set<Long> blockedSellers = negotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(userId);
+                if (blockedSellers == null || blockedSellers.contains(info.sellerId())) {
+                    return blocked(item, STATUS_NOT_FOUND, "PRODUCT_DETAIL", "PRODUCT", item.productId(),
+                            fallbackPath, null, "Tin sản phẩm hiện không khả dụng để xem.");
+                }
+            } catch (RuntimeException ex) {
+                return blocked(item, STATUS_NOT_FOUND, "PRODUCT_DETAIL", "PRODUCT", item.productId(),
+                        fallbackPath, null, "Chưa thể kiểm tra phạm vi hiển thị của tin sản phẩm lúc này.");
+            }
         }
         return allowed(item, "PRODUCT_DETAIL", "PRODUCT", item.productId(), "/products/" + item.productId(), fallbackPath);
     }
@@ -276,7 +299,7 @@ public class NotificationService implements PlatformNotificationFacade {
                         "PRODUCT",
                         item.productId(),
                         fallbackPath,
-                        "/seller-verification",
+                        "/seller-verification?resumeNotificationId=" + item.id(),
                         "Bạn cần hoàn tất xác minh danh tính (eKYC) và có quyền Người bán đang hoạt động để mở quản lý tin đăng và phí đăng."
                 );
             }
@@ -363,7 +386,7 @@ public class NotificationService implements PlatformNotificationFacade {
                         "ORDER",
                         item.orderId(),
                         fallbackPath,
-                        "/seller-verification",
+                        "/seller-verification?resumeNotificationId=" + item.id(),
                         "Bạn cần hoàn tất xác minh danh tính (eKYC) Người bán để mở chi tiết đơn bán này."
                 );
             }
