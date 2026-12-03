@@ -172,8 +172,19 @@ public class ChatModerationDtos {
         String action, // WARN, RESTRICT_CHAT, LOCK_ACCOUNT, DISMISS
         int reputationPenalty, // 0 to 20
         Integer restrictionDays, // 7, 14, 30
-        String decisionNote
-    ) {}
+        String decisionNote,
+        String severityLevel
+    ) {
+        public ManualFlagRequest(
+            String violationType,
+            String action,
+            int reputationPenalty,
+            Integer restrictionDays,
+            String decisionNote
+        ) {
+            this(violationType, action, reputationPenalty, restrictionDays, decisionNote, null);
+        }
+    }
 
     public record BatchDecisionRequest(
         long conversationId,
