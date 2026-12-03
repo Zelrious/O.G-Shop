@@ -1,5 +1,19 @@
 # Commerce Module
 
+## Gói K2: Mở Tiêu Xu Runtime 100% (`UC22` Q1), Thưởng +3.000 Xu Đơn Mua Đầu (`BR-UC22-07`), `CheckoutView` Tiêu Xu & UX Đồng Kiểm (`UC28`) — TASK-0132 / 2026-12-02
+
+- **Mở cấu hình tiêu xu runtime (PO Q1 = 100%, không cần migration Flyway mới)**:
+  - `CheckoutService` & `GroupCheckoutService`: gắn `@Value("${app.reward.cap-po-approved:false}")` trên `capPoApproved` (giữ mặc định Java `false` fail-closed khi chạy ngoài Spring hoặc khi tắt qua biến môi trường).
+  - `application.yml`: mở mặc định runtime `canonical-policy-code: REWARD_CHECKOUT_STANDARD`, `max-redemption-percentage: 100`, `cap-po-approved: true` (có thể override/tắt qua `REWARD_CANONICAL_POLICY_CODE`, `REWARD_MAX_REDEMPTION_PERCENTAGE`, `REWARD_CAP_PO_APPROVED`). `application-test.yml` giữ tường minh `""`/`false` để bảo toàn bộ test chốt chặn `DEC-10.7A`.
+- **Thưởng mua hàng lần đầu hoàn tất hợp lệ (`BR-UC22-07` / `BR-UC22-01`)**:
+  - Bổ sung `FirstPurchaseRewardRepository` (`FIRST_PURCHASE_REWARD_COINS = 3000L`): khóa `public.users FOR UPDATE`, kiểm tra duy nhất 1 lần/tài khoản (`entry_type = 'CREDIT_COMPLETION'`, `command_key = 'FIRST_PURCHASE:{buyerId}'`), tự tạo `reward_accounts` nếu thiếu và ghi bút toán `CREDIT_COMPLETION` với `policy_id` chuẩn; an toàn trên H2/DB chưa cấp policy mà không làm lỗi giao dịch giải ngân.
+  - Nối vào `OrderManagementService` tại 3 điểm hoàn tất hợp lệ (`completeBuyerOrder`, `disburseLegacyOrder`, `disburseUc83Order`) ngay sau khi flush `status = 'COMPLETED'`; không thưởng trên nhánh miễn hoàn do hỏng hàng (`EXEMPT_GOODS_REFUND`).
+- **Đặt hàng tiêu xu & Đồng kiểm `UC28` (API + Frontend)**:
+  - `OrderManagementDtos.OrderDetailResponse` (constructor tương thích ngược 40 tham số) & `OrderManagementService.mapToDetail`: bổ sung `pointsDiscountAmount`, `receivedAt`, `inspectionVideoOption` (đọc từ `og_compat.order_events` `RECEIPT_CONFIRMED`), `returnAllowed`.
+  - `CheckoutView.tsx`: bổ sung thẻ **Sử dụng O.G Xu** dưới phần Voucher (`BR-UC22-04`), hiển thị số dư & giới hạn tối đa, nút **Dùng tối đa / Bỏ dùng xu**, tự động điều chỉnh (auto-clamp) khi đổi Voucher, cập nhật dòng giảm xu & tổng thanh toán trực tiếp, truyền `coinsToRedeem` vào `checkoutApi.buyNow` và đưa vào `payloadSignature` của `commandKey`.
+  - `Uc83BuyerOrderPanel.tsx` & `BuyerOrderDetailView.tsx`: bổ sung hướng dẫn đồng kiểm & quay video mở kiện `UC28` (`BR-UC28-03` video lưu riêng trên thiết bị không tự tải lên/công khai), cảnh báo rủi ro nổi bật khi chọn `SKIPPED_AFTER_WARNING` (`BR-UC28-01`), hiển thị trạng thái đã ghi nhận theo đơn (`BR-UC28-02`), lưu ý đơn không đổi trả (`BR-UC28-04`) và dòng giảm từ O.G Xu trong chi tiết đơn.
+- **Kiểm chứng**: Backend trọng tâm **120/120 PASS**, PostgreSQL 17 thật (`pgvector/pgvector:pg17`, V1–V71) **28/28 PASS** (`FirstPurchaseRewardPostgresTest`, `EarlyCompletionPostgresTest`, `GroupCheckoutPostgresTest`, `LegacyCheckoutPersistencePostgresTest`), full offline `mvnw verify -o` (**1648 run / 0 fail / 0 error / 471 skipped**, `BUILD SUCCESS`); Frontend `eslint` (0 lỗi/0 cảnh báo), `tsc -b` (0 lỗi), Vitest full `--maxWorkers=2` (**71/71 active files — 363/363 tests PASS**), `vite build` PASS (`580ms`).
+
 ## Gói 1 Đợt 1B: Quản Lý Chính Sách Phí Hệ Thống & Thông Báo Cập Nhật Phí (`UC72` + `UC50`) — TASK-0130 / 2026-12-02
 
 - `AdminSystemFeeController` / `AdminSystemFeeService` / `AdminSystemFeeRepository` / `AdminSystemFeeDtos`: cung cấp `GET /api/v1/admin/system-fees`, `POST /api/v1/admin/system-fees/listing-policies`, `POST /api/v1/admin/system-fees/transaction-policies` (`@PreAuthorize("hasRole('ADMIN')")` + `SecurityConfig`).

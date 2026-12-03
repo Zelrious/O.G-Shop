@@ -73,6 +73,10 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
   const [appliedVoucherCode, setAppliedVoucherCode] = useState<string | null>(initialVoucherCode || null);
   const [voucherError, setVoucherError] = useState<string | null>(null);
 
+  // UC22 Coin Redemption State
+  const [coinsToRedeem, setCoinsToRedeem] = useState<number>(0);
+  const [coinsClampedNotice, setCoinsClampedNotice] = useState<string | null>(null);
+
   // Payment Method State
   const [paymentMethod, setPaymentMethod] = useState<'BANK_TRANSFER_MOCK' | 'COD_MOCK' | 'E_WALLET_MOCK'>('BANK_TRANSFER_MOCK');
 
@@ -91,6 +95,16 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
       const effOffer = targetOfferId === null ? undefined : (targetOfferId !== undefined ? targetOfferId : activeOfferId);
       const data = await checkoutApi.getCheckoutPreview(productId, codeToApply, effOffer);
       setPreview(data);
+      const nextMaxCoins = Math.max(0, Math.floor(data.maxRedeemableCoins ?? 0));
+      setCoinsToRedeem((prevCoins) => {
+        if (prevCoins > nextMaxCoins) {
+          setCoinsClampedNotice(
+            `Số xu sử dụng đã được tự động điều chỉnh từ ${prevCoins.toLocaleString('vi-VN')} xu xuống ${nextMaxCoins.toLocaleString('vi-VN')} xu theo giới hạn sau khi áp dụng ưu đãi.`,
+          );
+          return nextMaxCoins;
+        }
+        return prevCoins;
+      });
       if (data.acceptedOfferId) {
         setPricingMode('OFFER');
         setActiveOfferId(data.acceptedOfferId);
@@ -283,6 +297,33 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
     ? isNewAddressGhnValid
     : isSelectedAddressGhnValid;
 
+  const buyerCoinBalance = Math.max(0, Math.floor(preview?.buyerCoinBalance ?? 0));
+  const maxRedeemableCoins = Math.max(0, Math.floor(preview?.maxRedeemableCoins ?? 0));
+  const effectiveCoins = Math.min(Math.max(0, Math.floor(coinsToRedeem)), maxRedeemableCoins);
+  const finalPayableTotal = preview ? Math.max(0, preview.totalAmount - effectiveCoins) : 0;
+
+  const handleCoinsInputChange = (rawValue: string) => {
+    setCoinsClampedNotice(null);
+    if (rawValue.trim() === '') {
+      setCoinsToRedeem(0);
+      return;
+    }
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setCoinsToRedeem(0);
+      return;
+    }
+    const floored = Math.floor(parsed);
+    if (floored > maxRedeemableCoins) {
+      setCoinsToRedeem(maxRedeemableCoins);
+      setCoinsClampedNotice(
+        `Tối đa có thể dùng ${maxRedeemableCoins.toLocaleString('vi-VN')} xu cho đơn hàng này.`,
+      );
+      return;
+    }
+    setCoinsToRedeem(floored);
+  };
+
   const executeOrderPlacement = async (overrideQuickAuthResultId?: string) => {
     try {
       setSubmitting(true);
@@ -292,12 +333,14 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
       const targetAddressId = !isAddingNewAddress ? selectedAddressId! : undefined;
       const targetNewAddress = isAddingNewAddress ? newAddress : undefined;
       const targetVoucherCode = appliedVoucherCode || undefined;
+      const targetCoinsToRedeem = effectiveCoins > 0 ? effectiveCoins : undefined;
       const payloadSignature = JSON.stringify({
         productId,
         offerId: finalOfferId ?? null,
         addressId: targetAddressId ?? null,
         newAddress: targetNewAddress ?? null,
         voucherCode: targetVoucherCode ?? null,
+        coinsToRedeem: effectiveCoins,
       });
       if (!commandAttemptRef.current || commandAttemptRef.current.signature !== payloadSignature) {
         commandAttemptRef.current = {
@@ -312,6 +355,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
         addressId: targetAddressId,
         newAddress: targetNewAddress,
         voucherCode: targetVoucherCode,
+        coinsToRedeem: targetCoinsToRedeem,
         commandKey: commandAttemptRef.current.commandKey,
         quickAuthResultId: overrideQuickAuthResultId || highValueQuickAuthResultId || undefined,
       });
@@ -1038,6 +1082,115 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
             )}
           </div>
 
+          {/* 3b. Sử dụng O.G Xu (UC22 — Áp dụng voucher trước, sau đó trừ xu) */}
+          <div
+            data-testid="checkout-coins-card"
+            style={{ background: 'var(--og-color-surface)', border: '1px solid var(--og-color-border)', borderRadius: 12, padding: 20 }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 10 }}>
+              <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--og-color-text-primary)', margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span aria-hidden="true">🪙</span>
+                <span>Sử dụng O.G Xu</span>
+              </h3>
+              <span style={{ fontSize: 13, color: 'var(--og-color-text-secondary)' }}>
+                Số dư: <strong style={{ color: 'var(--og-color-text-primary)' }}>{buyerCoinBalance.toLocaleString('vi-VN')} xu</strong>
+                {' · '}
+                Tối đa cho đơn này: <strong style={{ color: 'var(--og-color-primary)' }}>{maxRedeemableCoins.toLocaleString('vi-VN')} xu</strong>
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <input
+                type="number"
+                aria-label="Số xu muốn sử dụng"
+                min={0}
+                max={maxRedeemableCoins}
+                step={1000}
+                disabled={maxRedeemableCoins === 0 || submitting}
+                value={effectiveCoins}
+                onChange={(e) => handleCoinsInputChange(e.target.value)}
+                style={{
+                  flex: '1 1 180px',
+                  padding: '8px 12px',
+                  border: '1px solid var(--og-color-border-strong)',
+                  borderRadius: 6,
+                  fontSize: 14,
+                  background: maxRedeemableCoins === 0 ? 'var(--og-color-bg)' : 'var(--og-color-surface)',
+                }}
+              />
+              {maxRedeemableCoins > 0 && (
+                <button
+                  type="button"
+                  disabled={submitting || effectiveCoins === maxRedeemableCoins}
+                  onClick={() => {
+                    setCoinsClampedNotice(null);
+                    setCoinsToRedeem(maxRedeemableCoins);
+                  }}
+                  style={{
+                    padding: '8px 14px',
+                    background: 'var(--og-color-primary-light, #ecfdf5)',
+                    color: 'var(--og-color-primary, #276347)',
+                    border: '1px solid var(--og-color-primary, #276347)',
+                    borderRadius: 6,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: submitting || effectiveCoins === maxRedeemableCoins ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  Dùng tối đa
+                </button>
+              )}
+              {effectiveCoins > 0 && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => {
+                    setCoinsClampedNotice(null);
+                    setCoinsToRedeem(0);
+                  }}
+                  style={{
+                    padding: '8px 12px',
+                    background: 'var(--og-color-surface-subtle)',
+                    color: 'var(--og-color-text-secondary)',
+                    border: '1px solid var(--og-color-border-strong)',
+                    borderRadius: 6,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Bỏ dùng xu
+                </button>
+              )}
+            </div>
+
+            {coinsClampedNotice && (
+              <p
+                role="status"
+                style={{
+                  margin: '8px 0 0',
+                  padding: '6px 10px',
+                  borderRadius: 6,
+                  background: '#fef3c7',
+                  color: '#92400e',
+                  fontSize: 12,
+                  lineHeight: 1.4,
+                }}
+              >
+                {coinsClampedNotice}
+              </p>
+            )}
+
+            <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--og-color-text-secondary)', lineHeight: 1.5 }}>
+              Quy đổi <strong>1 xu = 1 đ</strong> (áp dụng Voucher trước, sau đó trừ Xu; điểm uy tín là giá trị riêng không dùng để thanh toán).
+              {buyerCoinBalance === 0
+                ? ' Bạn hiện có 0 xu — hoàn tất đơn mua đầu tiên sẽ nhận ngay +3.000 xu thưởng.'
+                : maxRedeemableCoins === 0
+                ? ' Hiện chưa có phần tiền hàng đủ điều kiện để trừ thêm xu trên đơn này.'
+                : ' Mua ngay hỗ trợ trừ xu tối đa 100% tiền hàng sau voucher; để trừ thêm phí vận chuyển về 0 đ, bạn có thể thanh toán qua Giỏ hàng.'}
+            </p>
+          </div>
+
           {/* 4. Phương thức thanh toán */}
           <div style={{ background: 'var(--og-color-surface)', border: '1px solid var(--og-color-border)', borderRadius: 12, padding: 20 }}>
             <h3 style={{ fontSize: 16, fontWeight: 600, color: 'var(--og-color-text-primary)', margin: '0 0 14px', display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1212,12 +1365,22 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
                 </div>
               )}
 
+              {effectiveCoins > 0 && (
+                <div
+                  data-testid="checkout-summary-coins-row"
+                  style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--og-color-primary)' }}
+                >
+                  <span>Giảm từ O.G Xu ({effectiveCoins.toLocaleString('vi-VN')} xu)</span>
+                  <span style={{ fontWeight: 600 }}>-{formatVnd(effectiveCoins)}</span>
+                </div>
+              )}
+
               <div style={{ borderTop: '1px solid var(--og-color-border)', margin: '8px 0 0' }} />
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', paddingTop: 6 }}>
                 <span style={{ fontSize: 16, fontWeight: 600, color: 'var(--og-color-text-primary)' }}>Tổng thanh toán</span>
-                <span style={{ fontSize: 22, fontWeight: 700, color: '#e25b29' }}>
-                  {formatVnd(preview.totalAmount)}
+                <span data-testid="checkout-summary-total" style={{ fontSize: 22, fontWeight: 700, color: '#e25b29' }}>
+                  {formatVnd(finalPayableTotal)}
                 </span>
               </div>
             </div>

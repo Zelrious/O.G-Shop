@@ -37,9 +37,10 @@ spring:
 app:
   environment: ${APP_ENVIRONMENT:PROD}
   reward:
-    canonical-policy-code: ${REWARD_CANONICAL_POLICY_CODE:}
-    # max-redemption-percentage: intentionally absent — requires explicit PO approval and DevOps configuration via REWARD_MAX_REDEMPTION_PERCENTAGE (DEC-10.7A)
-    max-redemption-percentage: ${REWARD_MAX_REDEMPTION_PERCENTAGE:}
+    canonical-policy-code: ${REWARD_CANONICAL_POLICY_CODE:REWARD_CHECKOUT_STANDARD}
+    # PO Q1 approved (TASK-0132 / UC22 BR-UC22-04): allow up to 100% coin redemption; can be overridden or kill-switched via env vars
+    max-redemption-percentage: ${REWARD_MAX_REDEMPTION_PERCENTAGE:100}
+    cap-po-approved: ${REWARD_CAP_PO_APPROVED:true}
   google:
     client-id: ${GOOGLE_CLIENT_ID:}
   registration:

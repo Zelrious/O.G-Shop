@@ -36,6 +36,12 @@ management:
 
 app:
   environment: DEV
+  reward:
+    # Keep DEC-10.7A fail-closed defaults in test profile so security gate tests remain deterministic;
+    # tests exercising coin redemption opt in via SimulatedPoApprovalTestFixture or @TestPropertySource.
+    canonical-policy-code: ""
+    max-redemption-percentage: ""
+    cap-po-approved: false
   vouchers:
     reminders-enabled: false
   chat:

@@ -1367,6 +1367,61 @@ class OrderManagementServiceTest {
         assertThat(summary.recentOrdersToShip()).isEmpty();
     }
 
+    @Test
+    @DisplayName("TASK-0132 / BR-UC22-07: completeBuyerOrder invokes FirstPurchaseRewardRepository once on new completion, not on replay")
+    void completeBuyerOrder_invokesFirstPurchaseRewardOnlyOnNewCompletion() {
+        var rewardRepo = mock(com.oldbutgold.shop.modules.commerce.infrastructure.persistence.FirstPurchaseRewardRepository.class);
+        service.setFirstPurchaseRewardRepository(rewardRepo);
+
+        order.markPaidHeld(now);
+        order.confirmBySeller(now);
+        order.markShipped(now);
+        order.markDelivered(now);
+
+        ShipmentEntity shipment = new ShipmentEntity(1L, "CL1L", now);
+        PaymentEntity payment = new PaymentEntity(1L, new BigDecimal("530000.00"), PaymentEntity.METHOD_VNPAY, now);
+        payment.markHeld("TX_VNPAY_OK", now);
+
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(shipmentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(shipment));
+        when(paymentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(payment));
+
+        service.completeBuyerOrder(100L, 1L);
+        verify(rewardRepo, times(1)).grantIfEligible(100L, 1L);
+
+        // Idempotent replay when already COMPLETED + RELEASED must not re-invoke grant
+        service.completeBuyerOrder(100L, 1L);
+        verify(rewardRepo, times(1)).grantIfEligible(100L, 1L);
+    }
+
+    @Test
+    @DisplayName("TASK-0132 / BR-UC22-07: disburseSellerFunds invokes FirstPurchaseRewardRepository on LEGACY_V14 completion")
+    void disburseSellerFunds_legacyCompletion_invokesFirstPurchaseReward() throws Exception {
+        var rewardRepo = mock(com.oldbutgold.shop.modules.commerce.infrastructure.persistence.FirstPurchaseRewardRepository.class);
+        service.setFirstPurchaseRewardRepository(rewardRepo);
+
+        order.markPaidHeld(now);
+        order.confirmBySeller(now);
+        order.markShipped(now);
+        order.markDelivered(now);
+        order.setWorkflowModel("LEGACY_V14");
+        setField(order, "validDeliveredAt", now.minusSeconds(73 * 3600L));
+
+        PaymentEntity payment = new PaymentEntity(1L, new BigDecimal("530000.00"), PaymentEntity.METHOD_VNPAY, now);
+        payment.markHeld("TX_VNPAY_OK", now);
+
+        when(orderRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(order));
+        when(jdbcTemplate.queryForObject(contains("og_order_has_blocking_case"), eq(Boolean.class), eq(1L))).thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("og_compat.money_holds"), eq(Boolean.class), eq(1L))).thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("og_compat.case_decisions"), eq(Boolean.class), eq(1L))).thenReturn(false);
+        when(jdbcTemplate.queryForObject(contains("og_compat.settlement_operations"), eq(Boolean.class), eq(1L))).thenReturn(false);
+        when(paymentRepository.findByOrderIdForUpdate(1L)).thenReturn(Optional.of(payment));
+
+        var resp = service.disburseSellerFunds(1L);
+        assertThat(resp.status()).isEqualTo(OrderEntity.STATUS_COMPLETED);
+        verify(rewardRepo, times(1)).grantIfEligible(100L, 1L);
+    }
+
     private static void setId(Object target, Long id) throws Exception {
         Field idField = target.getClass().getDeclaredField("id");
         idField.setAccessible(true);

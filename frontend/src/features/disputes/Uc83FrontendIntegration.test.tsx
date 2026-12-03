@@ -170,7 +170,7 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
     });
 
     render(<Uc83SettlementConfirmPanel orderId={303} />);
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra lệnh hoàn tiền UC83/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra lệnh hoàn tiền/i }));
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Xác nhận hoàn tiền/i })).toBeTruthy();
@@ -181,5 +181,31 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
       expect(returnCaseApi.confirmSettlementOperation).toHaveBeenCalledWith('11111111-1111-1111-1111-111111111111');
       expect(screen.getByText(/30\.000 xu/i)).toBeTruthy();
     });
+  });
+
+  it('UC28 inspection UX: shows guide, risk warning when skipping video, persisted badge, and non-returnable notice', async () => {
+    vi.mocked(returnCaseApi.getActiveReturnCase).mockResolvedValue(null);
+
+    render(
+      <Uc83BuyerOrderPanel
+        orderId={404}
+        orderStatus="DELIVERED"
+        onUpdated={vi.fn()}
+        receivedAt="2026-12-02T12:00:00Z"
+        inspectionVideoOption="VIDEO_RECORDED"
+        returnAllowed={false}
+      />,
+    );
+
+    expect(screen.getByTestId('uc28-inspection-guide')).toBeTruthy();
+    expect(screen.getByText(/không tự tải video lên hệ thống/i)).toBeTruthy();
+    expect(screen.getByTestId('uc28-non-returnable-note')).toBeTruthy();
+    expect(screen.getByTestId('uc28-recorded-status')).toHaveTextContent('Đã ghi nhận nhận hàng cho đơn #404');
+    expect(screen.queryByTestId('uc28-skip-warning')).toBeNull();
+
+    // Selecting SKIPPED_AFTER_WARNING displays explicit UC28 risk warning
+    fireEvent.click(screen.getByLabelText(/Bỏ qua cảnh báo/i));
+    expect(screen.getByTestId('uc28-skip-warning')).toBeTruthy();
+    expect(screen.getByTestId('uc28-skip-warning')).toHaveTextContent('Cảnh báo rủi ro thiếu bằng chứng');
   });
 });

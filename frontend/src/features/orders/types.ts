@@ -59,6 +59,10 @@ export interface OrderDetail {
   carrier?: string | null;
   shippedAt?: string | null;
   deliveredAt?: string | null;
+  pointsDiscountAmount?: number;
+  receivedAt?: string | null;
+  inspectionVideoOption?: 'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING' | null;
+  returnAllowed?: boolean | null;
 }
 
 export interface OrderActionResponse {

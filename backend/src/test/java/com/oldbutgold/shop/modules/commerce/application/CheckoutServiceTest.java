@@ -1148,6 +1148,23 @@ class CheckoutServiceTest {
         verify(catalogCommerceFacade, never()).getProductForCheckoutLock(anyLong());
     }
 
+    @Test
+    @DisplayName("TASK-0132 / UC22 Q1=100%: capPoApproved is Spring @Value-bindable while defaulting fail-closed outside Spring")
+    void capPoApproved_isValueBindableForRuntimePoApprovalWhileDefaultingFalse() throws Exception {
+        Field checkoutGate = CheckoutService.class.getDeclaredField("capPoApproved");
+        org.springframework.beans.factory.annotation.Value checkoutVal =
+                checkoutGate.getAnnotation(org.springframework.beans.factory.annotation.Value.class);
+        assertThat(checkoutVal).isNotNull();
+        assertThat(checkoutVal.value()).isEqualTo("${app.reward.cap-po-approved:false}");
+        assertThat(checkoutService.isCapPoApproved()).isFalse();
+
+        Field groupGate = GroupCheckoutService.class.getDeclaredField("capPoApproved");
+        org.springframework.beans.factory.annotation.Value groupVal =
+                groupGate.getAnnotation(org.springframework.beans.factory.annotation.Value.class);
+        assertThat(groupVal).isNotNull();
+        assertThat(groupVal.value()).isEqualTo("${app.reward.cap-po-approved:false}");
+    }
+
     private static void setField(Object target, String fieldName, Object value) throws Exception {
         Field field = target.getClass().getDeclaredField(fieldName);
         field.setAccessible(true);

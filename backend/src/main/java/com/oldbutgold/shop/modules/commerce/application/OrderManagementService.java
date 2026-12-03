@@ -1,6 +1,7 @@
 package com.oldbutgold.shop.modules.commerce.application;
 
 import com.oldbutgold.shop.modules.catalog.application.CatalogCommerceFacade;
+import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.FirstPurchaseRewardRepository;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderEntity;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderItemEntity;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderItemRepository;
@@ -72,6 +73,13 @@ public class OrderManagementService {
 
     @Autowired(required = false)
     private ObjectProvider<OrderManagementService> selfProvider;
+
+    @Autowired(required = false)
+    private FirstPurchaseRewardRepository firstPurchaseRewardRepository;
+
+    void setFirstPurchaseRewardRepository(FirstPurchaseRewardRepository firstPurchaseRewardRepository) {
+        this.firstPurchaseRewardRepository = firstPurchaseRewardRepository;
+    }
 
     @Autowired
     public OrderManagementService(
@@ -483,6 +491,11 @@ public class OrderManagementService {
         payment.markReleased(now);
         paymentRepository.save(payment);
 
+        if (entityManager != null) {
+            entityManager.flush();
+        }
+        grantFirstPurchaseRewardIfEligible(order.getBuyerId(), orderId);
+
         log.info("Đơn hàng #{} đã được Buyer #{} xác nhận COMPLETED. Escrow Payment #{} giải ngân thành công (RELEASED).",
                 orderId, buyerId, payment.getId());
 
@@ -860,6 +873,11 @@ public class OrderManagementService {
         order.markCompleted(now);
         orderRepository.save(order);
 
+        if (entityManager != null) {
+            entityManager.flush();
+        }
+        grantFirstPurchaseRewardIfEligible(order.getBuyerId(), orderId);
+
         log.info("Đơn hàng LEGACY_V14 #{} đã được giải ngân thành công (Payment #{} RELEASED, Order COMPLETED).",
                 orderId, payment.getId());
 
@@ -1050,6 +1068,7 @@ public class OrderManagementService {
         if (entityManager != null) {
             entityManager.flush();
         }
+        grantFirstPurchaseRewardIfEligible(order.getBuyerId(), orderId);
 
         log.info("Đơn hàng UC83 #{} đã được giải ngân thành công với {} operations, tổng tiền: {}.",
                 orderId, operationsList.size(), totalDisbursed);
@@ -1355,7 +1374,42 @@ public class OrderManagementService {
                 shipment != null ? shipment.getTrackingNumber() : null,
                 shipment != null ? shipment.getCarrier() : null,
                 shipment != null ? shipment.getShippedAt() : null,
-                shipment != null ? shipment.getDeliveredAt() : null
+                shipment != null ? shipment.getDeliveredAt() : null,
+                order.getTotalPointsDiscountAmount(),
+                order.getReceivedAt(),
+                queryInspectionVideoOption(order.getId(), order.getReceivedAt()),
+                order.getReturnAllowed()
         );
+    }
+
+    private void grantFirstPurchaseRewardIfEligible(Long buyerId, Long orderId) {
+        if (firstPurchaseRewardRepository == null || buyerId == null || orderId == null) {
+            return;
+        }
+        firstPurchaseRewardRepository.grantIfEligible(buyerId, orderId);
+    }
+
+    private String queryInspectionVideoOption(Long orderId, Instant receivedAt) {
+        if (orderId == null || receivedAt == null || jdbcTemplate == null) {
+            return null;
+        }
+        Boolean isPg = jdbcTemplate.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>) con -> {
+            if (con == null || con.getMetaData() == null) {
+                return false;
+            }
+            String product = con.getMetaData().getDatabaseProductName();
+            return product != null && product.toLowerCase(java.util.Locale.ROOT).contains("postgresql");
+        });
+        if (!Boolean.TRUE.equals(isPg)) {
+            return null;
+        }
+        List<String> options = jdbcTemplate.queryForList("""
+                SELECT metadata->>'videoOption'
+                FROM og_compat.order_events
+                WHERE order_id = ? AND event_type = 'RECEIPT_CONFIRMED'
+                ORDER BY occurred_at DESC
+                LIMIT 1
+                """, String.class, orderId);
+        return options.isEmpty() ? null : options.getFirst();
     }
 }
