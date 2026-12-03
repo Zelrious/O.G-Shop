@@ -119,7 +119,11 @@ class FulfillmentPostgresTest {
                 String inClause = String.join(",", Collections.nCopies(createdOrderIds.size(), "?"));
                 jdbcTemplate.update("DELETE FROM shipments WHERE order_id IN (" + inClause + ")", createdOrderIds.toArray());
                 jdbcTemplate.update("DELETE FROM og_compat.payments WHERE order_id IN (" + inClause + ")", createdOrderIds.toArray());
-                jdbcTemplate.update("DELETE FROM orders WHERE order_id IN (" + inClause + ")", createdOrderIds.toArray());
+                jdbcTemplate.update(
+                        "DELETE FROM orders o WHERE o.order_id IN (" + inClause + ") " +
+                                "AND NOT EXISTS (SELECT 1 FROM og_compat.reward_ledger rl WHERE rl.order_id = o.order_id)",
+                        createdOrderIds.toArray()
+                );
             }
             jdbcTemplate.update("DELETE FROM ghn_webhook_events WHERE order_code LIKE 'OG-PG-%'");
         } finally {
