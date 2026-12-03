@@ -275,32 +275,56 @@ public class ChatRepository {
 
         return encode(items);
     }
+    private volatile boolean reportsTableReady;
+
     private void ensureReportsTableExists() {
-        try {
-            jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS public.chat_moderation_reports (
-                  report_id BIGSERIAL PRIMARY KEY,
-                  conversation_id BIGINT NOT NULL,
-                  offender_id BIGINT NOT NULL,
-                  reporter_id BIGINT NULL,
-                  flagged_message_id BIGINT NULL,
-                  violation_type VARCHAR(64) NOT NULL,
-                  severity_level VARCHAR(32) NOT NULL DEFAULT 'MEDIUM',
-                  status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
-                  flagged_content TEXT NOT NULL,
-                  context_snippet TEXT NOT NULL,
-                  decision_action VARCHAR(64) NULL,
-                  reputation_penalty INT NOT NULL DEFAULT 0,
-                  decision_note TEXT NULL,
-                  resolved_by BIGINT NULL,
-                  resolved_at TIMESTAMP WITH TIME ZONE NULL,
-                  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-                """);
-        } catch (Exception ignored) {}
-        try {
-            jdbc.execute("ALTER TABLE public.chat_moderation_reports ADD COLUMN IF NOT EXISTS flagged_message_id BIGINT NULL");
-        } catch (Exception ignored) {}
+        if (reportsTableReady) {
+            return;
+        }
+        synchronized (this) {
+            if (reportsTableReady) {
+                return;
+            }
+            try {
+                Integer colCount = jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'chat_moderation_reports'
+                      AND column_name = 'flagged_message_id'
+                    """, Integer.class);
+                if (colCount != null && colCount > 0) {
+                    reportsTableReady = true;
+                    return;
+                }
+            } catch (Exception ignored) {}
+            try {
+                jdbc.execute("""
+                    CREATE TABLE IF NOT EXISTS public.chat_moderation_reports (
+                      report_id BIGSERIAL PRIMARY KEY,
+                      conversation_id BIGINT NOT NULL,
+                      offender_id BIGINT NOT NULL,
+                      reporter_id BIGINT NULL,
+                      flagged_message_id BIGINT NULL,
+                      violation_type VARCHAR(64) NOT NULL,
+                      severity_level VARCHAR(32) NOT NULL DEFAULT 'MEDIUM',
+                      status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+                      flagged_content TEXT NOT NULL,
+                      context_snippet TEXT NOT NULL,
+                      decision_action VARCHAR(64) NULL,
+                      reputation_penalty INT NOT NULL DEFAULT 0,
+                      decision_note TEXT NULL,
+                      resolved_by BIGINT NULL,
+                      resolved_at TIMESTAMP WITH TIME ZONE NULL,
+                      created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """);
+            } catch (Exception ignored) {}
+            try {
+                jdbc.execute("ALTER TABLE public.chat_moderation_reports ADD COLUMN IF NOT EXISTS flagged_message_id BIGINT NULL");
+            } catch (Exception ignored) {}
+            reportsTableReady = true;
+        }
     }
     public Map<String,Object> decode(String value){try{return value==null?Map.of():json.readValue(value,new TypeReference<>(){});}catch(Exception e){throw new IllegalStateException("Cannot decode chat metadata",e);}}
     public String encode(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException("Cannot encode chat metadata",e);}}
