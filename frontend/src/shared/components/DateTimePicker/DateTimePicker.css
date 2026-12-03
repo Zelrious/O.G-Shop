@@ -1,0 +1,389 @@
+/* ==========================================================================
+   O.G Shop Shared DateTimePicker — Vietnamese Calendar & 24h Time Selector
+   Matches Select popover styling and Light/Dark semantic tokens.
+   ========================================================================== */
+
+.og-dtp {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  font-size: 0.85rem;
+}
+
+.og-dtp__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--og-color-text-secondary);
+  line-height: 1.25;
+}
+
+.og-dtp__req {
+  color: var(--og-color-danger);
+  margin-left: 2px;
+}
+
+.og-dtp__trigger {
+  width: 100%;
+  min-height: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--og-color-input-border);
+  border-radius: 8px;
+  background: var(--og-color-input-bg);
+  color: var(--og-color-text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.og-dtp--sm .og-dtp__trigger {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 9px;
+  font-size: 0.8125rem;
+}
+
+.og-dtp__trigger:hover:not(:disabled) {
+  border-color: var(--og-color-border-focus);
+  background: var(--og-color-surface-hover);
+}
+
+.og-dtp__trigger[aria-expanded="true"],
+.og-dtp__trigger:focus-visible {
+  outline: none;
+  border-color: var(--og-color-border-focus);
+  box-shadow: var(--og-focus-ring);
+}
+
+.og-dtp__trigger[aria-invalid="true"] {
+  border-color: var(--og-color-danger);
+}
+
+.og-dtp__trigger:disabled {
+  background: var(--og-color-disabled-bg);
+  color: var(--og-color-disabled-text);
+  cursor: not-allowed;
+}
+
+.og-dtp__display {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+
+.og-dtp__display.is-placeholder {
+  color: var(--og-color-text-muted);
+  font-weight: 400;
+}
+
+.og-dtp__icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--og-color-text-muted);
+  flex-shrink: 0;
+}
+
+.og-dtp__error {
+  font-size: 0.76rem;
+  color: var(--og-color-danger);
+}
+
+/* Floating Popover */
+.og-dtp__popover {
+  position: fixed;
+  z-index: 1450;
+  background: var(--og-color-popover);
+  color: var(--og-color-text-primary);
+  border: 1px solid var(--og-color-border-strong);
+  border-radius: 12px;
+  box-shadow: var(--og-shadow-lg);
+  font-family: var(--og-font-sans);
+  overflow: hidden;
+  animation: og-select-open 150ms ease-out;
+}
+
+.og-dtp__body {
+  display: flex;
+  align-items: stretch;
+}
+
+/* Calendar Pane */
+.og-dtp__calendar {
+  width: 248px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.og-dtp__cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.og-dtp__month-label {
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+  text-transform: capitalize;
+}
+
+.og-dtp__nav-btn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--og-color-text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.og-dtp__nav-btn:hover:not(:disabled) {
+  background: var(--og-color-surface-subtle);
+  color: var(--og-color-text-primary);
+}
+
+.og-dtp__nav-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.og-dtp__weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+
+.og-dtp__weekday {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--og-color-text-muted);
+  padding: 3px 0;
+}
+
+.og-dtp__days {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.og-dtp__day {
+  width: 30px;
+  height: 30px;
+  margin: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--og-color-text-primary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.og-dtp__day.is-outside {
+  color: var(--og-color-text-muted);
+  opacity: 0.45;
+}
+
+.og-dtp__day.is-today:not(.is-selected) {
+  border-color: var(--og-color-border-focus);
+  color: var(--og-color-primary);
+  font-weight: 700;
+}
+
+.og-dtp__day:hover:not(:disabled):not(.is-selected) {
+  background: var(--og-color-surface-subtle);
+}
+
+.og-dtp__day.is-selected {
+  background: var(--og-color-primary-fill);
+  color: var(--og-color-text-inverse);
+  font-weight: 700;
+}
+
+.og-dtp__day:disabled {
+  color: var(--og-color-disabled-text);
+  opacity: 0.28;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.og-dtp__day:focus-visible {
+  outline: 2px solid var(--og-color-border-focus);
+  outline-offset: 1px;
+}
+
+/* 24h Time Pane */
+.og-dtp__time {
+  width: 126px;
+  border-left: 1px solid var(--og-color-border);
+  padding: 12px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.og-dtp__time-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  text-align: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--og-color-text-muted);
+}
+
+.og-dtp__time-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  height: 196px;
+}
+
+.og-dtp__time-col {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-right: 2px;
+  scrollbar-width: thin;
+}
+
+.og-dtp__time-opt {
+  height: 28px;
+  flex-shrink: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--og-color-text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.og-dtp__time-opt:hover:not(:disabled):not(.is-selected) {
+  background: var(--og-color-surface-subtle);
+  color: var(--og-color-text-primary);
+}
+
+.og-dtp__time-opt.is-selected {
+  background: var(--og-color-primary-light);
+  color: var(--og-color-primary);
+  font-weight: 700;
+}
+
+.og-dtp__time-opt:disabled {
+  opacity: 0.28;
+  cursor: not-allowed;
+}
+
+/* Footer */
+.og-dtp__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--og-color-border);
+  background: var(--og-color-bg-subtle);
+}
+
+.og-dtp__footer-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.og-dtp__footer-link {
+  border: 0;
+  background: transparent;
+  color: var(--og-color-primary);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.og-dtp__footer-link:hover:not(:disabled) {
+  background: var(--og-color-primary-light);
+}
+
+.og-dtp__footer-link:disabled {
+  color: var(--og-color-disabled-text);
+  cursor: not-allowed;
+}
+
+.og-dtp__footer-link--muted {
+  color: var(--og-color-text-secondary);
+}
+
+.og-dtp__footer-done {
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: var(--og-color-primary-fill);
+  color: var(--og-color-text-inverse);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.og-dtp__footer-done:hover {
+  background: var(--og-color-primary-fill-hover);
+}
+
+@media (max-width: 440px) {
+  .og-dtp__body {
+    flex-direction: column;
+  }
+
+  .og-dtp__calendar {
+    width: 100%;
+  }
+
+  .og-dtp__time {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid var(--og-color-border);
+  }
+
+  .og-dtp__time-cols {
+    height: 120px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .og-dtp__popover {
+    animation: none;
+  }
+}

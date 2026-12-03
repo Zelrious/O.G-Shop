@@ -1,0 +1,558 @@
+/* ==========================================================================
+   Seller KPI Rewards Page — Unified Light & Dark Mode Styles
+   Inherits semantic tokens from ui-theme.css & ui-system.css.
+   ========================================================================== */
+
+.og-kpi-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+/* Summary Strip */
+.og-kpi-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.og-kpi-stat-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 92px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+}
+
+.og-kpi-stat-card__label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--og-color-text-secondary);
+}
+
+.og-kpi-stat-card__value {
+  font-size: clamp(1.2rem, 1.7vw, 1.45rem);
+  font-weight: 800;
+  line-height: 1.15;
+  color: var(--og-color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-kpi-stat-card__value--warning {
+  color: var(--og-color-warning);
+}
+
+.og-kpi-stat-card__value--success {
+  color: var(--og-color-primary);
+}
+
+.og-kpi-stat-card__sub {
+  font-size: 0.76rem;
+  color: var(--og-color-text-muted);
+}
+
+/* Surface Panels */
+.og-kpi-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+  min-width: 0;
+}
+
+.og-kpi-panel__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.og-kpi-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+/* Rule Criteria Strip */
+.og-kpi-rules-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--og-color-surface-subtle);
+  border: 1px solid var(--og-color-border);
+  font-size: 0.78rem;
+  color: var(--og-color-text-secondary);
+}
+
+.og-kpi-rules-strip__tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  color: var(--og-color-text-primary);
+  font-weight: 600;
+  font-size: 0.75rem;
+}
+
+/* Aligned Form & Filter Controls (eliminates .og-form-group margin stair-stepping) */
+.og-kpi-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.og-kpi-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+}
+
+.og-kpi-filter-bar__fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.og-kpi-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.og-kpi-field--grow {
+  flex: 1 1 190px;
+  max-width: 260px;
+}
+
+.og-kpi-field--cycle {
+  width: 190px;
+}
+
+.og-kpi-field--seller {
+  width: 155px;
+}
+
+.og-kpi-field--status {
+  min-width: 210px;
+}
+
+.og-kpi-field__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--og-color-text-secondary);
+  line-height: 1.2;
+}
+
+.og-kpi-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--og-color-input-border);
+  background: var(--og-color-input-bg);
+  color: var(--og-color-text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  box-sizing: border-box;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.og-kpi-input::placeholder {
+  color: var(--og-color-text-muted);
+  opacity: 0.9;
+}
+
+.og-kpi-input:hover:not(:disabled) {
+  border-color: var(--og-color-border-strong);
+}
+
+.og-kpi-input:focus {
+  outline: none;
+  border-color: var(--og-color-border-focus);
+  box-shadow: var(--og-focus-ring);
+}
+
+.og-kpi-input:disabled {
+  background: var(--og-color-disabled-bg);
+  color: var(--og-color-disabled-text);
+  cursor: not-allowed;
+}
+
+.og-kpi-field--status .og-select__trigger {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--og-color-input-bg);
+  border-color: var(--og-color-input-border);
+}
+
+.og-kpi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.og-kpi-actions .og-button {
+  min-height: 36px;
+}
+
+.og-kpi-clear-btn {
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--og-color-primary);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.og-kpi-clear-btn:hover {
+  background: var(--og-color-primary-light);
+}
+
+/* Evaluation Result Card */
+.og-kpi-eval-result {
+  padding: 16px;
+  border-radius: 10px;
+  background: var(--og-color-bg-subtle);
+  border: 1px solid var(--og-color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.og-kpi-eval-result__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.og-kpi-eval-result__title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+.og-kpi-eval-result__reward {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.og-kpi-eval-result__coins {
+  font-weight: 700;
+  color: var(--og-color-primary);
+}
+
+.og-kpi-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.og-kpi-metric-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  font-size: 0.82rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.og-kpi-metric-item--passed {
+  border-color: var(--og-color-success-border);
+}
+
+.og-kpi-metric-item--failed {
+  border-color: var(--og-color-danger-border);
+}
+
+.og-kpi-metric-item__title {
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.og-kpi-metric-item__icon--pass {
+  color: var(--og-color-success);
+}
+
+.og-kpi-metric-item__icon--fail {
+  color: var(--og-color-danger);
+}
+
+.og-kpi-metric-item__detail {
+  color: var(--og-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-kpi-metric-item__reason {
+  color: var(--og-color-danger);
+  font-size: 0.76rem;
+}
+
+/* Queue Table */
+.og-kpi-table-card {
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+  overflow: hidden;
+}
+
+.og-kpi-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  transition: opacity 160ms ease;
+}
+
+.og-kpi-table-wrap.is-refreshing {
+  opacity: 0.68;
+}
+
+.og-kpi-table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.86rem;
+}
+
+.og-kpi-table th {
+  padding: 12px 14px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--og-color-text-muted);
+  background: var(--og-color-bg-subtle);
+  border-bottom: 1px solid var(--og-color-border);
+  white-space: nowrap;
+}
+
+.og-kpi-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--og-color-border);
+  color: var(--og-color-text-primary);
+  vertical-align: middle;
+}
+
+.og-kpi-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.og-kpi-table tbody tr:hover {
+  background: var(--og-color-surface-hover);
+}
+
+.og-kpi-table .is-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.og-kpi-table__seller {
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+.og-kpi-table__meta {
+  font-size: 0.75rem;
+  color: var(--og-color-text-muted);
+  margin-top: 2px;
+}
+
+.og-kpi-table__reward {
+  font-weight: 700;
+  color: var(--og-color-primary);
+}
+
+.og-kpi-table__empty {
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--og-color-text-secondary);
+}
+
+.og-kpi-table__actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Modal & Clawback Form */
+.og-kpi-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  padding: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(0 0 0 / 56%);
+  backdrop-filter: blur(3px);
+}
+
+.og-kpi-modal {
+  width: 100%;
+  max-width: 660px;
+  max-height: 85vh;
+  overflow-y: auto;
+  padding: 22px 24px;
+  border-radius: 14px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border-strong);
+  box-shadow: var(--og-shadow-lg);
+  color: var(--og-color-text-primary);
+}
+
+.og-kpi-modal__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.og-kpi-modal__title {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+.og-kpi-modal__close {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--og-color-text-muted);
+  cursor: pointer;
+}
+
+.og-kpi-modal__close:hover {
+  background: var(--og-color-surface-subtle);
+  color: var(--og-color-text-primary);
+}
+
+.og-kpi-grant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.og-kpi-grant-row {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--og-color-bg-subtle);
+  border: 1px solid var(--og-color-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 0.84rem;
+}
+
+.og-kpi-grant-row__title {
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-kpi-grant-row__meta {
+  color: var(--og-color-text-secondary);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.og-kpi-grant-row__note {
+  color: var(--og-color-text-muted);
+  font-size: 0.78rem;
+  margin-top: 3px;
+}
+
+.og-kpi-clawback-form {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--og-color-danger-border);
+  background: var(--og-color-danger-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.og-kpi-clawback-form__title {
+  font-weight: 700;
+  color: var(--og-color-danger);
+}
+
+.og-kpi-modal__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
+@media (max-width: 900px) {
+  .og-kpi-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .og-kpi-field--cycle,
+  .og-kpi-field--seller,
+  .og-kpi-field--status,
+  .og-kpi-field--grow {
+    width: 100%;
+    max-width: none;
+    flex: 1 1 100%;
+  }
+}

@@ -1,52 +1,59 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Card, ConfirmDialog, Input } from '../../shared/components';
+import {
+  Alert,
+  Badge,
+  Button,
+  ConfirmDialog,
+  DateTimePicker,
+  InfoTooltip,
+  LoadingSkeleton,
+  PageHeader,
+} from '../../shared/components';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import { formatVnd } from '../../shared/utils/currency';
 import { adminFeesApi, SystemFeesOverview } from '../../features/management/adminFeesApi';
+import './admin-system-fees.css';
 
 function formatDateTime(value: string | null | undefined): string {
   if (!value) return 'Vô thời hạn';
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('vi-VN');
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 }
 
 function defaultFutureDateTimeLocal(): string {
   const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
-  return `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T${pad(tomorrow.getHours())}:${pad(tomorrow.getMinutes())}`;
+  return `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T00:00`;
 }
 
 export const AdminSystemFeesPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'LISTING' | 'TRANSACTION'>('LISTING');
   const [overview, setOverview] = useState<SystemFeesOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
 
-  // Listing Fee Policy form (UC72)
+  // Listing Fee Policy form
   const [listingCode, setListingCode] = useState('');
   const [thresholdAmount, setThresholdAmount] = useState('100000');
   const [fixedBelow, setFixedBelow] = useState('10000');
   const [ratePercent, setRatePercent] = useState('10');
   const [effectiveFromLocal, setEffectiveFromLocal] = useState(defaultFutureDateTimeLocal);
+  const [effectiveDateError, setEffectiveDateError] = useState<string | null>(null);
   const [confirmListingOpen, setConfirmListingOpen] = useState(false);
   const [isSavingListing, setIsSavingListing] = useState(false);
 
-  // UC72 simulator (BR-UC72-01 & BR-UC72-02 incremental top-up)
+  // Listing Fee & Top-up Simulator
   const [simUnitPrice, setSimUnitPrice] = useState(80000);
   const [simQuantity, setSimQuantity] = useState(5);
   const [simAlreadyPaid, setSimAlreadyPaid] = useState(0);
-
-  // Transaction Fee Policy form (system_fee_policies)
-  const [txCode, setTxCode] = useState('');
-  const [txName, setTxName] = useState('');
-  const [buyerFeePercent, setBuyerFeePercent] = useState('0');
-  const [buyerFixedFee, setBuyerFixedFee] = useState('0');
-  const [sellerFeePercent, setSellerFeePercent] = useState('2.5');
-  const [sellerFixedFee, setSellerFixedFee] = useState('0');
-  const [confirmTxOpen, setConfirmTxOpen] = useState(false);
-  const [isSavingTx, setIsSavingTx] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
@@ -59,12 +66,6 @@ export const AdminSystemFeesPage: React.FC = () => {
         setFixedBelow(String(data.activeListingPolicy.fixedBelow));
         setRatePercent(String(Number((data.activeListingPolicy.rateAtOrAbove * 100).toFixed(4))));
       }
-      if (data.activeTransactionPolicy) {
-        setBuyerFeePercent(String(Number((data.activeTransactionPolicy.buyerFeeRate * 100).toFixed(4))));
-        setBuyerFixedFee(String(data.activeTransactionPolicy.buyerFixedFee));
-        setSellerFeePercent(String(Number((data.activeTransactionPolicy.sellerFeeRate * 100).toFixed(4))));
-        setSellerFixedFee(String(data.activeTransactionPolicy.sellerFixedFee));
-      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Không thể tải cấu hình biểu phí hệ thống.');
     } finally {
@@ -75,6 +76,25 @@ export const AdminSystemFeesPage: React.FC = () => {
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
+
+  const handleSubmitListingForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFeedback(null);
+    setEffectiveDateError(null);
+
+    if (!listingCode.trim()) {
+      setFeedback({ type: 'danger', message: 'Vui lòng nhập mã phiên bản biểu phí (VD: LISTING_V2_2027).' });
+      return;
+    }
+
+    const parsedEffective = new Date(effectiveFromLocal);
+    if (!effectiveFromLocal || Number.isNaN(parsedEffective.getTime()) || parsedEffective.getTime() <= Date.now()) {
+      setEffectiveDateError('Thời điểm bắt đầu hiệu lực phải nằm trong tương lai.');
+      return;
+    }
+
+    setConfirmListingOpen(true);
+  };
 
   const handleConfirmCreateListingPolicy = async () => {
     if (isSavingListing) return;
@@ -91,7 +111,7 @@ export const AdminSystemFeesPage: React.FC = () => {
       });
       setFeedback({
         type: 'success',
-        message: `Đã ban hành biểu phí đăng tin ${created.policyCode} (hiệu lực từ ${formatDateTime(created.effectiveFrom)}), ghi nhật ký UC77 và gửi thông báo xác nhận UC50.`,
+        message: `Đã ban hành biểu phí đăng tin ${created.policyCode} (hiệu lực từ ${formatDateTime(created.effectiveFrom)}). Hệ thống đã lưu lịch sử và gửi thông báo xác nhận.`,
       });
       setListingCode('');
       setConfirmListingOpen(false);
@@ -107,39 +127,7 @@ export const AdminSystemFeesPage: React.FC = () => {
     }
   };
 
-  const handleConfirmCreateTxPolicy = async () => {
-    if (isSavingTx) return;
-    setIsSavingTx(true);
-    setFeedback(null);
-    try {
-      const created = await adminFeesApi.createTransactionFeePolicy({
-        policyCode: txCode.trim(),
-        policyName: txName.trim(),
-        buyerFeeRate: Number(buyerFeePercent) / 100,
-        buyerFixedFee: Number(buyerFixedFee),
-        sellerFeeRate: Number(sellerFeePercent) / 100,
-        sellerFixedFee: Number(sellerFixedFee),
-      });
-      setFeedback({
-        type: 'success',
-        message: `Đã kích hoạt biểu phí giao dịch ${created.policyCode} (v${created.version}), ghi nhật ký UC77 và gửi thông báo xác nhận UC50.`,
-      });
-      setTxCode('');
-      setTxName('');
-      setConfirmTxOpen(false);
-      await loadOverview();
-    } catch (err: unknown) {
-      setFeedback({
-        type: 'danger',
-        message: err instanceof Error ? err.message : 'Ban hành biểu phí giao dịch thất bại.',
-      });
-      setConfirmTxOpen(false);
-    } finally {
-      setIsSavingTx(false);
-    }
-  };
-
-  // Simulator calculation based on active listing fee policy (or current inputs)
+  // Simulator calculation
   const simThreshold = Number(thresholdAmount) || 100000;
   const simFixed = Number(fixedBelow) || 0;
   const simRate = (Number(ratePercent) || 0) / 100;
@@ -148,389 +136,324 @@ export const AdminSystemFeesPage: React.FC = () => {
   const simAmountDue = Math.max(0, simComputedFee - Math.max(0, simAlreadyPaid));
 
   const listingPolicies = overview?.listingPolicies ?? [];
-  const txPolicies = overview?.transactionPolicies ?? [];
+  const activePolicy = overview?.activeListingPolicy ?? null;
+  const scheduledCount = listingPolicies.filter((p) => p.phase === 'SCHEDULED').length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', margin: '0 0 6px', color: 'var(--og-color-text-primary)', fontWeight: 800 }}>
-            Quản lý biểu phí hệ thống (UC72 & UC50)
-          </h1>
-          <p style={{ margin: 0, color: 'var(--og-color-text-secondary)', fontSize: '0.92rem' }}>
-            Quản lý phiên bản biểu phí đăng tin và biểu phí giao dịch đơn hàng. Hệ thống bảo toàn 100% lịch sử và không sửa hồi tố phí của tin/đơn cũ.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={loading}>
-          <ConsoleIcons.Refresh size={15} />
-          <span style={{ marginLeft: '6px' }}>{loading ? 'Đang tải...' : 'Làm mới'}</span>
-        </Button>
-      </div>
+    <div className="og-fees-page">
+      <PageHeader
+        title="Quản lý phí hệ thống"
+        description="Quản lý các phiên bản biểu phí đăng tin theo ngày hiệu lực. Toàn bộ lịch sử phí đã áp dụng luôn được bảo toàn."
+        actions={
+          <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={loading}>
+            <ConsoleIcons.Refresh size={14} />
+            <span>{loading && !overview ? 'Đang tải...' : 'Làm mới'}</span>
+          </Button>
+        }
+      />
 
       {feedback && <Alert type={feedback.type}>{feedback.message}</Alert>}
       {error && <Alert type="danger">{error}</Alert>}
 
-      {/* Tabs */}
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid var(--og-color-border)', paddingBottom: '10px' }}>
-        <Button
-          variant={activeTab === 'LISTING' ? 'primary' : 'outline'}
-          size="sm"
-          onClick={() => setActiveTab('LISTING')}
-        >
-          Biểu phí đăng tin (UC72)
-        </Button>
-        <Button
-          variant={activeTab === 'TRANSACTION' ? 'primary' : 'outline'}
-          size="sm"
-          onClick={() => setActiveTab('TRANSACTION')}
-        >
-          Biểu phí giao dịch đơn hàng
-        </Button>
-      </div>
+      {/* Active Policy Summary Strip */}
+      <section className="og-fees-summary" aria-label="Tóm tắt biểu phí hiện hành">
+        <article className="og-fees-stat">
+          <span className="og-fees-stat__label">Biểu phí đang áp dụng</span>
+          {loading && !overview ? (
+            <LoadingSkeleton type="text" height={22} width="60%" />
+          ) : activePolicy ? (
+            <>
+              <div className="og-fees-stat__val">
+                <span>{activePolicy.policyCode}</span>
+                <Badge variant="success">Đang áp dụng</Badge>
+              </div>
+              <span className="og-fees-stat__sub">Từ {formatDateTime(activePolicy.effectiveFrom)}</span>
+            </>
+          ) : (
+            <span className="og-fees-stat__sub">Chưa thiết lập</span>
+          )}
+        </article>
 
-      {activeTab === 'LISTING' ? (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '20px', alignItems: 'start' }}>
-          {/* Left: Form + History */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-            <Card title="Ban hành phiên bản biểu phí đăng tin kế tiếp (BR-UC72-03)">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!listingCode.trim()) {
-                    setFeedback({ type: 'danger', message: 'Vui lòng nhập mã biểu phí đăng tin (VD: LISTING_V2_2027).' });
-                    return;
-                  }
-                  setConfirmListingOpen(true);
-                }}
-                style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
-              >
-                <div>
-                  <label htmlFor="listing-policy-code" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Mã phiên bản biểu phí *
-                  </label>
-                  <Input
-                    id="listing-policy-code"
-                    value={listingCode}
-                    onChange={(e) => setListingCode(e.target.value)}
-                    required
-                    placeholder="VD: LISTING_V2_2027"
-                  />
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div>
-                    <label htmlFor="listing-threshold" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                      Ngưỡng tổng giá niêm yết (VNĐ) *
-                    </label>
-                    <Input
-                      id="listing-threshold"
-                      type="number"
-                      min={1}
-                      value={thresholdAmount}
-                      onChange={(e) => setThresholdAmount(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="listing-fixed-below" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                      Phí cố định dưới ngưỡng (VNĐ) *
-                    </label>
-                    <Input
-                      id="listing-fixed-below"
-                      type="number"
-                      min={0}
-                      value={fixedBelow}
-                      onChange={(e) => setFixedBelow(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                  <div>
-                    <label htmlFor="listing-rate-pct" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                      Tỷ lệ phí từ ngưỡng trở lên (%) *
-                    </label>
-                    <Input
-                      id="listing-rate-pct"
-                      type="number"
-                      step="0.1"
-                      min={0}
-                      max={100}
-                      value={ratePercent}
-                      onChange={(e) => setRatePercent(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="listing-effective-from" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                      Ngày giờ bắt đầu hiệu lực (tương lai) *
-                    </label>
-                    <Input
-                      id="listing-effective-from"
-                      type="datetime-local"
-                      value={effectiveFromLocal}
-                      onChange={(e) => setEffectiveFromLocal(e.target.value)}
-                      required
-                    />
-                  </div>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <Button variant="primary" size="md" type="submit">
-                    Lên lịch phiên bản biểu phí mới
-                  </Button>
-                </div>
-              </form>
-            </Card>
+        <article className="og-fees-stat">
+          <span className="og-fees-stat__label">Cơ cấu mức phí hiện tại</span>
+          {loading && !overview ? (
+            <LoadingSkeleton type="text" height={22} width="75%" />
+          ) : activePolicy ? (
+            <>
+              <div className="og-fees-stat__val">
+                {formatVnd(activePolicy.fixedBelow)} / {Number((activePolicy.rateAtOrAbove * 100).toFixed(2))}%
+              </div>
+              <span className="og-fees-stat__sub">
+                Dưới {formatVnd(activePolicy.thresholdAmount)} thu cố định · Từ ngưỡng tính theo %
+              </span>
+            </>
+          ) : (
+            <span className="og-fees-stat__sub">—</span>
+          )}
+        </article>
 
-            <Card title="Lịch sử các phiên bản biểu phí đăng tin">
-              {loading && !overview ? (
-                <div style={{ color: 'var(--og-color-text-secondary)' }}>Đang tải biểu phí...</div>
-              ) : listingPolicies.length === 0 ? (
-                <div style={{ color: 'var(--og-color-text-secondary)' }}>Chưa có phiên bản biểu phí đăng tin nào.</div>
-              ) : (
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem', textAlign: 'left' }}>
-                    <thead>
-                      <tr style={{ borderBottom: '1px solid var(--og-color-border)', color: 'var(--og-color-text-secondary)' }}>
-                        <th style={{ padding: '10px 8px' }}>Mã chính sách</th>
-                        <th style={{ padding: '10px 8px' }}>Ngưỡng / Dưới ngưỡng / Từ ngưỡng</th>
-                        <th style={{ padding: '10px 8px' }}>Hiệu lực</th>
-                        <th style={{ padding: '10px 8px' }}>Trạng thái</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {listingPolicies.map((p) => (
-                        <tr key={p.policyId} style={{ borderBottom: '1px solid var(--og-color-surface-subtle)' }}>
-                          <td style={{ padding: '10px 8px', fontWeight: 700 }}>{p.policyCode}</td>
-                          <td style={{ padding: '10px 8px' }}>
-                            &lt; {formatVnd(p.thresholdAmount)}: {formatVnd(p.fixedBelow)} • ≥ ngưỡng:{' '}
-                            <strong>{Number((p.rateAtOrAbove * 100).toFixed(2))}%</strong>
-                          </td>
-                          <td style={{ padding: '10px 8px', fontSize: '0.78rem', color: 'var(--og-color-text-secondary)' }}>
-                            Từ: {formatDateTime(p.effectiveFrom)}
-                            <br />
-                            Đến: {formatDateTime(p.effectiveUntil)}
-                          </td>
-                          <td style={{ padding: '10px 8px', fontWeight: 700 }}>
-                            {p.phase === 'ACTIVE' ? 'ĐANG ÁP DỤNG' : p.phase === 'SCHEDULED' ? 'ĐÃ LÊN LỊCH' : 'HẾT HIỆU LỰC'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Card>
-          </div>
+        <article className="og-fees-stat">
+          <span className="og-fees-stat__label">Phiên bản đã lên lịch</span>
+          {loading && !overview ? (
+            <LoadingSkeleton type="text" height={22} width="40%" />
+          ) : (
+            <>
+              <div className="og-fees-stat__val">{scheduledCount}</div>
+              <span className="og-fees-stat__sub">
+                {scheduledCount > 0 ? 'Sẽ tự động chuyển tiếp đúng mốc hiệu lực' : 'Chưa có biểu phí chờ áp dụng'}
+              </span>
+            </>
+          )}
+        </article>
+      </section>
 
-          {/* Right: UC72 Fee Simulator */}
-          <Card title="Công cụ mô phỏng phí đăng tin & phí bổ sung (BR-UC72-02)">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label htmlFor="sim-unit-price" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '4px' }}>
-                  Đơn giá niêm yết (VNĐ)
+      <div className="og-fees-grid">
+        {/* Left: Schedule Form + Version History */}
+        <div className="og-fees-col">
+          <section className="og-fees-panel" aria-labelledby="fees-form-heading">
+            <div className="og-fees-panel__head">
+              <h2 id="fees-form-heading" className="og-fees-panel__title">
+                <span>Ban hành phiên bản biểu phí mới</span>
+                <InfoTooltip
+                  ariaLabel="Quy tắc ban hành biểu phí"
+                  content="Biểu phí mới chỉ có hiệu lực từ mốc thời gian trong tương lai và không sửa hồi tố các tin đăng đã duyệt trước đó. Sàn chỉ thu phí đăng tin, không thu phí trên từng đơn mua."
+                />
+              </h2>
+            </div>
+
+            <form className="og-fees-form" onSubmit={handleSubmitListingForm}>
+              <div className="og-fees-field">
+                <label htmlFor="listing-policy-code" className="og-fees-field__label">
+                  Mã phiên bản biểu phí<span className="og-fees-field__req">*</span>
                 </label>
-                <Input
-                  id="sim-unit-price"
-                  type="number"
-                  min={0}
-                  value={simUnitPrice}
-                  onChange={(e) => setSimUnitPrice(Number(e.target.value) || 0)}
+                <input
+                  id="listing-policy-code"
+                  className="og-fees-input"
+                  value={listingCode}
+                  onChange={(e) => setListingCode(e.target.value)}
+                  required
+                  placeholder="VD: LISTING_V2_2027"
                 />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <div>
-                  <label htmlFor="sim-quantity" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '4px' }}>
-                    Số lượng duyệt
+
+              <div className="og-fees-row-2">
+                <div className="og-fees-field">
+                  <label htmlFor="listing-threshold" className="og-fees-field__label">
+                    Ngưỡng tổng giá niêm yết (VNĐ)<span className="og-fees-field__req">*</span>
                   </label>
-                  <Input
-                    id="sim-quantity"
+                  <input
+                    id="listing-threshold"
+                    className="og-fees-input"
                     type="number"
                     min={1}
-                    value={simQuantity}
-                    onChange={(e) => setSimQuantity(Math.max(1, Number(e.target.value) || 1))}
+                    value={thresholdAmount}
+                    onChange={(e) => setThresholdAmount(e.target.value)}
+                    required
                   />
                 </div>
-                <div>
-                  <label htmlFor="sim-already-paid" style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: '4px' }}>
-                    Tổng phí đã đóng trước (VNĐ)
+                <div className="og-fees-field">
+                  <label htmlFor="listing-fixed-below" className="og-fees-field__label">
+                    Phí cố định dưới ngưỡng (VNĐ)<span className="og-fees-field__req">*</span>
                   </label>
-                  <Input
-                    id="sim-already-paid"
+                  <input
+                    id="listing-fixed-below"
+                    className="og-fees-input"
                     type="number"
                     min={0}
-                    value={simAlreadyPaid}
-                    onChange={(e) => setSimAlreadyPaid(Math.max(0, Number(e.target.value) || 0))}
-                  />
-                </div>
-              </div>
-              <div
-                style={{
-                  padding: '14px',
-                  borderRadius: '10px',
-                  background: 'var(--og-color-bg)',
-                  border: '1px solid var(--og-color-border)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                  fontSize: '0.86rem',
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Tổng giá niêm yết (đơn giá × SL):</span>
-                  <strong>{formatVnd(simTotalListed)}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <span>Phí tính theo biểu hiện tại:</span>
-                  <strong>{formatVnd(simComputedFee)}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: '8px', borderTop: '1px solid var(--og-color-border)' }}>
-                  <span>Phí cần thu thêm (chỉ thu phần thiếu):</span>
-                  <strong style={{ color: 'var(--og-color-primary)', fontSize: '1rem' }}>{formatVnd(simAmountDue)}</strong>
-                </div>
-              </div>
-            </div>
-          </Card>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          <Card title="Ban hành phiên bản biểu phí giao dịch đơn hàng mới (system_fee_policies)">
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!txCode.trim() || !txName.trim()) {
-                  setFeedback({ type: 'danger', message: 'Vui lòng nhập đầy đủ mã và tên biểu phí giao dịch.' });
-                  return;
-                }
-                setConfirmTxOpen(true);
-              }}
-              style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}
-            >
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-                <div>
-                  <label htmlFor="tx-policy-code" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Mã biểu phí giao dịch *
-                  </label>
-                  <Input
-                    id="tx-policy-code"
-                    value={txCode}
-                    onChange={(e) => setTxCode(e.target.value)}
+                    value={fixedBelow}
+                    onChange={(e) => setFixedBelow(e.target.value)}
                     required
-                    placeholder="VD: SYS_FEE_2026_Q4"
                   />
                 </div>
-                <div>
-                  <label htmlFor="tx-policy-name" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Tên chính sách *
+              </div>
+
+              <div className="og-fees-row-2">
+                <div className="og-fees-field">
+                  <label htmlFor="listing-rate-pct" className="og-fees-field__label">
+                    Tỷ lệ phí từ ngưỡng trở lên (%)<span className="og-fees-field__req">*</span>
                   </label>
-                  <Input
-                    id="tx-policy-name"
-                    value={txName}
-                    onChange={(e) => setTxName(e.target.value)}
+                  <input
+                    id="listing-rate-pct"
+                    className="og-fees-input"
+                    type="number"
+                    step="0.1"
+                    min={0}
+                    max={100}
+                    value={ratePercent}
+                    onChange={(e) => setRatePercent(e.target.value)}
                     required
-                    placeholder="VD: Biểu phí giao dịch chuẩn Q4/2026"
                   />
                 </div>
+                <DateTimePicker
+                  id="listing-effective-from"
+                  label="Ngày giờ bắt đầu hiệu lực"
+                  mode="datetime"
+                  futureOnly
+                  required
+                  value={effectiveFromLocal}
+                  error={effectiveDateError ?? undefined}
+                  onChange={(next) => {
+                    setEffectiveFromLocal(next);
+                    setEffectiveDateError(null);
+                  }}
+                />
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '12px' }}>
-                <div>
-                  <label htmlFor="tx-buyer-rate" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Phí người mua (%)
-                  </label>
-                  <Input id="tx-buyer-rate" type="number" step="0.1" min={0} max={100} value={buyerFeePercent} onChange={(e) => setBuyerFeePercent(e.target.value)} />
-                </div>
-                <div>
-                  <label htmlFor="tx-buyer-fixed" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Phí cố định người mua (VNĐ)
-                  </label>
-                  <Input id="tx-buyer-fixed" type="number" min={0} value={buyerFixedFee} onChange={(e) => setBuyerFixedFee(e.target.value)} />
-                </div>
-                <div>
-                  <label htmlFor="tx-seller-rate" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Phí người bán (%)
-                  </label>
-                  <Input id="tx-seller-rate" type="number" step="0.1" min={0} max={100} value={sellerFeePercent} onChange={(e) => setSellerFeePercent(e.target.value)} />
-                </div>
-                <div>
-                  <label htmlFor="tx-seller-fixed" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Phí cố định người bán (VNĐ)
-                  </label>
-                  <Input id="tx-seller-fixed" type="number" min={0} value={sellerFixedFee} onChange={(e) => setSellerFixedFee(e.target.value)} />
-                </div>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+
+              <div className="og-fees-form__actions">
                 <Button variant="primary" size="md" type="submit">
-                  Kích hoạt phiên bản mới
+                  Lên lịch phiên bản biểu phí mới
                 </Button>
               </div>
             </form>
-          </Card>
+          </section>
 
-          <Card title="Lịch sử phiên bản biểu phí giao dịch">
-            {txPolicies.length === 0 ? (
-              <div style={{ color: 'var(--og-color-text-secondary)' }}>Chưa có biểu phí giao dịch nào.</div>
+          <section className="og-fees-panel" aria-labelledby="fees-history-heading">
+            <div className="og-fees-panel__head">
+              <h2 id="fees-history-heading" className="og-fees-panel__title">
+                Lịch sử phiên bản biểu phí đăng tin
+              </h2>
+            </div>
+
+            {loading && !overview ? (
+              <LoadingSkeleton type="text" count={3} height={36} />
+            ) : listingPolicies.length === 0 ? (
+              <div className="og-fees-empty">Chưa có phiên bản biểu phí đăng tin nào.</div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', textAlign: 'left' }}>
+              <div className={`og-fees-table-wrap ${loading ? 'is-refreshing' : ''}`}>
+                <table className="og-fees-table">
                   <thead>
-                    <tr style={{ borderBottom: '1px solid var(--og-color-border)', color: 'var(--og-color-text-secondary)' }}>
-                      <th style={{ padding: '10px 8px' }}>Phiên bản / Mã</th>
-                      <th style={{ padding: '10px 8px' }}>Phí người mua</th>
-                      <th style={{ padding: '10px 8px' }}>Phí người bán</th>
-                      <th style={{ padding: '10px 8px' }}>Hiệu lực</th>
-                      <th style={{ padding: '10px 8px' }}>Trạng thái</th>
+                    <tr>
+                      <th>Mã phiên bản</th>
+                      <th>Mức phí áp dụng</th>
+                      <th>Thời gian hiệu lực</th>
+                      <th>Trạng thái</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {txPolicies.map((p) => (
-                      <tr key={p.feePolicyId} style={{ borderBottom: '1px solid var(--og-color-surface-subtle)' }}>
-                        <td style={{ padding: '10px 8px' }}>
-                          <strong>v{p.version} • {p.policyCode}</strong>
-                          <div style={{ fontSize: '0.76rem', color: 'var(--og-color-text-secondary)' }}>{p.policyName}</div>
+                    {listingPolicies.map((p) => (
+                      <tr key={p.policyId}>
+                        <td><strong>{p.policyCode}</strong></td>
+                        <td>
+                          &lt; {formatVnd(p.thresholdAmount)}: {formatVnd(p.fixedBelow)}
+                          <div className="og-fees-table__meta">
+                            ≥ ngưỡng: <strong>{Number((p.rateAtOrAbove * 100).toFixed(2))}%</strong>
+                          </div>
                         </td>
-                        <td style={{ padding: '10px 8px' }}>
-                          {Number((p.buyerFeeRate * 100).toFixed(2))}% + {formatVnd(p.buyerFixedFee)}
+                        <td className="og-fees-table__meta">
+                          Từ: {formatDateTime(p.effectiveFrom)}
+                          <br />
+                          Đến: {formatDateTime(p.effectiveUntil)}
                         </td>
-                        <td style={{ padding: '10px 8px' }}>
-                          {Number((p.sellerFeeRate * 100).toFixed(2))}% + {formatVnd(p.sellerFixedFee)}
+                        <td>
+                          <Badge
+                            variant={
+                              p.phase === 'ACTIVE'
+                                ? 'success'
+                                : p.phase === 'SCHEDULED'
+                                  ? 'info'
+                                  : 'neutral'
+                            }
+                          >
+                            {p.phase === 'ACTIVE'
+                              ? 'Đang áp dụng'
+                              : p.phase === 'SCHEDULED'
+                                ? 'Đã lên lịch'
+                                : 'Hết hiệu lực'}
+                          </Badge>
                         </td>
-                        <td style={{ padding: '10px 8px', fontSize: '0.78rem', color: 'var(--og-color-text-secondary)' }}>
-                          {formatDateTime(p.effectiveFrom)}
-                        </td>
-                        <td style={{ padding: '10px 8px', fontWeight: 700 }}>{p.status}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
-          </Card>
+          </section>
         </div>
-      )}
+
+        {/* Right: Listing Fee & Top-up Simulator */}
+        <section className="og-fees-panel" aria-labelledby="fees-sim-heading">
+          <div className="og-fees-panel__head">
+            <h2 id="fees-sim-heading" className="og-fees-panel__title">
+              <span>Mô phỏng phí đăng tin &amp; phí bổ sung</span>
+              <InfoTooltip
+                ariaLabel="Cách tính phí bổ sung"
+                content="Tổng giá niêm yết bằng đơn giá nhân số lượng duyệt. Khi người bán tăng tổng giá niêm yết ở lần duyệt sau, hệ thống chỉ thu thêm phần chênh lệch còn thiếu so với tổng phí đã đóng."
+              />
+            </h2>
+          </div>
+
+          <div className="og-fees-form">
+            <div className="og-fees-field">
+              <label htmlFor="sim-unit-price" className="og-fees-field__label">
+                Đơn giá niêm yết (VNĐ)
+              </label>
+              <input
+                id="sim-unit-price"
+                className="og-fees-input"
+                type="number"
+                min={0}
+                value={simUnitPrice}
+                onChange={(e) => setSimUnitPrice(Number(e.target.value) || 0)}
+              />
+            </div>
+
+            <div className="og-fees-row-2">
+              <div className="og-fees-field">
+                <label htmlFor="sim-quantity" className="og-fees-field__label">
+                  Số lượng duyệt
+                </label>
+                <input
+                  id="sim-quantity"
+                  className="og-fees-input"
+                  type="number"
+                  min={1}
+                  value={simQuantity}
+                  onChange={(e) => setSimQuantity(Math.max(1, Number(e.target.value) || 1))}
+                />
+              </div>
+              <div className="og-fees-field">
+                <label htmlFor="sim-already-paid" className="og-fees-field__label">
+                  Tổng phí đã đóng trước (VNĐ)
+                </label>
+                <input
+                  id="sim-already-paid"
+                  className="og-fees-input"
+                  type="number"
+                  min={0}
+                  value={simAlreadyPaid}
+                  onChange={(e) => setSimAlreadyPaid(Math.max(0, Number(e.target.value) || 0))}
+                />
+              </div>
+            </div>
+
+            <div className="og-fees-sim-box">
+              <div className="og-fees-sim-row">
+                <span>Tổng giá niêm yết (đơn giá × SL)</span>
+                <strong>{formatVnd(simTotalListed)}</strong>
+              </div>
+              <div className="og-fees-sim-row">
+                <span>Phí tính theo biểu đang cấu hình</span>
+                <strong>{formatVnd(simComputedFee)}</strong>
+              </div>
+              <div className="og-fees-sim-row og-fees-sim-row--total">
+                <span>Phí cần thu thêm (chỉ thu phần thiếu)</span>
+                <strong>{formatVnd(simAmountDue)}</strong>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
 
       <ConfirmDialog
         isOpen={confirmListingOpen}
-        title="Xác nhận ban hành biểu phí đăng tin (UC72)"
-        message={`Ban hành mã ${listingCode.trim().toUpperCase()} áp dụng từ ${effectiveFromLocal}? Phiên bản cũ sẽ tự động kết thúc đúng mốc này và toàn bộ lịch sử phí đã thu được giữ nguyên.`}
+        title="Xác nhận ban hành biểu phí đăng tin"
+        message={`Ban hành phiên bản ${listingCode.trim().toUpperCase()} áp dụng từ ${formatDateTime(effectiveFromLocal)}? Phiên bản đang áp dụng sẽ tự động kết thúc đúng mốc này và toàn bộ lịch sử phí đã thu được giữ nguyên.`}
         confirmText="Xác nhận ban hành"
         cancelText="Hủy bỏ"
         isLoading={isSavingListing}
         onConfirm={() => void handleConfirmCreateListingPolicy()}
         onCancel={() => {
           if (!isSavingListing) setConfirmListingOpen(false);
-        }}
-      />
-
-      <ConfirmDialog
-        isOpen={confirmTxOpen}
-        title="Xác nhận kích hoạt biểu phí giao dịch mới"
-        message={`Kích hoạt chính sách ${txCode.trim().toUpperCase()} (${txName.trim()})? Các đơn hàng đã tạo trước đó vẫn giữ nguyên biểu phí đã snapshot.`}
-        confirmText="Xác nhận kích hoạt"
-        cancelText="Hủy bỏ"
-        isLoading={isSavingTx}
-        onConfirm={() => void handleConfirmCreateTxPolicy()}
-        onCancel={() => {
-          if (!isSavingTx) setConfirmTxOpen(false);
         }}
       />
     </div>

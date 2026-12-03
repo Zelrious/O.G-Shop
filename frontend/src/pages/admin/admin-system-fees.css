@@ -1,0 +1,274 @@
+/* ==========================================================================
+   Admin System Fees Page — Streamlined Listing Fee Management
+   Inherits Light & Dark semantic tokens from ui-theme.css & ui-system.css.
+   ========================================================================== */
+
+.og-fees-page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+
+.og-fees-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.og-fees-stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 86px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+}
+
+.og-fees-stat__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--og-color-text-secondary);
+}
+
+.og-fees-stat__val {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.og-fees-stat__sub {
+  font-size: 0.76rem;
+  color: var(--og-color-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-fees-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.og-fees-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.og-fees-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-color-border);
+  box-shadow: var(--og-shadow-sm);
+  min-width: 0;
+}
+
+.og-fees-panel__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.og-fees-panel__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+}
+
+.og-fees-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.og-fees-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.og-fees-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.og-fees-field__label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--og-color-text-secondary);
+  line-height: 1.25;
+}
+
+.og-fees-field__req {
+  color: var(--og-color-danger);
+  margin-left: 2px;
+}
+
+.og-fees-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--og-color-input-border);
+  background: var(--og-color-input-bg);
+  color: var(--og-color-text-primary);
+  font: inherit;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.og-fees-input::placeholder {
+  color: var(--og-color-text-muted);
+  opacity: 0.9;
+}
+
+.og-fees-input:focus {
+  outline: none;
+  border-color: var(--og-color-border-focus);
+  box-shadow: var(--og-focus-ring);
+}
+
+.og-fees-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+/* Simulator Result Box */
+.og-fees-sim-box {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--og-color-bg-subtle);
+  border: 1px solid var(--og-color-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.84rem;
+}
+
+.og-fees-sim-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  color: var(--og-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.og-fees-sim-row strong {
+  color: var(--og-color-text-primary);
+}
+
+.og-fees-sim-row--total {
+  padding-top: 8px;
+  border-top: 1px solid var(--og-color-border);
+  font-weight: 600;
+  color: var(--og-color-text-primary);
+}
+
+.og-fees-sim-row--total strong {
+  color: var(--og-color-primary);
+  font-size: 0.96rem;
+}
+
+/* Policy History Table */
+.og-fees-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  transition: opacity 150ms ease;
+}
+
+.og-fees-table-wrap.is-refreshing {
+  opacity: 0.68;
+}
+
+.og-fees-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.84rem;
+  text-align: left;
+}
+
+.og-fees-table th {
+  padding: 9px 10px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--og-color-text-muted);
+  background: var(--og-color-bg-subtle);
+  border-bottom: 1px solid var(--og-color-border);
+  white-space: nowrap;
+}
+
+.og-fees-table td {
+  padding: 10px;
+  border-bottom: 1px solid var(--og-color-border);
+  color: var(--og-color-text-primary);
+  vertical-align: middle;
+}
+
+.og-fees-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.og-fees-table tbody tr:hover {
+  background: var(--og-color-surface-hover);
+}
+
+.og-fees-table__meta {
+  font-size: 0.76rem;
+  color: var(--og-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.og-fees-empty {
+  padding: 20px;
+  border-radius: 8px;
+  background: var(--og-color-bg-subtle);
+  color: var(--og-color-text-secondary);
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+@media (max-width: 1024px) {
+  .og-fees-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .og-fees-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .og-fees-row-2 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

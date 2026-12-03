@@ -1,12 +1,25 @@
-import { Icon } from '../shared/components/Icon/Icon';
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../features/auth';
-import { listingApi, SellerListingItem, SellerProductSummary } from '../features/listing';
-import { Alert } from '../shared/components';
+import {
+  listingApi,
+  ListingModerationModal,
+  SellerListingItem,
+  SellerProductSummary,
+} from '../features/listing';
 import { ListingFeeDialog } from '../features/listing/components/ListingFeeDialog';
+import { Alert, ConfirmDialog, Select } from '../shared/components';
+import { Icon } from '../shared/components/Icon/Icon';
 
 type FilterTabKey = 'ALL' | 'ACTIVE' | 'PENDING' | 'APPROVED_AWAITING_FEE' | 'DRAFT' | 'SOLD' | 'REJECTED';
+type SortOption = 'newest' | 'oldest' | 'priceAsc' | 'priceDesc';
+
+const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
+  { value: 'newest', label: 'Mới nhất' },
+  { value: 'oldest', label: 'Cũ nhất' },
+  { value: 'priceAsc', label: 'Giá tăng dần' },
+  { value: 'priceDesc', label: 'Giá giảm dần' },
+];
 
 export const SellerListingsPage: React.FC = () => {
   const { user } = useAuth();
@@ -21,11 +34,13 @@ export const SellerListingsPage: React.FC = () => {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [feeProductId, setFeeProductId] = useState<number | null>(null);
+  const [moderationProduct, setModerationProduct] = useState<SellerProductSummary | null>(null);
+  const [hideConfirmTarget, setHideConfirmTarget] = useState<SellerProductSummary | null>(null);
 
   // Filter & Search states
   const [activeTab, setActiveTab] = useState<FilterTabKey>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
-  const [sortBy, setSortBy] = useState<'newest' | 'oldest' | 'priceAsc' | 'priceDesc'>('newest');
+  const [sortBy, setSortBy] = useState<SortOption>('newest');
 
   useEffect(() => {
     if (!isSeller) {
@@ -67,16 +82,20 @@ export const SellerListingsPage: React.FC = () => {
     }
   };
 
-  const handleHide = async (productId: number) => {
-    setActionLoadingId(productId);
+  const handleConfirmHide = async () => {
+    if (!hideConfirmTarget) return;
+    const targetId = hideConfirmTarget.productId;
+    setActionLoadingId(targetId);
     setError(null);
     setSuccessMessage(null);
     try {
-      await listingApi.hideProduct(productId);
+      await listingApi.hideProduct(targetId);
       setSuccessMessage('Đã ẩn tin đăng thành công.');
+      setHideConfirmTarget(null);
       setRefreshKey((k) => k + 1);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Không thể ẩn tin đăng.');
+      setHideConfirmTarget(null);
     } finally {
       setActionLoadingId(null);
     }
@@ -91,7 +110,11 @@ export const SellerListingsPage: React.FC = () => {
       setSuccessMessage('Đã gửi tin đăng cho KTV kiểm duyệt thành công!');
       setRefreshKey((k) => k + 1);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Không thể gửi duyệt tin đăng. Hãy chắc chắn tin có đủ ít nhất 1 ảnh và 1 video.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể gửi duyệt tin đăng. Hãy chắc chắn tin có đủ ít nhất 1 ảnh và 1 video.'
+      );
     } finally {
       setActionLoadingId(null);
     }
@@ -114,7 +137,6 @@ export const SellerListingsPage: React.FC = () => {
   const filteredProducts = useMemo(() => {
     let result = [...products];
 
-    // Filter by tab
     if (activeTab === 'ACTIVE') {
       result = result.filter((p) => p.status === 'ACTIVE');
     } else if (activeTab === 'APPROVED_AWAITING_FEE') {
@@ -129,7 +151,6 @@ export const SellerListingsPage: React.FC = () => {
       result = result.filter((p) => p.status === 'REJECTED');
     }
 
-    // Filter by search query
     if (searchTerm.trim()) {
       const q = searchTerm.toLowerCase().trim();
       result = result.filter(
@@ -139,7 +160,6 @@ export const SellerListingsPage: React.FC = () => {
       );
     }
 
-    // Sort
     result.sort((a, b) => {
       if (sortBy === 'newest') return b.productId - a.productId;
       if (sortBy === 'oldest') return a.productId - b.productId;
@@ -155,14 +175,16 @@ export const SellerListingsPage: React.FC = () => {
   if (!isSeller) {
     return (
       <div className="og-seller-upgrade-prompt">
-        <div className="og-seller-upgrade-prompt__icon"><Icon name="store" style={{ width: '1em', height: '1em' }} /></div>
+        <div className="og-seller-upgrade-prompt__icon">
+          <Icon name="store" style={{ width: '1em', height: '1em' }} />
+        </div>
         <h1 className="og-seller-upgrade-prompt__title">Kích hoạt quyền Người bán</h1>
         <p className="og-seller-upgrade-prompt__desc">
           Tài khoản của bạn hiện là Người mua (Buyer). Để đăng bán món đồ cũ và quản lý tin đăng trên O.G Shop,
           bạn cần kích hoạt quyền Người bán.
         </p>
         <Link to="/seller-verification" className="og-button og-button--primary">
-           Kích hoạt quyền Người bán ngay
+          Kích hoạt quyền Người bán ngay
         </Link>
       </div>
     );
@@ -175,7 +197,7 @@ export const SellerListingsPage: React.FC = () => {
         <div>
           <h1 className="og-seller-listings-page__title">Tin đăng của tôi</h1>
           <p className="og-seller-listings-page__subtitle">
-            Quản lý các sản phẩm bạn đang bán, bản nháp và tin đã ẩn.
+            Bấm trực tiếp vào tin để xem chi tiết hoặc kiểm tra kết quả xét duyệt.
           </p>
         </div>
         <button
@@ -183,19 +205,21 @@ export const SellerListingsPage: React.FC = () => {
           className="og-button og-button--primary og-seller-btn-primary-cta"
           onClick={() => navigate('/seller/listings/new')}
         >
-          <span aria-hidden="true"><Icon name="plus" style={{ width: '1em', height: '1em' }} /></span>
+          <span aria-hidden="true">
+            <Icon name="plus" size={16} />
+          </span>
           <span>Đăng tin mới</span>
         </button>
       </div>
 
       {successMessage && (
-        <div style={{ marginBottom: '16px' }}>
+        <div style={{ marginBottom: '12px' }}>
           <Alert type="success">{successMessage}</Alert>
         </div>
       )}
 
       {error && (
-        <div style={{ marginBottom: '16px' }}>
+        <div style={{ marginBottom: '12px' }}>
           <Alert type="danger">{error}</Alert>
         </div>
       )}
@@ -212,8 +236,15 @@ export const SellerListingsPage: React.FC = () => {
           <span>Tất cả</span>
           <span className="og-seller-tab-count">{tabCounts.ALL}</span>
         </button>
-        <button type="button" role="tab" aria-selected={activeTab === 'APPROVED_AWAITING_FEE'} className={`og-seller-tab-btn ${activeTab === 'APPROVED_AWAITING_FEE' ? 'og-seller-tab-btn--active' : ''}`} onClick={() => setActiveTab('APPROVED_AWAITING_FEE')}>
-          <span>Đã duyệt, chờ phí</span><span className="og-seller-tab-count">{tabCounts.APPROVED_AWAITING_FEE}</span>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'APPROVED_AWAITING_FEE'}
+          className={`og-seller-tab-btn ${activeTab === 'APPROVED_AWAITING_FEE' ? 'og-seller-tab-btn--active' : ''}`}
+          onClick={() => setActiveTab('APPROVED_AWAITING_FEE')}
+        >
+          <span>Đã duyệt, chờ phí</span>
+          <span className="og-seller-tab-count">{tabCounts.APPROVED_AWAITING_FEE}</span>
         </button>
         <button
           type="button"
@@ -242,7 +273,7 @@ export const SellerListingsPage: React.FC = () => {
           className={`og-seller-tab-btn ${activeTab === 'DRAFT' ? 'og-seller-tab-btn--active' : ''}`}
           onClick={() => setActiveTab('DRAFT')}
         >
-          <span>Bản nháp & Ẩn</span>
+          <span>Bản nháp &amp; Ẩn</span>
           <span className="og-seller-tab-count">{tabCounts.DRAFT}</span>
         </button>
         <button
@@ -271,7 +302,9 @@ export const SellerListingsPage: React.FC = () => {
       {products.length > 0 && (
         <div className="og-seller-toolbar">
           <div className="og-seller-search-box">
-            <span className="og-seller-search-icon" aria-hidden="true"><Icon name="search" style={{ width: '1em', height: '1em' }} /></span>
+            <span className="og-seller-search-icon" aria-hidden="true">
+              <Icon name="search" size={16} />
+            </span>
             <input
               type="text"
               className="og-seller-search-input"
@@ -280,27 +313,30 @@ export const SellerListingsPage: React.FC = () => {
               onChange={(e) => setSearchTerm(e.target.value)}
               aria-label="Tìm kiếm tin đăng"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                className="og-seller-search-clear"
+                aria-label="Xóa từ khóa tìm kiếm"
+                onClick={() => setSearchTerm('')}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            )}
           </div>
 
           <div className="og-seller-sort-wrap">
-            <label htmlFor="seller-sort-select" style={{ fontSize: '13px', color: 'var(--og-color-text-muted)' }}>
-              Sắp xếp:
-            </label>
-            <select
-              id="seller-sort-select"
-              className="og-seller-sort-select"
-              value={sortBy}
-              onChange={(e) =>
-                setSortBy(
-                  e.target.value as 'newest' | 'oldest' | 'priceAsc' | 'priceDesc'
-                )
-              }
-            >
-              <option value="newest">Mới nhất</option>
-              <option value="oldest">Cũ nhất</option>
-              <option value="priceAsc">Giá tăng dần</option>
-              <option value="priceDesc">Giá giảm dần</option>
-            </select>
+            <span className="og-seller-sort-label">Sắp xếp:</span>
+            <div className="og-seller-sort-control">
+              <Select
+                label="Sắp xếp tin đăng"
+                hideLabel
+                size="md"
+                value={sortBy}
+                onChange={(val) => setSortBy(val as SortOption)}
+                options={SORT_OPTIONS}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -313,7 +349,9 @@ export const SellerListingsPage: React.FC = () => {
         </div>
       ) : products.length === 0 ? (
         <div className="og-empty-state">
-          <div className="og-empty-state__icon"><Icon name="file" style={{ width: '1em', height: '1em' }} /></div>
+          <div className="og-empty-state__icon">
+            <Icon name="file" style={{ width: '1em', height: '1em' }} />
+          </div>
           <h2 className="og-empty-state__title">Bạn chưa có tin đăng nào</h2>
           <p className="og-empty-state__desc">
             Hãy bắt đầu đăng bán những món đồ bạn không còn dùng tới để kết nối với người mua trên O.G Shop!
@@ -323,14 +361,20 @@ export const SellerListingsPage: React.FC = () => {
             className="og-button og-button--primary og-seller-btn-primary-cta"
             onClick={() => navigate('/seller/listings/new')}
           >
-            <span aria-hidden="true"><Icon name="plus" style={{ width: '1em', height: '1em' }} /></span>
+            <span aria-hidden="true">
+              <Icon name="plus" size={15} />
+            </span>
             <span>Đăng tin đầu tiên</span>
           </button>
         </div>
       ) : filteredProducts.length === 0 ? (
         <div className="og-empty-state" style={{ padding: '40px 20px' }}>
-          <div className="og-empty-state__icon" style={{ fontSize: '2.5rem' }}><Icon name="search" style={{ width: '1em', height: '1em' }} /></div>
-          <h2 className="og-empty-state__title" style={{ fontSize: '1.1rem' }}>Không tìm thấy tin đăng phù hợp</h2>
+          <div className="og-empty-state__icon" style={{ fontSize: '2.2rem' }}>
+            <Icon name="search" style={{ width: '1em', height: '1em' }} />
+          </div>
+          <h2 className="og-empty-state__title" style={{ fontSize: '1.05rem' }}>
+            Không tìm thấy tin đăng phù hợp
+          </h2>
           <p className="og-empty-state__desc">
             Thử thay đổi từ khóa tìm kiếm hoặc chọn tab trạng thái khác.
           </p>
@@ -349,20 +393,70 @@ export const SellerListingsPage: React.FC = () => {
         <div className="og-seller-listings-list">
           {filteredProducts.map((p) => (
             <SellerListingItem
-              onPayFee={setFeeProductId}
               key={p.productId}
               product={p}
+              onPayFee={setFeeProductId}
+              onOpenModeration={setModerationProduct}
               onPublish={handlePublish}
-              onHide={handleHide}
+              onHide={(productId) => {
+                const found = products.find((item) => item.productId === productId) ?? null;
+                setHideConfirmTarget(found);
+              }}
               onSubmitForReview={handleSubmitForReview}
               isActionLoading={actionLoadingId === p.productId}
             />
           ))}
         </div>
       )}
-      {feeProductId !== null && <ListingFeeDialog productId={feeProductId} onClose={() => setFeeProductId(null)} onPaid={() => {
-        setFeeProductId(null); setSuccessMessage('Đã xác nhận phí mô phỏng. Tin đăng đã mở bán.'); setRefreshKey(n => n + 1);
-      }} />}
-    </div> 
+
+      {moderationProduct && (
+        <ListingModerationModal
+          product={moderationProduct}
+          isActionLoading={actionLoadingId === moderationProduct.productId}
+          onClose={() => setModerationProduct(null)}
+          onEdit={(productId) => {
+            setModerationProduct(null);
+            navigate(`/seller/listings/${productId}/edit`);
+          }}
+          onViewLive={(productId) => {
+            setModerationProduct(null);
+            navigate(`/products/${productId}`);
+          }}
+          onPayFee={setFeeProductId}
+          onSubmitForReview={handleSubmitForReview}
+          onPublish={handlePublish}
+        />
+      )}
+
+      <ConfirmDialog
+        isOpen={Boolean(hideConfirmTarget)}
+        title="Ẩn tin đăng khỏi chợ"
+        message={
+          hideConfirmTarget
+            ? `Bạn có chắc chắn muốn ẩn tin đăng "${hideConfirmTarget.title}"? Người mua sẽ không còn thấy tin này trên chợ cho tới khi bạn đăng lại.`
+            : ''
+        }
+        confirmText="Ẩn tin đăng"
+        cancelText="Hủy"
+        variant="danger"
+        isLoading={Boolean(hideConfirmTarget && actionLoadingId === hideConfirmTarget.productId)}
+        onConfirm={() => void handleConfirmHide()}
+        onCancel={() => {
+          if (actionLoadingId === null) setHideConfirmTarget(null);
+        }}
+      />
+
+      {feeProductId !== null && (
+        <ListingFeeDialog
+          productId={feeProductId}
+          onClose={() => setFeeProductId(null)}
+          onPaid={() => {
+            setFeeProductId(null);
+            setSuccessMessage('Đã xác nhận phí mô phỏng. Tin đăng đã mở bán.');
+            setRefreshKey((n) => n + 1);
+          }}
+        />
+      )}
+    </div>
   );
 };
