@@ -2,6 +2,7 @@ package com.oldbutgold.shop.modules.catalog.application;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.oldbutgold.shop.modules.communication.application.NegotiatedCheckoutFacade;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserEntity;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserRepository;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
@@ -21,6 +22,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -36,6 +38,8 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -79,6 +83,9 @@ class Uc14BuyerRecommendationsPostgresTest {
 
     @Autowired
     private PlatformTransactionManager transactionManager;
+
+    @MockitoSpyBean
+    private NegotiatedCheckoutFacade negotiatedCheckoutFacade;
 
     private long createUser(String email, String... roleNames) {
         String encoded = passwordEncoder.encode("Password123@");
@@ -344,6 +351,51 @@ class Uc14BuyerRecommendationsPostgresTest {
                 blockedBySellerProduct,
                 blockedByBuyerProduct
         );
+    }
+
+    @Test
+    @DisplayName("4. Fail-closed V71 filter: returns HTTP 503 without items when block filter fails, and recovers on retry with bidirectional PURCHASE/ALL blocks enforced")
+    void v71BlockFilterFailure_returns503WithoutItems_andRecoversWithBidirectionalBlocks() throws Exception {
+        long buyer = createUser("uc14_v71err_buyer_" + UUID.randomUUID() + "@example.test", "BUYER");
+        long sellerOk = createUser("uc14_v71err_ok_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long sellerBlocksBuyer = createUser("uc14_v71err_sb_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long sellerBlockedByBuyer = createUser("uc14_v71err_bs_" + UUID.randomUUID() + "@example.test", "SELLER");
+        String token = bearerFor(buyer);
+
+        long catId = createCategory("UC14 V71Err Cat " + UUID.randomUUID());
+        Instant now = Instant.now().minusSeconds(60);
+
+        long okProduct = createProduct(sellerOk, List.of(catId), "V71 Ok Item", "Desc", "ACTIVE", now, false);
+        long blockedBySellerProduct = createProduct(sellerBlocksBuyer, List.of(catId), "V71 SellerBlocked Item", "Desc", "ACTIVE", now.plusSeconds(1), false);
+        long blockedByBuyerProduct = createProduct(sellerBlockedByBuyer, List.of(catId), "V71 BuyerBlocked Item", "Desc", "ACTIVE", now.plusSeconds(2), false);
+
+        insertBlock(sellerBlocksBuyer, buyer, "PURCHASE");
+        insertBlock(buyer, sellerBlockedByBuyer, "ALL");
+
+        // Record real VIEW so buyer has recommendation history
+        mockMvc.perform(get("/api/v1/products/" + okProduct).header("Authorization", token))
+                .andExpect(status().isOk());
+
+        // Simulate V71 block filter outage -> MUST fail-closed with HTTP 503 and NO items field!
+        doThrow(new RuntimeException("Simulated V71 block lookup failure"))
+                .when(negotiatedCheckoutFacade).findPurchaseBlockedSellerIdsForBuyer(buyer);
+        try {
+            mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", token))
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(header().string("Cache-Control", containsString("no-store")))
+                    .andExpect(jsonPath("$.code").value("RECOMMENDATION_UNAVAILABLE"))
+                    .andExpect(jsonPath("$.items").doesNotExist());
+        } finally {
+            doCallRealMethod().when(negotiatedCheckoutFacade).findPurchaseBlockedSellerIdsForBuyer(buyer);
+        }
+
+        // Retry after V71 block filter recovers -> HTTP 200 with bidirectional PURCHASE/ALL blocks enforced!
+        String recoveredBody = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Long> recoveredIds = extractProductIds(objectMapper.readTree(recoveredBody));
+        assertThat(recoveredIds).contains(okProduct);
+        assertThat(recoveredIds).doesNotContain(blockedBySellerProduct, blockedByBuyerProduct);
     }
 
     private static List<Long> extractProductIds(JsonNode root) {

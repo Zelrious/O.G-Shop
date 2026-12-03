@@ -193,6 +193,51 @@ describe('HomePage — UC14 Buyer Recommendations', () => {
     expect(await screen.findByTestId('uc13-detail-page')).toBeInTheDocument();
   });
 
+  it('immediately hides Buyer A cards when switching to Buyer B while B is still loading, then renders only B cards', async () => {
+    let resolveBuyerB!: (v: RecommendationResponse) => void;
+    const promiseB = new Promise<RecommendationResponse>((resolve) => {
+      resolveBuyerB = resolve;
+    });
+
+    vi.spyOn(marketplaceApi, 'getRecommendations')
+      .mockResolvedValueOnce({
+        items: [makeProduct(401, 'Bàn phím của Buyer A')],
+        total: 1,
+      })
+      .mockReturnValueOnce(promiseB);
+
+    const { rerender } = render(
+      <AuthContext.Provider value={makeAuth(41, ['BUYER'])}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    // Buyer A already sees recommendations
+    expect(await screen.findByText('Bàn phím của Buyer A')).toBeInTheDocument();
+
+    // Switch to Buyer B while Buyer B's request is still pending -> Buyer A's cards MUST vanish immediately!
+    rerender(
+      <AuthContext.Provider value={makeAuth(42, ['BUYER'])}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    expect(screen.queryByText('Bàn phím của Buyer A')).not.toBeInTheDocument();
+    expect(screen.getByTestId('recommendations-loading')).toBeInTheDocument();
+
+    // When Buyer B finishes loading, ONLY Buyer B's cards appear
+    resolveBuyerB({
+      items: [makeProduct(402, 'Truyện tranh của Buyer B')],
+      total: 1,
+    });
+    expect(await screen.findByText('Truyện tranh của Buyer B')).toBeInTheDocument();
+    expect(screen.queryByText('Bàn phím của Buyer A')).not.toBeInTheDocument();
+  });
+
   it('clears previous recommendations on account switch and ignores late responses from the old account', async () => {
     let resolveBuyerA!: (v: RecommendationResponse) => void;
     const promiseA = new Promise<RecommendationResponse>((resolve) => {

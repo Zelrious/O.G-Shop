@@ -153,12 +153,22 @@ public class BuyerRecommendationService {
             return new CatalogDtos.RecommendationResponse(List.of(), 0);
         }
 
-        Set<Long> blockedSellerIds = Set.of();
-        if (negotiatedCheckoutFacade != null) {
-            try {
-                blockedSellerIds = negotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(buyerId);
-            } catch (Exception ignored) {
+        if (negotiatedCheckoutFacade == null) {
+            throw new RecommendationUnavailableException(
+                    "Không thể kiểm tra bộ lọc chặn người dùng lúc này. Vui lòng thử lại sau."
+            );
+        }
+        Set<Long> blockedSellerIds;
+        try {
+            blockedSellerIds = negotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(buyerId);
+            if (blockedSellerIds == null) {
+                throw new IllegalStateException("V71 block filter returned null");
             }
+        } catch (Exception ex) {
+            throw new RecommendationUnavailableException(
+                    "Không thể kiểm tra bộ lọc chặn người dùng lúc này. Vui lòng thử lại sau.",
+                    ex
+            );
         }
 
         Set<Long> targetCategoryIds = categoryScores.keySet();

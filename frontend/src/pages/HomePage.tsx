@@ -21,6 +21,7 @@ export const HomePage: React.FC = () => {
     isAuthenticated && user && user.roles.includes('BUYER') ? user.userId : null;
 
   const [recommendations, setRecommendations] = useState<ProductSummary[]>([]);
+  const [recOwnerId, setRecOwnerId] = useState<number | null>(null);
   const [recLoading, setRecLoading] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
   const [recStaleNotice, setRecStaleNotice] = useState<string | null>(null);
@@ -28,11 +29,19 @@ export const HomePage: React.FC = () => {
   const recAbortRef = useRef<AbortController | null>(null);
   const activeBuyerRef = useRef<number | null>(buyerUserId);
 
+  const isRecOwnerSynced = buyerUserId !== null && recOwnerId === buyerUserId;
+  const visibleRecommendations = isRecOwnerSynced ? recommendations : [];
+  const visibleRecError = isRecOwnerSynced ? recError : null;
+  const visibleStaleNotice = isRecOwnerSynced ? recStaleNotice : null;
+  const showRecLoading =
+    buyerUserId !== null && (recLoading || (!isRecOwnerSynced && !visibleRecError));
+
   const fetchRecommendations = useCallback((targetBuyerId: number | null) => {
     recAbortRef.current?.abort();
     const seq = ++recSeqRef.current;
 
     if (targetBuyerId === null) {
+      setRecOwnerId(null);
       setRecommendations([]);
       setRecError(null);
       setRecStaleNotice(null);
@@ -51,6 +60,7 @@ export const HomePage: React.FC = () => {
         if (recSeqRef.current !== seq || activeBuyerRef.current !== targetBuyerId) {
           return;
         }
+        setRecOwnerId(targetBuyerId);
         setRecommendations(res.items || []);
         setRecLoading(false);
       })
@@ -59,6 +69,7 @@ export const HomePage: React.FC = () => {
         if (recSeqRef.current !== seq || activeBuyerRef.current !== targetBuyerId) {
           return;
         }
+        setRecOwnerId(targetBuyerId);
         setRecommendations([]);
         setRecError(
           err instanceof Error ? err.message : 'Không thể tải danh sách gợi ý lúc này.'
@@ -69,6 +80,7 @@ export const HomePage: React.FC = () => {
 
   useEffect(() => {
     activeBuyerRef.current = buyerUserId;
+    setRecOwnerId(null);
     setRecommendations([]);
     setRecError(null);
     setRecStaleNotice(null);
@@ -398,17 +410,17 @@ export const HomePage: React.FC = () => {
             </Link>
           </div>
 
-          {recStaleNotice && (
+          {visibleStaleNotice && (
             <div data-testid="recommendations-stale-notice" style={{ marginBottom: '14px' }}>
-              <Alert type="warning">{recStaleNotice}</Alert>
+              <Alert type="warning">{visibleStaleNotice}</Alert>
             </div>
           )}
 
-          {recLoading ? (
+          {showRecLoading ? (
             <div data-testid="recommendations-loading">
               <LoadingSkeleton type="product-grid" count={4} />
             </div>
-          ) : recError ? (
+          ) : visibleRecError ? (
             <div
               data-testid="recommendations-error"
               style={{
@@ -422,7 +434,7 @@ export const HomePage: React.FC = () => {
                 border: '1px solid var(--og-color-border)',
               }}
             >
-              <Alert type="danger">{recError}</Alert>
+              <Alert type="danger">{visibleRecError}</Alert>
               <button
                 type="button"
                 className="og-button og-button--outline og-button--sm"
@@ -432,14 +444,14 @@ export const HomePage: React.FC = () => {
                 Thử lại
               </button>
             </div>
-          ) : recommendations.length > 0 ? (
+          ) : visibleRecommendations.length > 0 ? (
             <div
               className="og-marketplace-grid"
               role="feed"
               aria-label="Danh sách sản phẩm gợi ý cho bạn"
               data-testid="recommendations-grid"
             >
-              {recommendations.map((product) => (
+              {visibleRecommendations.map((product) => (
                 <ProductCard
                   key={product.productId}
                   product={product}
