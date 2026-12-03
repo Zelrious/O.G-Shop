@@ -180,7 +180,7 @@ export const SellerVerificationPage: React.FC = () => {
     if (sp.get('reverify') === 'true' && sp.get('step') !== '2') {
       setShowReverifyQuickAuth(true);
     }
-    if (showFullEkyc || user?.sellerApprovalRequired || user?.verifiedSeller) {
+    if (showFullEkyc || user?.sellerApprovalRequired || user?.verifiedSeller || Boolean(resumeNotificationId)) {
       void loadStatus();
     }
     void loadSellerRegistrationData();
@@ -189,7 +189,13 @@ export const SellerVerificationPage: React.FC = () => {
 
   useEffect(() => {
     const isReverify = location.search.includes('reverify');
-    if (resumeNotificationId && isSeller && !isReverify && currentStep === 1 && status?.state !== 'IN_PROGRESS') {
+    if (
+      resumeNotificationId &&
+      isSeller &&
+      !isReverify &&
+      (currentStep === 1 || currentStep === 5) &&
+      status?.state !== 'IN_PROGRESS'
+    ) {
       navigate(`/notifications?resumeNotificationId=${resumeNotificationId}`, { replace: true });
     }
   }, [resumeNotificationId, isSeller, location.search, currentStep, status?.state, navigate]);
@@ -2173,6 +2179,11 @@ export const SellerVerificationPage: React.FC = () => {
                 </p>
 
                 <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                  {status?.state === 'PENDING' && (
+                    <Button variant="primary" onClick={() => void loadStatus()} isLoading={isLoading} disabled={isLoading}>
+                      Kiểm tra lại trạng thái
+                    </Button>
+                  )}
                   {status?.state === 'VERIFIED' || isSeller ? (
                     <>
                       <Button variant="primary" onClick={() => navigate('/seller/dashboard')}>
