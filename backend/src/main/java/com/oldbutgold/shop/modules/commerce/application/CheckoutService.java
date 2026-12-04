@@ -46,6 +46,12 @@ public class CheckoutService {
     private final VoucherService wallet;
     private final FulfillmentShippingFacade shippingFacade;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private CartAvailabilityNotificationFacade cartAvailabilityNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCartAvailabilityNotifications(CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
+        this.cartAvailabilityNotifications = cartAvailabilityNotifications;
+    }
     @org.springframework.beans.factory.annotation.Value("${app.reward.canonical-policy-code:}")
     private String configuredCanonicalPolicyCode;
     // DEC-10.7A: no default — must be explicitly approved by PO and configured by DevOps
@@ -679,6 +685,14 @@ public class CheckoutService {
             );
         } else {
             catalogCommerceFacade.reserveProduct(product.productId(), savedOrder.getId(), paymentDueAt, now);
+        }
+
+        if (cartAvailabilityNotifications != null && jdbcTemplate != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(
+                    product.productId(),
+                    "SINGLE_CHECKOUT",
+                    String.valueOf(savedOrder.getId())
+            );
         }
 
         String fullAddress = String.format("%s, %s, %s, %s",

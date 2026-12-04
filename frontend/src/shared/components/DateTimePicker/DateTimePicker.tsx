@@ -8,6 +8,8 @@ export interface DateTimePickerProps {
   hideLabel?: boolean;
   ariaLabel?: string;
   mode?: 'date' | 'datetime';
+  /** Calendar timezone for date-only fields; datetime fields retain local time. */
+  timeZone?: string;
   value: string;
   onChange: (value: string) => void;
   min?: string;
@@ -132,6 +134,7 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
   hideLabel = false,
   ariaLabel,
   mode = 'date',
+  timeZone,
   value,
   onChange,
   min,
@@ -152,13 +155,22 @@ export const DateTimePicker: React.FC<DateTimePickerProps> = ({
 
   const parsedValue = parseValue(value);
   const now = new Date();
-  const today: ParsedDateTime = {
+  const localToday: ParsedDateTime = {
     year: now.getFullYear(),
     month: now.getMonth(),
     day: now.getDate(),
     hour: now.getHours(),
     minute: now.getMinutes(),
   };
+  const zonedParts = mode === 'date' && timeZone
+    ? new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(now)
+    : null;
+  const today: ParsedDateTime = zonedParts ? {
+    ...localToday,
+    year: Number(zonedParts.find(p => p.type === 'year')?.value),
+    month: Number(zonedParts.find(p => p.type === 'month')?.value) - 1,
+    day: Number(zonedParts.find(p => p.type === 'day')?.value),
+  } : localToday;
 
   // Compute effective min/max constraints
   const parsedMin = parseValue(min);

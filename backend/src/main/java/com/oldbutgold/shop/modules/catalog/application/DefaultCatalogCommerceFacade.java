@@ -4,6 +4,9 @@ import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductEnt
 import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductMediaEntity;
 import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductMediaRepository;
 import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductRepository;
+import com.oldbutgold.shop.modules.commerce.application.CartAvailabilityNotificationFacade;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -16,6 +19,12 @@ import java.util.Optional;
 public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
     private final ProductRepository productRepository;
     private final ProductMediaRepository productMediaRepository;
+    private CartAvailabilityNotificationFacade cartAvailabilityNotifications;
+
+    @Autowired(required = false)
+    public void setCartAvailabilityNotifications(@Lazy CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
+        this.cartAvailabilityNotifications = cartAvailabilityNotifications;
+    }
 
     public DefaultCatalogCommerceFacade(ProductRepository productRepository,
                                         ProductMediaRepository productMediaRepository) {
@@ -85,12 +94,14 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
             }
             product.setQuantityHeld(product.getQuantityHeld() + 1);
             product.touch(now);
-            productRepository.save(product);
+            productRepository.saveAndFlush(product);
+            notifyCartAvailability(productId, "FACADE_RESERVE", orderId);
             return;
         }
 
         product.reserve(orderId, reservedUntil, now);
-        productRepository.save(product);
+        productRepository.saveAndFlush(product);
+        notifyCartAvailability(productId, "FACADE_RESERVE", orderId);
     }
 
     @Override
@@ -102,10 +113,12 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
         if (product != null) {
             if ("UC83".equals(product.getWorkflowModel())) {
                 productRepository.releaseUc83Reservations(productId, orderId);
+                notifyCartAvailability(productId, "FACADE_RELEASE", orderId);
                 return;
             }
             product.releaseReservation(orderId, now);
-            productRepository.save(product);
+            productRepository.saveAndFlush(product);
+            notifyCartAvailability(productId, "FACADE_RELEASE", orderId);
         }
     }
 
@@ -122,11 +135,19 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
                 }
                 product.setQuantitySold(product.getQuantitySold() + 1);
                 product.touch(now);
-                productRepository.save(product);
+                productRepository.saveAndFlush(product);
+                notifyCartAvailability(productId, "FACADE_SOLD", orderId);
                 return;
             }
             product.markSold(orderId, now);
-            productRepository.save(product);
+            productRepository.saveAndFlush(product);
+            notifyCartAvailability(productId, "FACADE_SOLD", orderId);
+        }
+    }
+
+    private void notifyCartAvailability(long productId, String triggerSource, long orderId) {
+        if (cartAvailabilityNotifications != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(productId, triggerSource, String.valueOf(orderId));
         }
     }
 

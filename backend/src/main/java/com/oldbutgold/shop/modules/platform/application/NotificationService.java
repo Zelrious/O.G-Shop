@@ -102,6 +102,7 @@ public class NotificationService implements PlatformNotificationFacade {
             case "KTV_CHAT_MODERATION" -> resolveKtvChatModeration(item, roles, fallbackPath);
             case "KTV_ESCROW" -> resolveKtvEscrow(item, roles, fallbackPath);
             case "PRODUCT_DETAIL" -> resolveProductDetail(item, userId, roles, fallbackPath);
+            case "CART_ITEM" -> resolveCartItem(item, userId, roles, fallbackPath);
             case "ADMIN_BROADCAST" -> allowed(
                     item,
                     "ADMIN_BROADCAST",
@@ -282,6 +283,44 @@ public class NotificationService implements PlatformNotificationFacade {
             }
         }
         return allowed(item, "PRODUCT_DETAIL", "PRODUCT", item.productId(), "/products/" + item.productId(), fallbackPath);
+    }
+
+    private NotificationDtos.TargetResolution resolveCartItem(
+            NotificationDtos.Item item,
+            long userId,
+            Set<String> roles,
+            String fallbackPath
+    ) {
+        if (!isCustomer(roles)) {
+            return blocked(item, STATUS_FORBIDDEN, "CART_ITEM", "PRODUCT", item.productId(),
+                    fallbackPath, null, "Tài khoản hiện tại không hỗ trợ giỏ hàng mua sắm.");
+        }
+        if (item.productId() == null || item.productId() <= 0) {
+            return blocked(item, STATUS_MISSING_REFERENCE, "CART_ITEM", "PRODUCT", null,
+                    "/cart", "/cart", "Thông báo thiếu mã sản phẩm. Bạn có thể quay lại giỏ hàng để kiểm tra.");
+        }
+        var infoOpt = repository.findProductAccessInfo(item.productId());
+        if (infoOpt.isEmpty() || infoOpt.get().deleted() || !"ACTIVE".equalsIgnoreCase(infoOpt.get().status())) {
+            return blocked(item, STATUS_NOT_FOUND, "CART_ITEM", "PRODUCT", item.productId(),
+                    "/cart", "/cart",
+                    "Tin sản phẩm đã bị ẩn, gỡ hoặc không còn mở bán. Bạn có thể quay lại giỏ hàng để xem lại hoặc gỡ món này.");
+        }
+        var info = infoOpt.get();
+        if (info.sellerId() != userId && negotiatedCheckoutFacade != null) {
+            try {
+                Set<Long> blockedSellers = negotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(userId);
+                if (blockedSellers == null || blockedSellers.contains(info.sellerId())) {
+                    return blocked(item, STATUS_NOT_FOUND, "CART_ITEM", "PRODUCT", item.productId(),
+                            "/cart", "/cart",
+                            "Sản phẩm không còn khả dụng để xem hoặc mua do hạn chế chặn giữa hai tài khoản. Bạn có thể quay lại giỏ hàng để gỡ món này.");
+                }
+            } catch (RuntimeException ex) {
+                return blocked(item, STATUS_NOT_FOUND, "CART_ITEM", "PRODUCT", item.productId(),
+                        "/cart", "/cart",
+                        "Chưa thể kiểm tra quyền xem tin sản phẩm lúc này. Bạn có thể quay lại giỏ hàng.");
+            }
+        }
+        return allowed(item, "CART_ITEM", "PRODUCT", item.productId(), "/cart?highlightProductId=" + item.productId(), "/cart");
     }
 
     private NotificationDtos.TargetResolution resolveSellerListing(

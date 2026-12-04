@@ -39,6 +39,15 @@ public class SellerProductService {
     private final PlatformAuditFacade platformAuditFacade;
     private final Clock clock;
     private final ListingWorkflowService listingWorkflow;
+    private com.oldbutgold.shop.modules.commerce.application.CartAvailabilityNotificationFacade cartAvailabilityNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCartAvailabilityNotifications(
+            @org.springframework.context.annotation.Lazy
+            com.oldbutgold.shop.modules.commerce.application.CartAvailabilityNotificationFacade cartAvailabilityNotifications
+    ) {
+        this.cartAvailabilityNotifications = cartAvailabilityNotifications;
+    }
 
     public SellerProductService(ProductRepository productRepository,
                                 CategoryRepository categoryRepository,
@@ -211,6 +220,7 @@ public class SellerProductService {
         ProductEntity saved = productRepository.save(product);
         productRepository.flush();
         List<ProductMediaEntity> mediaList = productMediaRepository.findByProductIdOrderByDisplayOrderAscIdAsc(productId);
+        notifyCartAvailability(productId, "SELLER_EDIT");
         return CatalogDtos.SellerProductDetailResponse.from(saved, categories, mediaList);
     }
 
@@ -259,6 +269,8 @@ public class SellerProductService {
         product.bumpContentRevision();
         product.touch(clock.instant());
         productRepository.save(product);
+        productRepository.flush();
+        notifyCartAvailability(productId, "SELLER_MEDIA_UPLOAD");
         return CatalogDtos.MediaUploadResponse.from(saved);
     }
 
@@ -276,6 +288,14 @@ public class SellerProductService {
         product.bumpContentRevision();
         product.touch(clock.instant());
         productRepository.save(product);
+        productRepository.flush();
+        notifyCartAvailability(productId, "SELLER_MEDIA_DELETE");
+    }
+
+    private void notifyCartAvailability(long productId, String source) {
+        if (cartAvailabilityNotifications != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(productId, source, String.valueOf(productId));
+        }
     }
 
     public CatalogDtos.SellerProductDetailResponse submitProduct(long sellerId, long productId) {
@@ -345,6 +365,10 @@ public class SellerProductService {
         listingWorkflow.ensurePublishable(product);
         product.publish(clock.instant());
         ProductEntity saved = productRepository.save(product);
+        productRepository.flush();
+        if (cartAvailabilityNotifications != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(productId, "SELLER_PUBLISH", String.valueOf(productId));
+        }
         List<ProductMediaEntity> mediaList = productMediaRepository.findByProductIdOrderByDisplayOrderAscIdAsc(productId);
         return CatalogDtos.SellerProductDetailResponse.from(saved, categories, mediaList);
     }
@@ -358,6 +382,10 @@ public class SellerProductService {
 
         product.hide(clock.instant());
         ProductEntity saved = productRepository.save(product);
+        productRepository.flush();
+        if (cartAvailabilityNotifications != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(productId, "SELLER_HIDE", String.valueOf(productId));
+        }
         List<ProductMediaEntity> mediaList = productMediaRepository.findByProductIdOrderByDisplayOrderAscIdAsc(productId);
         return CatalogDtos.SellerProductDetailResponse.from(saved, categories, mediaList);
     }

@@ -95,6 +95,18 @@ describe('Private notifications & UC60 routing', () => {
         ['BUYER']
       )
     ).toBe('/notifications?notificationId=7');
+    expect(
+      notificationTarget(
+        { ...item, id: 8, type: 'CART_ITEM_OUT_OF_STOCK', destination: 'CART_ITEM', productId: 55 },
+        ['BUYER']
+      )
+    ).toBe('/cart?highlightProductId=55');
+    expect(
+      notificationTarget(
+        { ...item, id: 8, type: 'CART_ITEM_OUT_OF_STOCK', destination: 'CART_ITEM', productId: 55 },
+        ['KTV']
+      )
+    ).toBeNull();
   });
 
   it.each(['BUYER', 'SELLER'] as const)('opens the correct order for the %s role of a dual-role account', async role => {

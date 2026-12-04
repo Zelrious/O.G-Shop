@@ -69,7 +69,7 @@ public class NotificationRepository {
                     WHEN COALESCE(n.target_data->>'destination', '') = 'KTV_CHAT_MODERATION'
                          OR n.reference_type = 'CHAT_REPORT' THEN NULL
                     WHEN n.reference_type = 'PRODUCT' THEN n.reference_id
-                    WHEN COALESCE(n.target_data->>'destination', '') IN ('SELLER_LISTING', 'KTV_MODERATION', 'PRODUCT_DETAIL')
+                    WHEN COALESCE(n.target_data->>'destination', '') IN ('SELLER_LISTING', 'KTV_MODERATION', 'PRODUCT_DETAIL', 'CART_ITEM')
                          AND (n.target_data->>'productId') ~ '^[0-9]+$' THEN (n.target_data->>'productId')::bigint
                     ELSE NULL
                 END AS "productId",
@@ -218,7 +218,8 @@ public class NotificationRepository {
                   'CHAT_MODERATION_NOTIFICATION',
                   'CASE_NOTIFICATION',
                   'SYSTEM_FEE_NOTIFICATION',
-                  'BROADCAST_NOTIFICATION'
+                  'BROADCAST_NOTIFICATION',
+                  'CART_NOTIFICATION'
               )
               AND published_at IS NULL AND available_at<=CURRENT_TIMESTAMP
             ORDER BY occurred_at,event_id LIMIT 50 FOR UPDATE SKIP LOCKED

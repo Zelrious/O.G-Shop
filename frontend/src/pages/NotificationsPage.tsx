@@ -324,16 +324,22 @@ export function NotificationsPage() {
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {routeFeedback.nextStepPath && (
                   <Link to={routeFeedback.nextStepPath} className="og-button og-button--primary og-button--sm">
-                    Hoàn tất xác minh eKYC
+                    {routeFeedback.nextStepPath.startsWith('/cart')
+                      ? 'Quay lại giỏ hàng'
+                      : 'Hoàn tất xác minh eKYC'}
                   </Link>
                 )}
-                <Link
-                  to={routeFeedback.fallbackPath}
-                  className="og-button og-button--outline og-button--sm"
-                  onClick={() => clearRouteFeedback()}
-                >
-                  Về danh sách thông báo
-                </Link>
+                {routeFeedback.fallbackPath !== routeFeedback.nextStepPath && (
+                  <Link
+                    to={routeFeedback.fallbackPath}
+                    className="og-button og-button--outline og-button--sm"
+                    onClick={() => clearRouteFeedback()}
+                  >
+                    {routeFeedback.fallbackPath.startsWith('/cart')
+                      ? 'Quay lại giỏ hàng'
+                      : 'Về danh sách thông báo'}
+                  </Link>
+                )}
               </div>
             </div>
           </Alert>
