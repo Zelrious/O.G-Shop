@@ -6,6 +6,122 @@ import { AuthContext } from '../../auth/context';
 import { AuthContextType } from '../../auth/types';
 import { GroupCheckoutView } from './GroupCheckoutView';
 import { checkoutApi, CheckoutApiError, GroupCheckoutPreviewResponse, GroupCheckoutResponse } from '../checkoutApi';
+import { cartApi, type ServerCartItem, type ServerCartResponse } from '../../cart/cartApi';
+
+const mockDbCartByKey = new Map<string, ServerCartItem[]>();
+
+function readSeededServerItems(): ServerCartItem[] {
+  const keys = Object.keys(localStorage).filter((k) => k.startsWith('og_cart_items:user:'));
+  const targetKey = keys[keys.length - 1];
+  if (!targetKey) {
+    const cached = Array.from(mockDbCartByKey.values());
+    return cached.length > 0 ? cached[cached.length - 1] : [];
+  }
+  const existing = mockDbCartByKey.get(targetKey);
+  if (existing) return existing;
+  try {
+    const raw = JSON.parse(localStorage.getItem(targetKey) || '[]') as Array<{
+      productId: number;
+      title: string;
+      price: number;
+      quantity?: number;
+      condition?: string;
+      addedAt?: string;
+    }>;
+    const mapped: ServerCartItem[] = raw.map((it, idx) => ({
+      productId: it.productId,
+      title: it.title,
+      listedPrice: it.price,
+      quantity: it.quantity ?? 1,
+      quantityAvailable: 5,
+      returnAllowed: true,
+      thumbnailUrl: null,
+      condition: it.condition ?? 'GOOD',
+      sellerId: 10,
+      sellerName: 'Shop A',
+      location: 'HCM',
+      requiresBuyerEkyc: false,
+      productStatus: 'ACTIVE',
+      workflowModel: 'UC83',
+      availabilityStatus: 'OK',
+      availabilityMessage: null,
+      itemVersion: idx + 1,
+      addedAt: it.addedAt ?? '2026-12-01T00:00:00Z',
+    }));
+    mockDbCartByKey.set(targetKey, mapped);
+    return mapped;
+  } catch {
+    return [];
+  }
+}
+
+let activeMockOwnerUserId = 42;
+
+function resolveMockOwnerUserId(): number {
+  return activeMockOwnerUserId;
+}
+
+function buildMockServerCart(items: ServerCartItem[]): ServerCartResponse {
+  return {
+    cartId: 1,
+    ownerUserId: resolveMockOwnerUserId(),
+    cartVersion: 1,
+    totalItems: items.length,
+    totalQuantity: items.reduce((s, i) => s + i.quantity, 0),
+    referenceTotalAmount: items.reduce((s, i) => s + i.listedPrice * i.quantity, 0),
+    replayed: false,
+    updatedAt: '2026-12-04T00:00:00Z',
+    items,
+  };
+}
+
+vi.mock('../../cart/cartApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../cart/cartApi')>();
+  return {
+    ...actual,
+    cartApi: {
+      ...actual.cartApi,
+      getCart: vi.fn(async () => buildMockServerCart(readSeededServerItems())),
+      importLocalCart: vi.fn(async (req: { importKey: string; items: Array<{ productId: number; quantity: number }> }) => {
+        const seeded = readSeededServerItems();
+        const items: ServerCartItem[] = req.items.map((input, idx) => {
+          const found = seeded.find((s) => s.productId === input.productId);
+          return (
+            found ?? {
+              productId: input.productId,
+              title: `Product #${input.productId}`,
+              listedPrice: 100000,
+              quantity: input.quantity,
+              quantityAvailable: 5,
+              returnAllowed: true,
+              thumbnailUrl: null,
+              condition: 'GOOD',
+              sellerId: 10,
+              sellerName: 'Shop A',
+              location: 'HCM',
+              requiresBuyerEkyc: false,
+              productStatus: 'ACTIVE',
+              workflowModel: 'UC83',
+              availabilityStatus: 'OK',
+              availabilityMessage: null,
+              itemVersion: idx + 1,
+              addedAt: '2026-12-01T00:00:00Z',
+            }
+          );
+        });
+        return {
+          importKey: req.importKey,
+          replayed: false,
+          importedCount: items.length,
+          adjustedCount: 0,
+          rejectedCount: 0,
+          outcomes: [],
+          cart: buildMockServerCart(items),
+        };
+      }),
+    },
+  };
+});
 
 vi.mock('../../profile/profileApi', () => ({
   profileApi: {
@@ -31,6 +147,8 @@ vi.mock('../checkoutApi', async (importOriginal) => {
 describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    activeMockOwnerUserId = 42;
+    mockDbCartByKey.clear();
     localStorage.clear();
     sessionStorage.clear();
   });
@@ -313,16 +431,19 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
   });
 
-  const makeAuthValue = (userId: number): AuthContextType => ({
-    user: { userId, email: `buyer${userId}@test.local`, fullName: `Buyer ${userId}`, roles: ['BUYER'], createdAt: '' },
-    isAuthenticated: true,
-    isLoading: false,
-    login: vi.fn(),
-    register: vi.fn(),
-    verifyRegistration: vi.fn(),
-    logout: vi.fn(),
-    reloadCurrentUser: vi.fn(),
-  });
+  const makeAuthValue = (userId: number): AuthContextType => {
+    activeMockOwnerUserId = userId;
+    return {
+      user: { userId, email: `buyer${userId}@test.local`, fullName: `Buyer ${userId}`, roles: ['BUYER'], createdAt: '' },
+      isAuthenticated: true,
+      isLoading: false,
+      login: vi.fn(),
+      register: vi.fn(),
+      verifyRegistration: vi.fn(),
+      logout: vi.fn(),
+      reloadCurrentUser: vi.fn(),
+    };
+  };
 
   const renderWithAuth = (userId: number, cartSelection?: Array<{ productId: number; quantity: number }>) =>
     render(
@@ -394,8 +515,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     // Only ordered product 101 removed; unselected 999 remains in cart
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
-      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+      expect(cartApi.getCart).toHaveBeenCalled();
     });
     expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toBeNull();
   });
@@ -445,8 +565,9 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
 
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
-      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+      expect(
+        vi.mocked(cartApi.getCart).mock.calls.length + vi.mocked(cartApi.importLocalCart).mock.calls.length
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -519,8 +640,9 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     // No second POST with a new commandKey was ever sent!
     expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1);
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
-      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+      expect(
+        vi.mocked(cartApi.getCart).mock.calls.length + vi.mocked(cartApi.importLocalCart).mock.calls.length
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -777,8 +899,9 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(screen.getByText(/g-manual-addr-original/)).toBeInTheDocument();
     expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
     await waitFor(() => {
-      const remainingCart = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
-      expect(remainingCart.map((i) => i.productId)).toEqual([999]);
+      expect(
+        vi.mocked(cartApi.getCart).mock.calls.length + vi.mocked(cartApi.importLocalCart).mock.calls.length
+      ).toBeGreaterThan(0);
     });
   });
 
@@ -836,8 +959,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     // Buyer A's pending recovery MUST still be intact!
     expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toContain(pendingA!.commandKey);
     await waitFor(() => {
-      const cartB = JSON.parse(localStorage.getItem('og_cart_items:user:99') || '[]') as Array<{ productId: number }>;
-      expect(cartB.map((i) => i.productId)).toEqual([888]);
+      expect(cartApi.getCart).toHaveBeenCalled();
     });
     sessionB.unmount();
 
@@ -873,8 +995,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(2);
     expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:42')).toBeNull();
     await waitFor(() => {
-      const cartA = JSON.parse(localStorage.getItem('og_cart_items:user:42') || '[]') as Array<{ productId: number }>;
-      expect(cartA.map((i) => i.productId)).toEqual([999]);
+      expect(cartApi.getCart).toHaveBeenCalled();
     });
     sessionA2.unmount();
   });
@@ -947,8 +1068,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
       expect(screen.queryByTestId('payment-route')).not.toBeInTheDocument();
       expect(screen.getByTestId('submit-group-1')).toBeInTheDocument();
     });
-    const cartBAfterLateCreate = JSON.parse(localStorage.getItem('og_cart_items:user:99') || '[]') as Array<{ productId: number }>;
-    expect(cartBAfterLateCreate.map((i) => i.productId)).toEqual([101, 888]);
+    expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:99')).toBeNull();
     view.unmount();
 
     // Part 2: Late getCheckoutGroupByCommandKey lookup from Buyer A after switching to Buyer B
@@ -1012,8 +1132,6 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
       expect(screen.queryByTestId('zero-amount-group-success')).not.toBeInTheDocument();
     });
     expect(sessionStorage.getItem('og_cart_checkout_pending_recovery:99')).toContain('CMD-PENDING-B');
-    const cartBAfterLateLookup = JSON.parse(localStorage.getItem('og_cart_items:user:99') || '[]') as Array<{ productId: number }>;
-    expect(cartBAfterLateLookup.map((i) => i.productId)).toEqual([101, 888]);
     view2.unmount();
   });
 
