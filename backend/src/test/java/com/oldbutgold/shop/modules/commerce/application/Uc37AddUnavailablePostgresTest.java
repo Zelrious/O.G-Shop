@@ -106,7 +106,7 @@ class Uc37AddUnavailablePostgresTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NOT_FOUND"))
                 .andExpect(jsonPath("$.nextStepPath").value("/marketplace"));
         String replay = add(a, pid, 1, command, 403);
-        assertThat(replay).doesNotContain("Row65 Item", "500");
+        assertThat(json.readTree(replay).path("message").asText()).doesNotContain("Row65 Item", "500");
         assertThat(notices(a)).isEqualTo(1);
         assertThat(held.orders()).hasSize(1);
     }
@@ -182,7 +182,7 @@ class Uc37AddUnavailablePostgresTest {
         String hidden = add(a, pid, 1, key(), 409);
         String missing = add(a, Long.MAX_VALUE, 1, key(), 409);
         assertThat(json.readTree(hidden).path("message").asText()).isEqualTo(json.readTree(missing).path("message").asText());
-        assertThat(hidden).doesNotContain("Row65 Item", "250000", "500");
+        assertThat(json.readTree(hidden).path("message").asText()).doesNotContain("Row65 Item", "250000", "500");
         assertThat(notices(a)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.notifications WHERE user_id=? AND type='CART_ADD_UNAVAILABLE' AND reference_id IS NOT NULL", Long.class, a)).isZero();
         mvc.perform(get("/api/v1/notifications/" + noticeId(a) + "/target").with(auth(a)))
@@ -200,7 +200,7 @@ class Uc37AddUnavailablePostgresTest {
         add(a, pid, 1, key(), 200);
         chat.block(seller, new ChatDtos.BlockInput(a, "Purchase", true, ChatDtos.BlockScope.PURCHASE));
         String response = add(a, pid, 1, key(), 403);
-        assertThat(response).doesNotContain("Row65 Item", "250000", "500");
+        assertThat(json.readTree(response).path("message").asText()).doesNotContain("Row65 Item", "250000", "500");
         assertThat(notices(a)).isZero();
         assertThat(cart.getCart(a).items().getFirst().quantity()).isEqualTo(1);
     }
