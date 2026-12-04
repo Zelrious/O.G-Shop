@@ -3,7 +3,7 @@
 ## UC37 — B3.3 / chờ nghiệm thu PR
 
 - Đã triển khai lưu thông báo cho yêu cầu thêm giỏ bị từ chối, replay theo chủ tài khoản/nội dung, lỗi riêng tư và điều hướng tìm hàng.
-- PostgreSQL local 24/24 và frontend full 407 pass/5 skip và 2 ca điều hướng bổ sung đạt. Bàn giao thêm Chrome/API thật và full verify trên PostgreSQL sạch trong CI cùng SHA; dừng trước merge để review. UC16 và các phần việc của Khanh ngoài phạm vi.
+- PostgreSQL local 25/25 và frontend 409 pass/5 skip. Bàn giao thêm Chrome/API thật và full verify trên PostgreSQL sạch trong CI cùng SHA; dừng trước merge để review. UC16 và các phần việc của Khanh ngoài phạm vi.
 
 ## TASK-0132 — Gói K2: Mở Tiêu Xu Runtime 100% (`UC22`), Thưởng +3.000 Xu Đơn Mua Đầu (`BR-UC22-07`), `CheckoutView` Tiêu Xu & Nâng Cấp UX Đồng Kiểm (`UC28`) / VERIFIED
 

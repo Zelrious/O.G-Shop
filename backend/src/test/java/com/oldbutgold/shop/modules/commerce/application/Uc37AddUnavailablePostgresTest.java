@@ -30,6 +30,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -253,6 +254,20 @@ class Uc37AddUnavailablePostgresTest {
         jdbc.update("UPDATE og_compat.users SET status='SUSPENDED' WHERE user_id=?", a);
         add(a, pid, 1, key(), 403);
         assertThat(notices(a)).isZero();
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(15)
+    void ambientTransactionRetainingCartLockIsRejectedBeforeStartingAnyNewWork() {
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtext('uc23_cart'), hashtext(?))", Object.class, Long.toString(a));
+            assertThatThrownBy(() -> cart.addItem(a, new AddCartItemRequest(pid, 1, key())))
+                    .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
+            tx.setRollbackOnly();
+        });
+        assertThat(cart.getCart(a).items()).isEmpty();
+        assertThat(notices(a)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.audit_logs WHERE user_id=? AND entity_type='CART_ADD_ATTEMPT'", Long.class, a)).isZero();
     }
 
     private String add(long buyer, long product, int qty, String command, int expected) throws Exception {

@@ -76,8 +76,9 @@ public class CartService {
      * Accumulates quantity if the item is already present; validates live product visibility,
      * ownership, two-way block, and available stock without reserving inventory or fixing price.
      */
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    @Transactional(propagation = Propagation.NEVER)
     public CartResponse addItem(long buyerId, AddCartItemRequest request) {
+        // NEVER rejects ambient transactions instead of suspending their retained locks.
         // Expected rejection is DATA inside the transaction. Commit only its durable
         // notice/result, release all locks, then expose the HTTP error outside the tx.
         AddOutcome outcome;
