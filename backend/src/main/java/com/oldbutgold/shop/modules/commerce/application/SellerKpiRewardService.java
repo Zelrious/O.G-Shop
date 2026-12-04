@@ -1575,6 +1575,10 @@ public class SellerKpiRewardService {
                   AND r.status = 'RESOLVED'
                   AND r.resolved_by IS NOT NULL
                   AND og_has_role(r.resolved_by, 'KTV')
+                  -- Ledger-only reports created by DisputeRepository.recordPenalty() to satisfy the
+                  -- penalty_ledger FK/trigger are not user reports; the dispute itself is already
+                  -- reflected by the refund/dispute KPI criteria, so counting them would double-penalize.
+                  AND NOT starts_with(COALESCE(r.incident_key, ''), 'DISPUTE_PENALTY:')
                   AND r.resolved_at IS NOT NULL
                   AND r.resolved_at >= ?
                   AND r.resolved_at %s ?

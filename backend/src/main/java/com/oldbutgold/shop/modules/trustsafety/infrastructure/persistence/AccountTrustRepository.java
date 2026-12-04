@@ -49,6 +49,36 @@ public class AccountTrustRepository {
     }
     public Optional<Map<String,Object>> command(String key) { return jdbc.queryForList("SELECT event_id,case_id,actor_id,reason FROM og_compat.case_events WHERE command_key=?",key).stream().findFirst(); }
     public void lockCommand(String key) { jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,28))",Object.class,"case-response:"+key); }
+    public void lockReputation(long userId) {
+        jdbc.queryForObject(
+            "SELECT pg_advisory_xact_lock(hashtext('uc52_reputation'), hashtext(?))",
+            Object.class,
+            Long.toString(userId)
+        );
+    }
+    public List<Long> activeKtvIds() {
+        return jdbc.queryForList("""
+            SELECT u.user_id
+            FROM public.users u
+            WHERE u.record_type = 'users'
+              AND u.deleted_at IS NULL
+              AND u.status = 'ACTIVE'
+              AND COALESCE(u.governance_state, 'ACTIVE') = 'ACTIVE'
+              AND public.og_has_role(u.user_id, 'KTV')
+            ORDER BY u.user_id ASC
+            """, Long.class);
+    }
+    public String userDisplayName(long userId) {
+        var names = jdbc.query(
+            "SELECT full_name FROM og_compat.users WHERE user_id = ? LIMIT 1",
+            (rs, n) -> rs.getString(1),
+            userId
+        );
+        if (names.isEmpty() || names.getFirst() == null || names.getFirst().isBlank()) {
+            return "Người dùng #" + userId;
+        }
+        return names.getFirst().strip();
+    }
     public UUID respond(long userId,long caseId,String text,String key) {
         UUID id=UUID.randomUUID();
         jdbc.update("INSERT INTO og_compat.case_events(event_id,case_id,actor_id,event_type,reason,metadata,command_key) VALUES(?,?,?,'SUPPLEMENTED',?,'{\"partyResponse\":true}',?)",id,caseId,userId,text,key);

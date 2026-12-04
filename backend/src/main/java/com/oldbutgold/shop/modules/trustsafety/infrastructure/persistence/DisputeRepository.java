@@ -129,6 +129,10 @@ public class DisputeRepository {
         return new DisputePageResponse(items, totalRows, page, size);
     }
 
+    public void lockDispute(long disputeId) {
+        jdbc.query("SELECT dispute_id FROM public.dispute_cases WHERE dispute_id = ? FOR UPDATE", rs -> null, disputeId);
+    }
+
     public Optional<DisputeDetailDto> findDisputeById(long disputeId) {
         String sql = """
             SELECT d.dispute_id, d.order_id, d.buyer_id, COALESCE(b.full_name, 'Người mua #' || d.buyer_id) AS buyer_name,
@@ -316,39 +320,71 @@ public class DisputeRepository {
     }
 
     public void recordPenalty(long userId, int penaltyPoints, String reason, long decidedBy) {
+        recordPenalty(userId, penaltyPoints, reason, decidedBy, null);
+    }
+
+    public void recordPenalty(long userId, int penaltyPoints, String reason, long decidedBy, String commandKey) {
         if (penaltyPoints <= 0) return;
+        String safeReason = (reason != null && !reason.isBlank()) ? reason : "KTV xử phạt vi phạm từ tranh chấp đơn hàng";
+        String cmdKey = (commandKey != null && !commandKey.isBlank())
+                ? commandKey.trim()
+                : "DISPUTE_PENALTY:" + UUID.randomUUID();
+        Long existingCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM og_compat.penalty_ledger WHERE command_key = ?",
+                Long.class, cmdKey
+        );
+        if (existingCount != null && existingCount > 0) {
+            return;
+        }
+        Long policyId = ensureDisputePenaltyPolicy(decidedBy);
+        Long reportId = ensureDisputePenaltyReport(decidedBy, userId, safeReason, cmdKey);
         UUID entryId = UUID.randomUUID();
-        Instant now = Instant.now();
-        String cmdKey = "DISPUTE_PENALTY:" + entryId;
-        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) conn -> {
-            java.sql.Savepoint sp = null;
-            try {
-                sp = conn.setSavepoint("sp_dispute_penalty");
-            } catch (SQLException ignored) {}
-            try (var ps = conn.prepareStatement("""
-                    INSERT INTO og_compat.penalty_ledger (
-                      entry_id, user_id, points_delta, reason, decided_by, created_at, command_key
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """)) {
-                ps.setObject(1, entryId);
-                ps.setLong(2, userId);
-                ps.setInt(3, penaltyPoints);
-                ps.setString(4, reason);
-                ps.setLong(5, decidedBy);
-                ps.setTimestamp(6, Timestamp.from(now));
-                ps.setString(7, cmdKey);
-                ps.executeUpdate();
-                if (sp != null) {
-                    try { conn.releaseSavepoint(sp); } catch (SQLException ignored) {}
-                }
-            } catch (SQLException e) {
-                if (sp != null) {
-                    try { conn.rollback(sp); } catch (SQLException ignored) {}
-                    try { conn.releaseSavepoint(sp); } catch (SQLException ignored) {}
-                }
-            }
-            return null;
-        });
+        jdbc.update("""
+                INSERT INTO og_compat.penalty_ledger (
+                  entry_id, user_id, report_id, policy_id, points_delta, reason, decided_by, created_at, command_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, clock_timestamp(), ?)
+                """, entryId, userId, reportId, policyId, penaltyPoints, safeReason, decidedBy, cmdKey);
+    }
+
+    private Long ensureDisputePenaltyPolicy(long actorId) {
+        List<Long> preferred = jdbc.query(
+                "SELECT policy_id FROM og_compat.penalty_policies WHERE policy_code = 'DISPUTE_PENALTY_DEFAULT' ORDER BY policy_id ASC LIMIT 1",
+                (rs, n) -> rs.getLong(1)
+        );
+        if (!preferred.isEmpty()) {
+            return preferred.getFirst();
+        }
+        List<Long> any = jdbc.query(
+                "SELECT policy_id FROM og_compat.penalty_policies ORDER BY policy_id ASC LIMIT 1",
+                (rs, n) -> rs.getLong(1)
+        );
+        if (!any.isEmpty()) {
+            return any.getFirst();
+        }
+        return jdbc.queryForObject("""
+                INSERT INTO og_compat.penalty_policies(policy_code, thresholds, created_by, created_at)
+                VALUES('DISPUTE_PENALTY_DEFAULT', '[]'::jsonb, ?, clock_timestamp())
+                RETURNING policy_id
+                """, Long.class, actorId);
+    }
+
+    private Long ensureDisputePenaltyReport(long decidedBy, long targetUserId, String safeReason, String cmdKey) {
+        List<Long> existing = jdbc.query(
+                "SELECT report_id FROM og_compat.reports WHERE incident_key = ? AND status = 'RESOLVED' ORDER BY report_id ASC LIMIT 1",
+                (rs, n) -> rs.getLong(1),
+                cmdKey
+        );
+        if (!existing.isEmpty()) {
+            return existing.getFirst();
+        }
+        return jdbc.queryForObject("""
+                INSERT INTO og_compat.reports(
+                    reporter_id, reported_user_id, reason, description, status,
+                    resolution_note, resolved_by, resolved_at, incident_key
+                )
+                VALUES(?, ?, 'OTHER', ?, 'RESOLVED', ?, ?, clock_timestamp(), ?)
+                RETURNING report_id
+                """, Long.class, decidedBy, targetUserId, safeReason, safeReason, decidedBy, cmdKey);
     }
 
     public void saveReview(long orderId, long reviewerId, long revieweeId, int rating, String comment) {

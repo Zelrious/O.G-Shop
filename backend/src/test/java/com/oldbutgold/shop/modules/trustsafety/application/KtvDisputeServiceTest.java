@@ -89,7 +89,7 @@ class KtvDisputeServiceTest {
         assertThat(response.status()).isEqualTo("RETURN_APPROVED");
 
         verify(commerceDisputeFacade).resolveDisputeReturnApproved(1001L, "Chấp thuận trả hàng theo video unboxing");
-        verify(disputeRepository).recordPenalty(eq(301L), eq(7), contains("KTV phán quyết chấp thuận trả hàng"), eq(ktvId));
+        verify(disputeRepository).recordPenalty(eq(301L), eq(7), contains("KTV phán quyết chấp thuận trả hàng"), eq(ktvId), eq("DISPUTE_PENALTY:dispute:1:RETURN_APPROVED"));
         verify(disputeRepository).applyDecision(disputeId, ktvId, "RETURN_APPROVED", new BigDecimal("500000"), "Chấp thuận trả hàng theo video unboxing", 7);
     }
 
@@ -112,7 +112,7 @@ class KtvDisputeServiceTest {
 
         assertThat(response.verdictAction()).isEqualTo("RESOLVED_REFUND");
         verify(commerceDisputeFacade).resolveDisputeRefund(1001L, new BigDecimal("500000"), "Hàng giả/nhái nghiêm trọng, hoàn tiền ngay lập tức");
-        verify(disputeRepository).recordPenalty(eq(301L), eq(15), contains("KTV phán quyết hoàn tiền do lỗi người bán"), eq(ktvId));
+        verify(disputeRepository).recordPenalty(eq(301L), eq(15), contains("KTV phán quyết hoàn tiền do lỗi người bán"), eq(ktvId), eq("DISPUTE_PENALTY:dispute:2:RESOLVED_REFUND"));
         verify(disputeRepository).applyDecision(disputeId, ktvId, "RESOLVED_REFUND", new BigDecimal("500000"), "Hàng giả/nhái nghiêm trọng, hoàn tiền ngay lập tức", 15);
     }
 
@@ -135,7 +135,7 @@ class KtvDisputeServiceTest {
 
         assertThat(response.verdictAction()).isEqualTo("RESOLVED_RELEASE");
         verify(commerceDisputeFacade).resolveDisputeRelease(1001L, "Bác khiếu nại do người mua tráo hàng, video của seller chứng minh đóng gói nguyên seal");
-        verify(disputeRepository).recordPenalty(eq(201L), eq(5), contains("KTV phán quyết bác khiếu nại do người mua khiếu nại sai/bom hàng"), eq(ktvId));
+        verify(disputeRepository).recordPenalty(eq(201L), eq(5), contains("KTV phán quyết bác khiếu nại do người mua khiếu nại sai/bom hàng"), eq(ktvId), eq("DISPUTE_PENALTY:dispute:3:RESOLVED_RELEASE"));
         verify(disputeRepository).applyDecision(disputeId, ktvId, "RESOLVED_RELEASE", BigDecimal.ZERO, "Bác khiếu nại do người mua tráo hàng, video của seller chứng minh đóng gói nguyên seal", 5);
     }
 
