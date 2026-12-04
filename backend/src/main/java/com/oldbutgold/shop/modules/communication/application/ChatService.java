@@ -158,6 +158,18 @@ public class ChatService {
         var msg=repository.message(messageId).filter(m->m.conversation()==conversationId)
             .orElseThrow(()->problem(404,"CHAT_MESSAGE_NOT_FOUND","Không tìm thấy tin nhắn trong hội thoại này."));
         if(msg.sender()==actor)throw problem(400,"CANNOT_REPORT_OWN_MESSAGE","Không thể tự báo cáo tin nhắn của chính mình.");
+        var existingIncidentReports=repository.findIncidentReportsForUpdate(conversationId,msg.sender(),messageId);
+        if(existingIncidentReports!=null&&!existingIncidentReports.isEmpty()){
+            var decided=existingIncidentReports.stream().filter(r->!"PENDING".equals(r.status())).findFirst();
+            if(decided.isPresent()){
+                var d=decided.get();
+                String outcome="DISMISSED".equals(d.status())?"bác nghi vấn":"xử lý kiểm duyệt";
+                return new ReportResult(messageId,conversationId,"ALREADY_DECIDED",
+                    "Tin nhắn này đã được KTV "+outcome+" trước đó (hồ sơ #"+d.reportId()+").");
+            }
+            return new ReportResult(messageId,conversationId,"ALREADY_REPORTED",
+                "Tin nhắn này đã được ghi nhận báo cáo trước đó. Bộ phận kiểm duyệt sẽ xem xét.");
+        }
         if(repository.hasActiveUserReport(messageId,actor)){
             return new ReportResult(messageId,conversationId,"ALREADY_REPORTED","Bạn đã báo cáo tin nhắn này trước đó. Bộ phận kiểm duyệt sẽ xem xét.");
         }

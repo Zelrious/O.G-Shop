@@ -33,6 +33,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -72,6 +73,7 @@ class Uc56ChatModerationNotificationsPostgresTest {
     @Autowired private MockMvc mvc;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private ChatService chatService;
+    @Autowired private ChatRepository chatRepository;
     @Autowired private KtvChatModerationService ktvModerationService;
     @Autowired private ChatModerationRepository moderationRepository;
     @Autowired private NotificationService notificationService;
@@ -567,6 +569,390 @@ class Uc56ChatModerationNotificationsPostgresTest {
 
         assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(baselineRep);
         assertThat(penaltyLedgerCount(buyerId)).isEqualTo(baselineLedger);
+    }
+
+    @Test
+    @DisplayName("UC56 incident-level guard: manualFlag -> partner re-report -> all 3 decision APIs blocked for sanction & DISMISS, while another message still succeeds")
+    void manualFlagThenPartnerReReportBlocksAllThreeDecisionApisForSanctionAndDismiss() throws Exception {
+        // 1. Sanction case: KTV manually flags & restricts buyer on msg1
+        var msg1 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin nhắn bị KTV gắn cờ xử phạt", null));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/conversations/{convId}/messages/{msgId}/manual-flag", conversationId, msg1.id())
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ManualFlagRequest("HARASSMENT_THREAT", "RESTRICT_CHAT", 7, 14, "Xử phạt thủ công"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("RESOLVED"))
+            .andExpect(jsonPath("$.decisionAction").value("RESTRICT_CHAT"))
+            .andExpect(jsonPath("$.reputationPenalty").value(7));
+        drainOutbox();
+
+        long reportId1 = jdbc.queryForObject(
+            "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ?",
+            Long.class, conversationId, msg1.id()
+        );
+        int repCountAfterManual1 = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ?",
+            Integer.class, conversationId, msg1.id()
+        );
+        long ktvNoticeCountBefore = notificationService.list(ktvId, 0, 50).items().size();
+
+        // Partner tries to re-report the exact same message -> returns ALREADY_DECIDED, creates 0 new reports & 0 KTV notices
+        mvc.perform(post("/api/v1/chat/conversations/{convId}/messages/{msgId}/report", conversationId, msg1.id())
+                .with(auth(sellerId, "BUYER", "SELLER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportMessage("Đối tác báo cáo lại cùng tin"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ALREADY_DECIDED"));
+        drainOutbox();
+
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ?",
+            Integer.class, conversationId, msg1.id()
+        )).isEqualTo(repCountAfterManual1);
+        assertThat(notificationService.list(ktvId, 0, 50).items().size()).isEqualTo(ktvNoticeCountBefore);
+
+        // Attempt all 3 KTV decision APIs on the same incident -> all return 409 REPORT_ALREADY_DECIDED
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/{id}/decision", reportId1)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("WARN", 5, null, "retry decide"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(msg1.id()), List.of(), "WARN", 5, null, "retry batch"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/conversations/{convId}/messages/{msgId}/manual-flag", conversationId, msg1.id())
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ManualFlagRequest("HARASSMENT_THREAT", "WARN", 5, null, "retry manual"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+
+        drainOutbox();
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(93);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(1);
+        assertThat(violationScore(buyerId)).isEqualTo(1);
+        assertThat(chatRestrictedUntil(buyerId)).isNotNull();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(1);
+
+        // 2. DISMISS case on msg2 (clear chat restriction so buyer can send msg2 & msg3)
+        jdbc.update("UPDATE public.users SET chat_restricted_until = NULL WHERE user_id = ?", buyerId);
+        var msg2 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin nhắn bị gắn cờ nhưng KTV bác", null));
+        var msg3 = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin nhắn khác vẫn xử lý bình thường", null));
+
+        mvc.perform(post("/api/v1/ktv/chat-moderation/conversations/{convId}/messages/{msgId}/manual-flag", conversationId, msg2.id())
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ManualFlagRequest("PHONE_LEAK", "DISMISS", 10, 14, "Bác nghi vấn thủ công"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("DISMISSED"))
+            .andExpect(jsonPath("$.decisionAction").value("DISMISS"))
+            .andExpect(jsonPath("$.reputationPenalty").value(0));
+
+        long reportId2 = jdbc.queryForObject(
+            "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ?",
+            Long.class, conversationId, msg2.id()
+        );
+
+        // Partner re-reports msg2 -> ALREADY_DECIDED, zero new report
+        mvc.perform(post("/api/v1/chat/conversations/{convId}/messages/{msgId}/report", conversationId, msg2.id())
+                .with(auth(sellerId, "BUYER", "SELLER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportMessage("Báo cáo lại tin đã DISMISS"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ALREADY_DECIDED"));
+
+        // All 3 APIs return 409 REPORT_ALREADY_DECIDED
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/{id}/decision", reportId2)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("WARN", 5, null, "retry after dismiss"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(msg2.id()), List.of(), "WARN", 5, null, "retry batch after dismiss"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/conversations/{convId}/messages/{msgId}/manual-flag", conversationId, msg2.id())
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ManualFlagRequest("PHONE_LEAK", "WARN", 5, null, "retry manual after dismiss"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+
+        drainOutbox();
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(93);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(1);
+        assertThat(violationScore(buyerId)).isEqualTo(1);
+        assertThat(chatRestrictedUntil(buyerId)).isNull();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(1);
+
+        // 3. Another message (msg3) in the same conversation is STILL processed normally
+        mvc.perform(post("/api/v1/chat/conversations/{convId}/messages/{msgId}/report", conversationId, msg3.id())
+                .with(auth(sellerId, "BUYER", "SELLER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportMessage("Báo cáo tin khác"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("REPORTED"));
+        long reportId3 = jdbc.queryForObject(
+            "SELECT report_id FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ?",
+            Long.class, conversationId, msg3.id()
+        );
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/{id}/decision", reportId3)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("WARN", 4, null, "Xử lý tin khác bình thường"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("RESOLVED"))
+            .andExpect(jsonPath("$.reputationPenalty").value(4));
+        drainOutbox();
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(89);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(2);
+        assertThat(violationScore(buyerId)).isEqualTo(2);
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("UC56 legacy multi-report fixtures: stale PENDING reflects existing decision without re-sanction; conflicting/multi-sanctioned incidents flagged for reconciliation")
+    void legacyMultiReportFixturesReflectExistingDecisionAndDetectAnomalies() throws Exception {
+        var msgResolvedLegacy = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin legacy đã RESOLVED có hồ sơ PENDING dư", null));
+        var msgDismissedLegacy = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin legacy đã DISMISSED có hồ sơ PENDING dư", null));
+        var msgConflicting = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin legacy mâu thuẫn quyết định", null));
+        var msgMultiSanctioned = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin legacy đã bị phạt nhiều lần", null));
+
+        // Fixture 1: 1 RESOLVED + 2 stale PENDING for msgResolvedLegacy
+        long decidedId1 = jdbc.queryForObject("""
+            INSERT INTO public.chat_moderation_reports(
+                conversation_id, offender_id, reporter_id, flagged_message_id, violation_type, severity_level,
+                status, flagged_content, context_snippet, decision_action, reputation_penalty, decision_note,
+                resolved_by, resolved_at, created_at
+            ) VALUES (?, ?, ?, ?, 'HARASSMENT_THREAT', 'HIGH', 'RESOLVED', ?, '[]', 'WARN', 6, 'Quyết định gốc hồ sơ cũ', ?, NOW(), NOW())
+            RETURNING report_id
+            """, Long.class, conversationId, buyerId, ktvId, msgResolvedLegacy.id(), msgResolvedLegacy.content(), ktvId);
+        long stalePending1 = chatRepository.createModerationReport(
+            conversationId, buyerId, sellerId, msgResolvedLegacy.id(), "USER_REPORTED", "MEDIUM", "PENDING", msgResolvedLegacy.content(), "[]"
+        );
+        long stalePending2 = chatRepository.createModerationReport(
+            conversationId, buyerId, sellerId, msgResolvedLegacy.id(), "USER_REPORTED", "MEDIUM", "PENDING", msgResolvedLegacy.content(), "[]"
+        );
+
+        // Read on stalePending1 immediately reflects canonical decision
+        mvc.perform(get("/api/v1/ktv/chat-moderation/reports/{id}", stalePending1)
+                .with(auth(ktvId, "KTV")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("RESOLVED"))
+            .andExpect(jsonPath("$.decisionAction").value("WARN"))
+            .andExpect(jsonPath("$.resolvedBy").value(ktvId))
+            .andExpect(jsonPath("$.decisionNote").value("[Đồng bộ từ hồ sơ #" + decidedId1 + "] Quyết định gốc hồ sơ cũ"));
+
+        // Write via decide() on stalePending1 -> 409 REPORT_ALREADY_DECIDED, syncs stalePending1 & stalePending2 in DB with 0 penalty & 0 new sanctions
+        int ledgerBefore = penaltyLedgerCount(buyerId);
+        int scoreBefore = violationScore(buyerId);
+        long noticesBefore = sanctionNoticeCount(buyerId);
+
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/{id}/decision", stalePending1)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("RESTRICT_CHAT", 15, 30, "Cố phạt lại hồ sơ cũ"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+
+        for (long sid : List.of(stalePending1, stalePending2)) {
+            Map<String, Object> row = jdbc.queryForMap(
+                "SELECT status, decision_action, reputation_penalty, decision_note, resolved_by FROM public.chat_moderation_reports WHERE report_id = ?",
+                sid
+            );
+            assertThat(row.get("status")).isEqualTo("RESOLVED");
+            assertThat(row.get("decision_action")).isEqualTo("WARN");
+            assertThat(((Number) row.get("reputation_penalty")).intValue()).isEqualTo(0);
+            assertThat(row.get("resolved_by")).isEqualTo(ktvId);
+            assertThat(row.get("decision_note").toString()).contains("#" + decidedId1).contains("Quyết định gốc hồ sơ cũ");
+        }
+        drainOutbox();
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(ledgerBefore);
+        assertThat(violationScore(buyerId)).isEqualTo(scoreBefore);
+        assertThat(chatRestrictedUntil(buyerId)).isNull();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(noticesBefore);
+
+        // Fixture 2: 1 DISMISSED + 1 stale PENDING for msgDismissedLegacy -> batch-decision returns 409 and syncs stale row to DISMISSED
+        long decidedDismissId = jdbc.queryForObject("""
+            INSERT INTO public.chat_moderation_reports(
+                conversation_id, offender_id, reporter_id, flagged_message_id, violation_type, severity_level,
+                status, flagged_content, context_snippet, decision_action, reputation_penalty, decision_note,
+                resolved_by, resolved_at, created_at
+            ) VALUES (?, ?, ?, ?, 'PHONE_LEAK', 'MEDIUM', 'DISMISSED', ?, '[]', 'DISMISS', 0, 'Đã bác hồ sơ cũ', ?, NOW(), NOW())
+            RETURNING report_id
+            """, Long.class, conversationId, buyerId, ktvId, msgDismissedLegacy.id(), msgDismissedLegacy.content(), ktvId);
+        long staleDismissPending = chatRepository.createModerationReport(
+            conversationId, buyerId, sellerId, msgDismissedLegacy.id(), "USER_REPORTED", "MEDIUM", "PENDING", msgDismissedLegacy.content(), "[]"
+        );
+
+        mvc.perform(post("/api/v1/ktv/chat-moderation/batch-decision")
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new BatchDecisionRequest(conversationId, List.of(), List.of(staleDismissPending), "WARN", 10, null, "Cố phạt lại sau DISMISS"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("REPORT_ALREADY_DECIDED"));
+
+        Map<String, Object> syncedDismissRow = jdbc.queryForMap(
+            "SELECT status, decision_action, reputation_penalty, decision_note, resolved_by FROM public.chat_moderation_reports WHERE report_id = ?",
+            staleDismissPending
+        );
+        assertThat(syncedDismissRow.get("status")).isEqualTo("DISMISSED");
+        assertThat(syncedDismissRow.get("decision_action")).isEqualTo("DISMISS");
+        assertThat(((Number) syncedDismissRow.get("reputation_penalty")).intValue()).isEqualTo(0);
+        assertThat(syncedDismissRow.get("resolved_by")).isEqualTo(ktvId);
+        assertThat(syncedDismissRow.get("decision_note").toString()).contains("#" + decidedDismissId);
+
+        // Fixture 3: Conflicting legacy decisions (RESOLVED/WARN vs DISMISSED/DISMISS) & Multi-sanctioned legacy incident (2x RESOLVED penalty 5)
+        jdbc.update("""
+            INSERT INTO public.chat_moderation_reports(
+                conversation_id, offender_id, reporter_id, flagged_message_id, violation_type, severity_level,
+                status, flagged_content, context_snippet, decision_action, reputation_penalty, decision_note,
+                resolved_by, resolved_at, created_at
+            ) VALUES
+            (?, ?, ?, ?, 'PHONE_LEAK', 'MEDIUM', 'RESOLVED', ?, '[]', 'WARN', 5, 'Phạt lần 1', ?, NOW(), NOW()),
+            (?, ?, ?, ?, 'PHONE_LEAK', 'MEDIUM', 'DISMISSED', ?, '[]', 'DISMISS', 0, 'Bác mâu thuẫn', ?, NOW(), NOW())
+            """,
+            conversationId, buyerId, ktvId, msgConflicting.id(), msgConflicting.content(), ktvId,
+            conversationId, buyerId, sellerId, msgConflicting.id(), msgConflicting.content(), ktvId
+        );
+        long conflictPending = chatRepository.createModerationReport(
+            conversationId, buyerId, sellerId, msgConflicting.id(), "USER_REPORTED", "MEDIUM", "PENDING", msgConflicting.content(), "[]"
+        );
+
+        jdbc.update("""
+            INSERT INTO public.chat_moderation_reports(
+                conversation_id, offender_id, reporter_id, flagged_message_id, violation_type, severity_level,
+                status, flagged_content, context_snippet, decision_action, reputation_penalty, decision_note,
+                resolved_by, resolved_at, created_at
+            ) VALUES
+            (?, ?, ?, ?, 'PHONE_LEAK', 'MEDIUM', 'RESOLVED', ?, '[]', 'WARN', 5, 'Phạt trùng 1', ?, NOW(), NOW()),
+            (?, ?, ?, ?, 'PHONE_LEAK', 'MEDIUM', 'RESOLVED', ?, '[]', 'WARN', 5, 'Phạt trùng 2', ?, NOW(), NOW())
+            """,
+            conversationId, buyerId, ktvId, msgMultiSanctioned.id(), msgMultiSanctioned.content(), ktvId,
+            conversationId, buyerId, sellerId, msgMultiSanctioned.id(), msgMultiSanctioned.content(), ktvId
+        );
+        long multiPending = chatRepository.createModerationReport(
+            conversationId, buyerId, sellerId, msgMultiSanctioned.id(), "USER_REPORTED", "MEDIUM", "PENDING", msgMultiSanctioned.content(), "[]"
+        );
+
+        var anomalies = ktvModerationService.findLegacyIncidentAnomalies();
+        assertThat(anomalies).anySatisfy(a -> {
+            assertThat(a.flaggedMessageId()).isEqualTo(msgConflicting.id());
+            assertThat(a.anomalyType()).isEqualTo("CONFLICTING_DECISIONS");
+            assertThat(a.decidedCount()).isEqualTo(2);
+        });
+        assertThat(anomalies).anySatisfy(a -> {
+            assertThat(a.flaggedMessageId()).isEqualTo(msgMultiSanctioned.id());
+            assertThat(a.anomalyType()).isEqualTo("MULTIPLE_SANCTIONS");
+            assertThat(a.decidedCount()).isEqualTo(2);
+            assertThat(a.totalReputationPenalty()).isEqualTo(10);
+        });
+
+        // Attempting new decision on conflicting / multi-sanctioned legacy incident returns 409 LEGACY_MODERATION_CONFLICT
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/{id}/decision", conflictPending)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("WARN", 5, null, "attempt conflict"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("LEGACY_MODERATION_CONFLICT"));
+        mvc.perform(post("/api/v1/ktv/chat-moderation/reports/{id}/decision", multiPending)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new ReportDecisionRequest("WARN", 5, null, "attempt multi"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("LEGACY_MODERATION_CONFLICT"));
+
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(ledgerBefore);
+        assertThat(violationScore(buyerId)).isEqualTo(scoreBefore);
+    }
+
+    @Test
+    @DisplayName("UC56 concurrency: reportMessage vs manualFlagAndDecide AND two KTVs deciding two legacy PENDING reports for same message")
+    void concurrentReportVsManualFlagAndTwoKtvsDecidingSiblingLegacyReports() throws Exception {
+        long ktv2Id = createUser("uc56.ktv2." + UUID.randomUUID() + "@test.local", "UC56 KTV 2", List.of("KTV"));
+
+        // Concurrency 1: Partner reportMessage() vs KTV manualFlagAndDecide() on same message in independent transactions
+        var msgA = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin đồng thời báo cáo và gắn cờ thủ công", null));
+        List<Integer> pair1 = runConcurrentPair(
+            () -> {
+                var res = chatService.reportMessage(sellerId, conversationId, msgA.id(), new ReportMessage("Báo cáo đồng thời"));
+                return Set.of("REPORTED", "ALREADY_DECIDED", "ALREADY_REPORTED").contains(res.status()) ? 200 : 500;
+            },
+            () -> {
+                ktvModerationService.manualFlagAndDecide(
+                    conversationId, msgA.id(), ktvId,
+                    new ManualFlagRequest("HARASSMENT_THREAT", "RESTRICT_CHAT", 8, 14, "Gắn cờ đồng thời")
+                );
+                return 200;
+            }
+        );
+        assertThat(pair1).containsExactlyInAnyOrder(200, 200);
+        drainOutbox();
+
+        int pendingMsgA = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ? AND status = 'PENDING'",
+            Integer.class, conversationId, msgA.id()
+        );
+        int resolvedMsgA = jdbc.queryForObject(
+            "SELECT COUNT(*) FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ? AND status = 'RESOLVED'",
+            Integer.class, conversationId, msgA.id()
+        );
+        assertThat(pendingMsgA).isEqualTo(0);
+        assertThat(resolvedMsgA).isEqualTo(1);
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(92);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(1);
+        assertThat(violationScore(buyerId)).isEqualTo(1);
+        assertThat(chatRestrictedUntil(buyerId)).isNotNull();
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(1);
+
+        // Concurrency 2: Two legacy PENDING reports (r1, r2) for msgB -> two different KTVs call decide(r1) & decide(r2) concurrently
+        jdbc.update("UPDATE public.users SET chat_restricted_until = NULL WHERE user_id = ?", buyerId);
+        var msgB = chatService.send(buyerId, conversationId, new Send(UUID.randomUUID(), "Tin có 2 hồ sơ PENDING cũ cho 2 KTV xử lý đồng thời", null));
+        long legacyPendingA = chatRepository.createModerationReport(
+            conversationId, buyerId, sellerId, msgB.id(), "USER_REPORTED", "MEDIUM", "PENDING", msgB.content(), "[]"
+        );
+        long legacyPendingB = chatRepository.createModerationReport(
+            conversationId, buyerId, null, msgB.id(), "PHONE_LEAK", "MEDIUM", "PENDING", msgB.content(), "[]"
+        );
+
+        List<Integer> pair2 = runConcurrentPair(
+            () -> {
+                ktvModerationService.decide(legacyPendingA, ktvId, new ReportDecisionRequest("WARN", 6, null, "KTV 1 xử lý hồ sơ A"));
+                return 200;
+            },
+            () -> {
+                ktvModerationService.decide(legacyPendingB, ktv2Id, new ReportDecisionRequest("WARN", 6, null, "KTV 2 xử lý hồ sơ B"));
+                return 200;
+            }
+        );
+        assertThat(pair2).containsExactlyInAnyOrder(200, 409);
+        drainOutbox();
+
+        List<Map<String, Object>> msgBRows = jdbc.queryForList(
+            "SELECT report_id, status, decision_action, reputation_penalty, resolved_by FROM public.chat_moderation_reports WHERE conversation_id = ? AND flagged_message_id = ? ORDER BY report_id ASC",
+            conversationId, msgB.id()
+        );
+        assertThat(msgBRows).hasSize(2);
+        assertThat(msgBRows).allSatisfy(row -> {
+            assertThat(row.get("status")).isEqualTo("RESOLVED");
+            assertThat(row.get("decision_action")).isEqualTo("WARN");
+        });
+        // Same winning KTV recorded on both rows, and penalty sum across both rows is strictly 6 (6 on primary, 0 on synced sibling)
+        assertThat(msgBRows.get(0).get("resolved_by")).isEqualTo(msgBRows.get(1).get("resolved_by"));
+        int penaltySumMsgB = msgBRows.stream().mapToInt(r -> ((Number) r.get("reputation_penalty")).intValue()).sum();
+        assertThat(penaltySumMsgB).isEqualTo(6);
+
+        assertThat(moderationRepository.getOffenderReputation(buyerId)).isEqualTo(86);
+        assertThat(penaltyLedgerCount(buyerId)).isEqualTo(2);
+        assertThat(violationScore(buyerId)).isEqualTo(2);
+        assertThat(sanctionNoticeCount(buyerId)).isEqualTo(2);
     }
 
     private List<Integer> runConcurrentPair(Callable<Integer> first, Callable<Integer> second) throws Exception {

@@ -158,6 +158,16 @@ class ChatModerationPrivacyAndSyncTest {
         ChatDtos.ReportResult dup = service.reportMessage(1L, 10L, 502L, null);
         assertThat(dup.status()).isEqualTo("ALREADY_REPORTED");
         verify(chatRepo, never()).createModerationReport(anyLong(), anyLong(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString());
+
+        var decidedMsg = new ChatRepository.StoredMessage(503L, 10L, 2L, "TEXT", "hello", now, null, null, null, Map.of(), "ACTIVE", null);
+        when(chatRepo.message(503L)).thenReturn(Optional.of(decidedMsg));
+        when(chatRepo.findIncidentReportsForUpdate(10L, 2L, 503L)).thenReturn(List.of(
+            new ChatRepository.IncidentReportSummary(900L, 10L, 2L, 99L, 503L, "RESOLVED", "RESTRICT_CHAT")
+        ));
+        ChatDtos.ReportResult alreadyDecided = service.reportMessage(1L, 10L, 503L, new ChatDtos.ReportMessage("re-report"));
+        assertThat(alreadyDecided.status()).isEqualTo("ALREADY_DECIDED");
+        assertThat(alreadyDecided.message()).contains("#900");
+        verify(chatRepo, never()).createModerationReport(anyLong(), anyLong(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString());
     }
 
     @Test

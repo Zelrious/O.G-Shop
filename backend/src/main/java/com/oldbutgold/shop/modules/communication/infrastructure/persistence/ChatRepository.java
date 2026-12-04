@@ -195,6 +195,33 @@ public class ChatRepository {
             RETURNING report_id
             """, Long.class, conversationId, offenderId, reporterId, flaggedMessageId, violationType, severityLevel, status, flaggedContent, contextSnippet);
     }
+    public record IncidentReportSummary(long reportId, long conversationId, long offenderId, Long reporterId,
+                                        Long flaggedMessageId, String status, String decisionAction) {}
+
+    public List<IncidentReportSummary> findIncidentReportsForUpdate(long conversationId, long offenderId, long messageId) {
+        ensureReportsTableExists();
+        return jdbc.query("""
+            SELECT report_id, conversation_id, offender_id, reporter_id, flagged_message_id, status, decision_action
+            FROM public.chat_moderation_reports
+            WHERE conversation_id = ?
+              AND offender_id = ?
+              AND flagged_message_id = ?
+            ORDER BY report_id ASC
+            FOR UPDATE
+            """,
+            (rs, n) -> new IncidentReportSummary(
+                rs.getLong("report_id"),
+                rs.getLong("conversation_id"),
+                rs.getLong("offender_id"),
+                rs.getObject("reporter_id", Long.class),
+                rs.getObject("flagged_message_id", Long.class),
+                rs.getString("status"),
+                rs.getString("decision_action")
+            ),
+            conversationId, offenderId, messageId
+        );
+    }
+
     public boolean hasActiveUserReport(long messageId, long reporterId) {
         ensureReportsTableExists();
         return Boolean.TRUE.equals(jdbc.queryForObject("""

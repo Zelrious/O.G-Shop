@@ -12,12 +12,14 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class KtvChatModerationService {
@@ -76,10 +78,146 @@ public class KtvChatModerationService {
         return new ReportPageResponse(items, safePage, safeSize, total, pending);
     }
 
+    /**
+     * Raised when an incident already has a canonical decision and stale legacy PENDING rows
+     * were synced to reflect that decision without issuing a new sanction.
+     * Marked in {@code @Transactional(noRollbackFor = ...)} so the legacy sync persists while
+     * the caller still receives HTTP 409 REPORT_ALREADY_DECIDED.
+     */
+    private static final class AlreadyDecidedSyncException extends CommunicationException {
+        AlreadyDecidedSyncException(String message) {
+            super(409, "REPORT_ALREADY_DECIDED", message);
+        }
+    }
+
     @Transactional(readOnly = true)
     public ReportDetailDto getDetail(long reportId) {
-        return repository.findReportById(reportId)
+        ReportDetailDto detail = repository.findReportById(reportId)
             .orElseThrow(() -> new CommunicationException(404, "REPORT_NOT_FOUND", "Không tìm thấy hồ sơ kiểm duyệt tin nhắn."));
+        if ("PENDING".equals(detail.status()) && detail.flaggedMessageId() != null) {
+            List<ChatModerationRepository.LockedReportSummary> incident =
+                repository.findReportsByIncident(detail.conversationId(), detail.offenderId(), detail.flaggedMessageId());
+            if (incident != null && !incident.isEmpty()) {
+                List<ChatModerationRepository.LockedReportSummary> decided = incident.stream()
+                    .filter(r -> !"PENDING".equals(r.status()))
+                    .toList();
+                if (!decided.isEmpty() && detectAnomalyType(decided) == null) {
+                    ChatModerationRepository.LockedReportSummary canonical = pickCanonicalDecision(decided);
+                    String resolverName = repository.findResolverName(canonical.resolvedBy());
+                    return new ReportDetailDto(
+                        detail.reportId(),
+                        detail.conversationId(),
+                        detail.flaggedMessageId(),
+                        detail.offenderId(),
+                        detail.offenderName(),
+                        detail.offenderEmail(),
+                        detail.offenderViolationScore(),
+                        detail.offenderReputation(),
+                        detail.offenderChatRestrictedUntil(),
+                        detail.reporterId(),
+                        detail.violationType(),
+                        detail.severityLevel(),
+                        canonical.status(),
+                        detail.flaggedContent(),
+                        detail.contextSnippet(),
+                        canonical.decisionAction(),
+                        canonical.reputationPenalty(),
+                        buildSyncNote(canonical.reportId(), canonical.decisionNote()),
+                        canonical.resolvedBy(),
+                        resolverName,
+                        canonical.resolvedAt(),
+                        detail.createdAt()
+                    );
+                }
+            }
+        }
+        return detail;
+    }
+
+    @Transactional(readOnly = true)
+    public List<ChatModerationRepository.LegacyIncidentAnomaly> findLegacyIncidentAnomalies() {
+        return repository.findLegacyIncidentAnomalies();
+    }
+
+    private String detectAnomalyType(List<ChatModerationRepository.LockedReportSummary> decided) {
+        if (decided.size() <= 1) {
+            return null;
+        }
+        Set<String> distinctDecisions = new LinkedHashSet<>();
+        int penalizedCount = 0;
+        for (var r : decided) {
+            distinctDecisions.add(Objects.toString(r.status(), "") + "|" + Objects.toString(r.decisionAction(), ""));
+            if ("RESOLVED".equals(r.status()) && r.reputationPenalty() > 0) {
+                penalizedCount++;
+            }
+        }
+        if (distinctDecisions.size() > 1) {
+            return "CONFLICTING_DECISIONS";
+        }
+        if (penalizedCount > 1) {
+            return "MULTIPLE_SANCTIONS";
+        }
+        return null;
+    }
+
+    private ChatModerationRepository.LockedReportSummary pickCanonicalDecision(List<ChatModerationRepository.LockedReportSummary> decided) {
+        return decided.stream()
+            .filter(r -> "RESOLVED".equals(r.status()) && r.reputationPenalty() > 0)
+            .findFirst()
+            .orElse(decided.getFirst());
+    }
+
+    private String buildSyncNote(long sourceReportId, String sourceNote) {
+        String prefix = "[Đồng bộ từ hồ sơ #" + sourceReportId + "]";
+        if (sourceNote == null || sourceNote.isBlank()) {
+            return prefix;
+        }
+        if (sourceNote.startsWith(prefix)) {
+            return sourceNote;
+        }
+        return prefix + " " + sourceNote;
+    }
+
+    private void checkAndSyncExistingIncidentDecision(List<ChatModerationRepository.LockedReportSummary> incidentReports,
+                                                      long flaggedMessageId, Instant now) {
+        if (incidentReports == null || incidentReports.isEmpty()) {
+            return;
+        }
+        List<ChatModerationRepository.LockedReportSummary> decided = incidentReports.stream()
+            .filter(r -> !"PENDING".equals(r.status()))
+            .toList();
+        if (decided.isEmpty()) {
+            return;
+        }
+        String anomalyType = detectAnomalyType(decided);
+        if (anomalyType != null) {
+            String ids = decided.stream().map(r -> "#" + r.reportId()).collect(Collectors.joining(", "));
+            throw new CommunicationException(
+                409,
+                "LEGACY_MODERATION_CONFLICT",
+                "Phát hiện dữ liệu cũ " + ("CONFLICTING_DECISIONS".equals(anomalyType) ? "có quyết định mâu thuẫn" : "đã xử phạt nhiều lần")
+                    + " cho tin nhắn #" + flaggedMessageId + " (" + ids + "). Đã chặn xử phạt mới và chuyển đối soát."
+            );
+        }
+        ChatModerationRepository.LockedReportSummary canonical = pickCanonicalDecision(decided);
+        List<Long> stalePendingIds = incidentReports.stream()
+            .filter(r -> "PENDING".equals(r.status()))
+            .map(ChatModerationRepository.LockedReportSummary::reportId)
+            .toList();
+        if (!stalePendingIds.isEmpty()) {
+            repository.syncPendingReportsFromDecision(
+                stalePendingIds,
+                canonical.status(),
+                canonical.decisionAction(),
+                buildSyncNote(canonical.reportId(), canonical.decisionNote()),
+                canonical.resolvedBy(),
+                canonical.resolvedAt() != null ? canonical.resolvedAt() : now
+            );
+        }
+        throw new AlreadyDecidedSyncException(
+            "Tin nhắn #" + flaggedMessageId + " đã có quyết định trước đó tại hồ sơ #"
+                + canonical.reportId() + " (" + canonical.status() + "/" + canonical.decisionAction() + ")."
+        );
     }
 
     public void requireActiveKtv(long ktvUserId) {
@@ -123,7 +261,7 @@ public class KtvChatModerationService {
         sendSanctionNotification(eventKey, offenderId, decision.action(), decision.penalty(), decision.days(), decision.note());
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = AlreadyDecidedSyncException.class)
     public ReportDetailDto decide(long reportId, long ktvUserId, ReportDecisionRequest request) {
         requireActiveKtv(ktvUserId);
         NormalizedDecision decision = normalizeDecision(
@@ -135,19 +273,43 @@ public class KtvChatModerationService {
         ReportDetailDto report = repository.findReportForUpdate(reportId)
             .orElseThrow(() -> new CommunicationException(404, "REPORT_NOT_FOUND", "Không tìm thấy hồ sơ kiểm duyệt tin nhắn."));
 
-        if (!"PENDING".equals(report.status())) {
+        Instant now = clock.instant();
+        List<Long> siblingPendingIds = List.of();
+        if (report.flaggedMessageId() != null) {
+            List<ChatModerationRepository.LockedReportSummary> incidentReports =
+                repository.findReportsByIncidentForUpdate(report.conversationId(), report.offenderId(), report.flaggedMessageId());
+            checkAndSyncExistingIncidentDecision(incidentReports, report.flaggedMessageId(), now);
+            siblingPendingIds = incidentReports.stream()
+                .filter(r -> r.reportId() != reportId && "PENDING".equals(r.status()))
+                .map(ChatModerationRepository.LockedReportSummary::reportId)
+                .toList();
+        } else if (!"PENDING".equals(report.status())) {
             throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
                 "Hồ sơ kiểm duyệt #" + reportId + " đã được xử lý trước đó.");
         }
 
-        Instant now = clock.instant();
         int updated = repository.applyDecision(reportId, decision.action(), decision.penalty(), decision.note(), ktvUserId, now);
         if (updated == 0) {
             throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
                 "Hồ sơ kiểm duyệt #" + reportId + " đã được xử lý trước đó.");
         }
 
-        applyConfirmedSanction("chat-moderation-sanction:report:" + reportId, report.offenderId(), ktvUserId, decision, now);
+        if (!siblingPendingIds.isEmpty()) {
+            String targetStatus = decision.dismissed() ? "DISMISSED" : "RESOLVED";
+            repository.syncPendingReportsFromDecision(
+                siblingPendingIds,
+                targetStatus,
+                decision.action(),
+                buildSyncNote(reportId, decision.note()),
+                ktvUserId,
+                now
+            );
+        }
+
+        String eventKey = report.flaggedMessageId() != null
+            ? "chat-moderation-sanction:msg:" + report.conversationId() + ":" + report.offenderId() + ":" + report.flaggedMessageId()
+            : "chat-moderation-sanction:report:" + reportId;
+        applyConfirmedSanction(eventKey, report.offenderId(), ktvUserId, decision, now);
         return getDetail(reportId);
     }
 
@@ -172,7 +334,7 @@ public class KtvChatModerationService {
     // =========================================================================
     // Manual Flagging & Direct Sanction
     // =========================================================================
-    @Transactional
+    @Transactional(noRollbackFor = AlreadyDecidedSyncException.class)
     public ReportDetailDto manualFlagAndDecide(long conversationId, long messageId, long ktvUserId, ManualFlagRequest request) {
         requireActiveKtv(ktvUserId);
         NormalizedDecision decision = normalizeDecision(
@@ -192,14 +354,10 @@ public class KtvChatModerationService {
 
         repository.lockConversation(actualConvId);
 
+        Instant now = clock.instant();
         List<ChatModerationRepository.LockedReportSummary> existingReports =
-            repository.findReportsByMessageIdsForUpdate(List.of(messageId));
-        for (var existing : existingReports) {
-            if (!"PENDING".equals(existing.status())) {
-                throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
-                    "Tin nhắn #" + messageId + " đã được xử lý trước đó (hồ sơ #" + existing.reportId() + ").");
-            }
-        }
+            repository.findReportsByIncidentForUpdate(actualConvId, offenderId, messageId);
+        checkAndSyncExistingIncidentDecision(existingReports, messageId, now);
 
         String rawContent = Objects.toString(msgInfo.get("content"), "");
         String metaStr = (String) msgInfo.get("mediaMetadata");
@@ -214,19 +372,28 @@ public class KtvChatModerationService {
 
         String violationType = (request.violationType() != null && !request.violationType().isBlank())
             ? request.violationType().trim() : "HARASSMENT_THREAT";
-        Instant now = clock.instant();
 
         long primaryReportId;
-        if (!existingReports.isEmpty()) {
+        if (existingReports != null && !existingReports.isEmpty()) {
             primaryReportId = existingReports.getFirst().reportId();
-            for (int i = 0; i < existingReports.size(); i++) {
-                long rId = existingReports.get(i).reportId();
-                int repPenalty = (i == 0) ? decision.penalty() : 0;
-                int updated = repository.applyDecision(rId, decision.action(), repPenalty, decision.note(), ktvUserId, now);
-                if (updated == 0) {
-                    throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
-                        "Hồ sơ kiểm duyệt #" + rId + " đã được xử lý trước đó.");
-                }
+            int updated = repository.applyDecision(primaryReportId, decision.action(), decision.penalty(), decision.note(), ktvUserId, now);
+            if (updated == 0) {
+                throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
+                    "Hồ sơ kiểm duyệt #" + primaryReportId + " đã được xử lý trước đó.");
+            }
+            if (existingReports.size() > 1) {
+                List<Long> siblingIds = existingReports.subList(1, existingReports.size()).stream()
+                    .map(ChatModerationRepository.LockedReportSummary::reportId)
+                    .toList();
+                String targetStatus = decision.dismissed() ? "DISMISSED" : "RESOLVED";
+                repository.syncPendingReportsFromDecision(
+                    siblingIds,
+                    targetStatus,
+                    decision.action(),
+                    buildSyncNote(primaryReportId, decision.note()),
+                    ktvUserId,
+                    now
+                );
             }
         } else {
             String contextJson = chatRepository.getRecentContextJson(actualConvId, offenderId, rawContent);
@@ -236,14 +403,17 @@ public class KtvChatModerationService {
             );
         }
 
-        applyConfirmedSanction("chat-moderation-sanction:report:" + primaryReportId, offenderId, ktvUserId, decision, now);
+        applyConfirmedSanction(
+            "chat-moderation-sanction:msg:" + actualConvId + ":" + offenderId + ":" + messageId,
+            offenderId, ktvUserId, decision, now
+        );
         return getDetail(primaryReportId);
     }
 
     // =========================================================================
     // Batch Moderation Decision & Pending Violations (UC56 / UC74)
     // =========================================================================
-    @Transactional
+    @Transactional(noRollbackFor = AlreadyDecidedSyncException.class)
     public BatchDecisionResponse applyBatchDecision(BatchDecisionRequest request, long ktvUserId) {
         requireActiveKtv(ktvUserId);
         NormalizedDecision decision = normalizeDecision(
@@ -259,7 +429,9 @@ public class KtvChatModerationService {
 
         repository.lockConversation(conversationId);
 
+        Instant now = clock.instant();
         Long resolvedOffenderId = null;
+        Set<Long> targetMessageIds = new LinkedHashSet<>(messageIds);
         if (!reportIds.isEmpty()) {
             List<ChatModerationRepository.LockedReportSummary> lockedReports = repository.findReportsByIdsForUpdate(reportIds);
             if (lockedReports.size() != reportIds.size()) {
@@ -279,6 +451,9 @@ public class KtvChatModerationService {
                 } else if (resolvedOffenderId != r.offenderId()) {
                     throw new CommunicationException(400, "BATCH_OFFENDER_MISMATCH",
                         "Các hồ sơ trong lượt xử lý hàng loạt không thuộc cùng một đối tượng.");
+                }
+                if (r.flaggedMessageId() != null) {
+                    targetMessageIds.add(r.flaggedMessageId());
                 }
             }
         }
@@ -300,21 +475,17 @@ public class KtvChatModerationService {
                         "Các tin nhắn trong lượt xử lý hàng loạt không thuộc cùng một đối tượng.");
                 }
             }
-            List<ChatModerationRepository.LockedReportSummary> msgReports = repository.findReportsByMessageIdsForUpdate(messageIds);
-            for (var r : msgReports) {
-                if (!"PENDING".equals(r.status())) {
-                    throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
-                        "Tin nhắn #" + r.flaggedMessageId() + " đã được xử lý trước đó (hồ sơ #" + r.reportId() + ").");
-                }
-            }
         }
 
+        List<Long> effectiveReportIds = reportIds;
         if (reportIds.isEmpty() && messageIds.isEmpty()) {
             List<ChatModerationRepository.LockedReportSummary> pending = repository.findPendingReportsByConversationForUpdate(conversationId);
             if (pending.isEmpty()) {
                 throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
                     "Không còn hồ sơ chờ xử lý nào trong hội thoại #" + conversationId + ".");
             }
+            List<Long> undecidedPendingIds = new ArrayList<>();
+            AlreadyDecidedSyncException lastSyncConflict = null;
             for (var r : pending) {
                 if (resolvedOffenderId == null) {
                     resolvedOffenderId = r.offenderId();
@@ -322,6 +493,33 @@ public class KtvChatModerationService {
                     throw new CommunicationException(400, "BATCH_OFFENDER_MISMATCH",
                         "Hội thoại #" + conversationId + " có nhiều đối tượng đang chờ xử lý; vui lòng chọn từng hồ sơ.");
                 }
+                if (r.flaggedMessageId() != null) {
+                    List<ChatModerationRepository.LockedReportSummary> incidentReports =
+                        repository.findReportsByIncidentForUpdate(conversationId, r.offenderId(), r.flaggedMessageId());
+                    try {
+                        checkAndSyncExistingIncidentDecision(incidentReports, r.flaggedMessageId(), now);
+                        undecidedPendingIds.add(r.reportId());
+                    } catch (AlreadyDecidedSyncException syncedEx) {
+                        lastSyncConflict = syncedEx;
+                    }
+                } else {
+                    undecidedPendingIds.add(r.reportId());
+                }
+            }
+            if (undecidedPendingIds.isEmpty()) {
+                if (lastSyncConflict != null) {
+                    throw lastSyncConflict;
+                }
+                throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
+                    "Không còn hồ sơ chờ xử lý nào trong hội thoại #" + conversationId + ".");
+            }
+            effectiveReportIds = undecidedPendingIds;
+        } else {
+            long checkOffenderId = resolvedOffenderId != null ? resolvedOffenderId : 0L;
+            for (Long mId : targetMessageIds) {
+                List<ChatModerationRepository.LockedReportSummary> incidentReports =
+                    repository.findReportsByIncidentForUpdate(conversationId, checkOffenderId, mId);
+                checkAndSyncExistingIncidentDecision(incidentReports, mId, now);
             }
         }
 
@@ -330,9 +528,8 @@ public class KtvChatModerationService {
             throw new CommunicationException(400, "OFFENDER_NOT_FOUND", "Không xác định được đối tượng vi phạm trong cuộc trò chuyện.");
         }
 
-        Instant now = clock.instant();
         int resolvedCount = repository.resolveBatchReports(
-            conversationId, offenderId, messageIds, reportIds,
+            conversationId, offenderId, messageIds, effectiveReportIds,
             decision.action(), decision.penalty(), decision.note(), ktvUserId, now
         );
         if (resolvedCount == 0) {
@@ -340,7 +537,8 @@ public class KtvChatModerationService {
                 "Các hồ sơ hoặc tin nhắn đã chọn đều đã được xử lý trước đó.");
         }
 
-        String batchAnchor = !reportIds.isEmpty() ? "r" + reportIds.getFirst() : (!messageIds.isEmpty() ? "m" + messageIds.getFirst() : "all");
+        String batchAnchor = !effectiveReportIds.isEmpty() ? "r" + effectiveReportIds.getFirst()
+            : (!messageIds.isEmpty() ? "m" + messageIds.getFirst() : "all");
         applyConfirmedSanction(
             "chat-moderation-sanction:batch:" + conversationId + ":" + offenderId + ":" + batchAnchor,
             offenderId, ktvUserId, decision, now
