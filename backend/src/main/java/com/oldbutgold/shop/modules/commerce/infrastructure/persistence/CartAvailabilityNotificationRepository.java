@@ -151,6 +151,17 @@ public class CartAvailabilityNotificationRepository {
         );
     }
 
+    public boolean isPairPurchaseBlocked(long userA, long userB) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (
+                    SELECT 1 FROM public.seller_buyer_blocks
+                    WHERE ((seller_id = ? AND buyer_id = ?) OR (seller_id = ? AND buyer_id = ?))
+                      AND unblocked_at IS NULL
+                      AND COALESCE(block_scope, 'ALL') IN ('PURCHASE', 'ALL')
+                )
+                """, Boolean.class, userA, userB, userB, userA));
+    }
+
     /**
      * Current episode number for product-level availability transitions.
      * Increments whenever a product transitions back to buyable (re-available),

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AdminDashboardPage } from './AdminDashboardPage';
 import {
   adminDashboardApi,
@@ -116,6 +116,8 @@ const mockReturnsReport: ReturnsReportResponse = {
 
 describe('AdminDashboardPage (Streamlined Overview & UC78–UC81 Tabs)', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-11-15T10:00:00Z'));
     vi.clearAllMocks();
     vi.mocked(adminDashboardApi.getUsersReport).mockResolvedValue(mockUsersReport);
     vi.mocked(adminDashboardApi.getRevenueReport).mockResolvedValue(mockRevenueReport);
@@ -125,6 +127,25 @@ describe('AdminDashboardPage (Streamlined Overview & UC78–UC81 Tabs)', () => {
     vi.mocked(adminDashboardApi.downloadRevenueCsv).mockResolvedValue(undefined);
     vi.mocked(adminDashboardApi.downloadItemDemandCsv).mockResolvedValue(undefined);
     vi.mocked(adminDashboardApi.downloadCategoryReturnsCsv).mockResolvedValue(undefined);
+  });
+
+  afterEach(() => vi.useRealTimers());
+
+  it.each([
+    ['2026-12-04T16:59:59Z', '2026-12-04'],
+    ['2026-12-04T17:00:00Z', '2026-12-05'],
+    ['2026-12-04T23:59:59Z', '2026-12-05'],
+    ['2026-12-05T00:00:00Z', '2026-12-05'],
+  ])('uses the report timezone for Today at %s', async (instant, expectedDate) => {
+    vi.setSystemTime(new Date(instant));
+    render(<MemoryRouter><AdminDashboardPage /></MemoryRouter>);
+    await waitFor(() => expect(adminDashboardApi.getRevenueReport).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Tùy chỉnh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Từ ngày' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Từ ngày' })).getByRole('button', { name: 'Hôm nay' }));
+    await waitFor(() => expect(adminDashboardApi.getRevenueReport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ fromDate: expectedDate, toDate: expectedDate })
+    ));
   });
 
   it('renders executive KPI strip, clean copy without UC/SQL jargon, donut chart, and switches demand metrics cleanly', async () => {

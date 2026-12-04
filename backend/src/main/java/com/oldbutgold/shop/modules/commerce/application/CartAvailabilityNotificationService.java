@@ -91,8 +91,11 @@ public class CartAvailabilityNotificationService implements CartAvailabilityNoti
         if (actorId <= 0 || targetId <= 0 || actorId == targetId) {
             return;
         }
-        String normalizedScope = scope == null ? "ALL" : scope.trim().toUpperCase();
-        boolean purchaseBlocked = blocked && ("PURCHASE".equals(normalizedScope) || "ALL".equals(normalizedScope));
+        // ChatService has already locked both users in ascending order before writing
+        // the block. Read the committed-in-this-transaction state of BOTH directions
+        // under the episode lock; an individual unblock need not restore trading.
+        repository.lockPairBlockEpisode(actorId, targetId);
+        boolean purchaseBlocked = repository.isPairPurchaseBlocked(actorId, targetId);
 
         if (!purchaseBlocked) {
             // Unblocked or downgraded to CHAT-only -> advance block episode marker so a future PURCHASE/ALL block notifies again.
@@ -100,7 +103,6 @@ public class CartAvailabilityNotificationService implements CartAvailabilityNoti
             return;
         }
 
-        repository.lockPairBlockEpisode(actorId, targetId);
         long episodeNo = repository.currentPairBlockEpisode(actorId, targetId);
         String pairKey = Math.min(actorId, targetId) + ":" + Math.max(actorId, targetId);
         Instant now = clock.instant();

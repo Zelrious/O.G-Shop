@@ -722,6 +722,7 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="og-dash-date-field">
                 <DateTimePicker
                   id="dash-from-date"
+                  timeZone={REPORT_TIMEZONE}
                   label="Từ ngày"
                   mode="date"
                   size="sm"
@@ -737,6 +738,7 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="og-dash-date-field">
                 <DateTimePicker
                   id="dash-to-date"
+                  timeZone={REPORT_TIMEZONE}
                   label="Đến ngày"
                   mode="date"
                   size="sm"

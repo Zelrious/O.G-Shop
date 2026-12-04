@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.catalog.application.CatalogCommerceFacade;
 import com.oldbutgold.shop.modules.catalog.application.SellerProductService;
+import com.oldbutgold.shop.modules.catalog.api.CatalogDtos;
 import com.oldbutgold.shop.modules.commerce.api.CartDtos.AddCartItemRequest;
 import com.oldbutgold.shop.modules.commerce.application.GroupCheckoutDtos.*;
 import com.oldbutgold.shop.modules.communication.api.ChatDtos;
@@ -23,15 +24,21 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -64,6 +71,8 @@ class Uc36CartUnavailableNotificationsPostgresTest {
     @Autowired private ObjectMapper json;
     @Autowired private CartService cartService;
     @Autowired private GroupCheckoutService groupCheckoutService;
+    @Autowired private OrderManagementService orderManagementService;
+    @MockitoSpyBean private Clock clock;
     @Autowired private CatalogCommerceFacade catalogCommerceFacade;
     @Autowired private SellerProductService sellerProductService;
     @Autowired private ChatService chatService;
@@ -80,6 +89,7 @@ class Uc36CartUnavailableNotificationsPostgresTest {
 
     @BeforeEach
     void setUp() {
+        doReturn(Instant.now()).when(clock).instant();
         String s = UUID.randomUUID().toString().substring(0, 8);
         buyerA = createUser("uc36.ba." + s + "@test.local", "UC36 Buyer A", List.of("BUYER"));
         buyerB = createUser("uc36.bb." + s + "@test.local", "UC36 Buyer B", List.of("BUYER"));
@@ -160,14 +170,11 @@ class Uc36CartUnavailableNotificationsPostgresTest {
         long pid = createPublicUc83Product(sellerId, "UC36 Film Lens", new BigDecimal("180000"), 1, true);
         cartService.addItem(buyerA, new AddCartItemRequest(pid, 1, "uc36-res-a-" + pid));
 
-        long ordersBefore = count("public.orders");
         long paymentsBefore = count("public.payments");
 
         // Episode 0: reserve last unit via real CatalogCommerceFacade
-        java.time.Instant now = java.time.Instant.now();
-        new TransactionTemplate(txManager).executeWithoutResult(status ->
-            catalogCommerceFacade.reserveProduct(pid, 999_001L, now.plusSeconds(900), now)
-        );
+        var first = checkoutPending(buyerD, pid);
+        long orderId = first.orders().getFirst().orderId();
         List<Long> afterHold1 = findUc36NotificationIds(buyerA, pid);
         assertThat(afterHold1).hasSize(1);
         assertThat(getNotificationReason(afterHold1.get(0))).isEqualTo("RESERVED_HELD");
@@ -179,22 +186,147 @@ class Uc36CartUnavailableNotificationsPostgresTest {
         assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
 
         // Release reservation -> becomes available again (episode advances)
-        new TransactionTemplate(txManager).executeWithoutResult(status -> {
-            jdbc.update("UPDATE og_compat.products SET quantity_held = 0 WHERE product_id = ?", pid);
-            cartAvailabilityNotifications.onProductAvailabilityChanged(pid, "FACADE_RELEASE", "999001");
-        });
+        orderManagementService.cancelBuyerOrder(buyerD, orderId, "UC36 cancellation regression");
+        orderManagementService.cancelBuyerOrder(buyerD, orderId, "Replay cancellation");
+        assertAvailableStock(pid, 1, 0);
         assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
 
         // Episode 1: reserve again -> NEW notification emitted
-        new TransactionTemplate(txManager).executeWithoutResult(status ->
-            catalogCommerceFacade.reserveProduct(pid, 999_002L, now.plusSeconds(900), now.plusSeconds(20))
-        );
+        checkoutPending(buyerD, pid);
         assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(2);
+        assertAvailableStock(pid, 0, 1);
 
         // No orders or payments created
-        assertThat(count("public.orders")).isEqualTo(ordersBefore);
         assertThat(count("public.payments")).isEqualTo(paymentsBefore);
         assertThat(cartService.getCart(buyerA).items()).extracting(i -> i.productId()).containsExactly(pid);
+    }
+
+    @Test
+    void paymentExpiryThroughRealJobRestoresNextEpisode() {
+        long pid = createPublicUc83Product(sellerId, "UC36 expiry", new BigDecimal("180000"), 1, true);
+        cartService.addItem(buyerA, new AddCartItemRequest(pid, 1, "expiry-cart-" + pid));
+        Instant start = clock.instant();
+        var first = checkoutPending(buyerD, pid);
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        doReturn(start.plusSeconds(7200)).when(clock).instant();
+        orderManagementService.expireOverdueOrders();
+        assertThat(jdbc.queryForObject("SELECT status FROM og_compat.orders WHERE order_id = ?", String.class,
+                first.orders().getFirst().orderId())).isEqualTo("CANCELLED");
+        assertAvailableStock(pid, 1, 0);
+        orderManagementService.expireOverdueOrders();
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        checkoutPending(buyerD, pid);
+        assertAvailableStock(pid, 0, 1);
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(2);
+        assertThat(cartService.getCart(buyerA).items()).extracting(i -> i.productId()).containsExactly(pid);
+    }
+
+    @Test
+    void editingActiveContentNotifiesOnceAndRollbackDoesNotNotify() {
+        long pid = createPublicUc83Product(sellerId, "UC36 edit", new BigDecimal("150000"), 2, true);
+        cartService.addItem(buyerA, new AddCartItemRequest(pid, 1, "edit-cart-" + pid));
+        new TransactionTemplate(txManager).executeWithoutResult(tx -> {
+            sellerProductService.updateProduct(sellerId, pid, editRequest("UC36 rolled back"));
+            tx.setRollbackOnly();
+        });
+        assertThat(findUc36NotificationIds(buyerA, pid)).isEmpty();
+        sellerProductService.updateProduct(sellerId, pid, editRequest("UC36 content edited"));
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        sellerProductService.updateProduct(sellerId, pid, editRequest("UC36 content edited again"));
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        assertThat(cartService.getCart(buyerA).items()).extracting(i -> i.productId()).containsExactly(pid);
+    }
+
+    @Test
+    void mediaUploadAndDeleteNotifyAndFailedUploadRollsBack() {
+        long pid = createPublicUc83Product(sellerId, "UC36 upload", new BigDecimal("150000"), 2, true);
+        cartService.addItem(buyerA, new AddCartItemRequest(pid, 1, "upload-cart-" + pid));
+        assertThatThrownBy(() -> sellerProductService.uploadMedia(sellerId, pid,
+                new MockMultipartFile("file", "invalid.txt", "text/plain", new byte[]{1}), "IMAGE"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(findUc36NotificationIds(buyerA, pid)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT status FROM og_compat.products WHERE product_id = ?", String.class, pid))
+                .isEqualTo("ACTIVE");
+        var uploaded = sellerProductService.uploadMedia(sellerId, pid, imageFile(), "IMAGE");
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        sellerProductService.deleteMedia(sellerId, pid, uploaded.mediaId());
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+
+        long deletePid = createPublicUc83Product(sellerId, "UC36 delete", new BigDecimal("150000"), 2, true);
+        cartService.addItem(buyerA, new AddCartItemRequest(deletePid, 1, "delete-cart-" + deletePid));
+        long mediaId = jdbc.queryForObject("""
+                INSERT INTO og_compat.product_media(product_id, media_type, media_url, display_order)
+                VALUES (?, 'IMAGE', '/api/v1/media/uc36-fixture.png', 0) RETURNING media_id
+                """, Long.class, deletePid);
+        sellerProductService.deleteMedia(sellerId, deletePid, mediaId);
+        assertThat(findUc36NotificationIds(buyerA, deletePid)).hasSize(1);
+        assertThat(cartService.getCart(buyerA).items()).hasSize(2);
+    }
+
+    @Test
+    void twoWayBlockOnlyEndsEpisodeWhenLastPurchaseBlockClears() throws Exception {
+        long pid = createPublicUc83Product(sellerId, "UC36 bilateral", new BigDecimal("120000"), 2, true);
+        cartService.addItem(buyerA, new AddCartItemRequest(pid, 1, "bilateral-cart-" + pid));
+        runTogether(
+                () -> chatService.block(sellerId, new ChatDtos.BlockInput(buyerA, "seller", true, ChatDtos.BlockScope.PURCHASE)),
+                () -> chatService.block(buyerA, new ChatDtos.BlockInput(sellerId, "buyer", true, ChatDtos.BlockScope.ALL)));
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        runTogether(
+                () -> chatService.block(sellerId, new ChatDtos.BlockInput(buyerA, null, false, ChatDtos.BlockScope.ALL)),
+                () -> chatService.block(buyerA, new ChatDtos.BlockInput(sellerId, "changed reason", true, ChatDtos.BlockScope.PURCHASE)));
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.audit_logs WHERE action = 'UC36_BLOCK_CLEARED' AND request_id = ?",
+                Long.class, Math.min(buyerA, sellerId) + ":" + Math.max(buyerA, sellerId))).isZero();
+        chatService.block(buyerA, new ChatDtos.BlockInput(sellerId, "chat only", true, ChatDtos.BlockScope.CHAT));
+        runTogether(
+                () -> chatService.block(sellerId, new ChatDtos.BlockInput(buyerA, "again", true, ChatDtos.BlockScope.PURCHASE)),
+                () -> chatService.block(buyerA, new ChatDtos.BlockInput(sellerId, "again", true, ChatDtos.BlockScope.ALL)));
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(2);
+        runTogether(
+                () -> chatService.block(sellerId, new ChatDtos.BlockInput(buyerA, null, false, ChatDtos.BlockScope.ALL)),
+                () -> chatService.block(buyerA, new ChatDtos.BlockInput(sellerId, null, false, ChatDtos.BlockScope.ALL)));
+        chatService.block(buyerA, new ChatDtos.BlockInput(sellerId, "new episode", true, ChatDtos.BlockScope.ALL));
+        assertThat(findUc36NotificationIds(buyerA, pid)).hasSize(3);
+    }
+
+    private void runTogether(Runnable a, Runnable b) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<Void> first = () -> { ready.countDown(); assertThat(start.await(10, TimeUnit.SECONDS)).isTrue(); a.run(); return null; };
+            Callable<Void> second = () -> { ready.countDown(); assertThat(start.await(10, TimeUnit.SECONDS)).isTrue(); b.run(); return null; };
+            Future<Void> f1 = pool.submit(first);
+            Future<Void> f2 = pool.submit(second);
+            assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+            f1.get(30, TimeUnit.SECONDS);
+            f2.get(30, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private GroupCheckoutResponse checkoutPending(long buyer, long pid) {
+        return groupCheckoutService.checkout(buyer, new GroupCheckoutRequest("uc36-real-" + UUID.randomUUID(),
+                new ShippingAddressDto("UC36 Buyer", "0901234567", "HN", "BD", "W", "Street 1"),
+                "SELF_PICKUP", null, "VNPAY", null, 0L,
+                List.of(new GroupCheckoutItemRequest(pid, 1, null, true, new BigDecimal("180000")))));
+    }
+
+    private void assertAvailableStock(long pid, int available, int held) {
+        assertThat(jdbc.queryForObject("SELECT quantity_available FROM og_compat.products WHERE product_id = ?", Integer.class, pid)).isEqualTo(available);
+        assertThat(jdbc.queryForObject("SELECT quantity_held FROM og_compat.products WHERE product_id = ?", Integer.class, pid)).isEqualTo(held);
+    }
+
+    private CatalogDtos.CreateOrUpdateProductRequest editRequest(String title) {
+        return new CatalogDtos.CreateOrUpdateProductRequest(catId, title, "Updated UC36 test description", new BigDecimal("150000"),
+                "GOOD", null, null, null, null, null, false, null);
+    }
+
+    private MockMultipartFile imageFile() {
+        return new MockMultipartFile("file", "uc36.png", "image/png", java.util.Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jF2QAAAAASUVORK5CYII="));
     }
 
     @Test
