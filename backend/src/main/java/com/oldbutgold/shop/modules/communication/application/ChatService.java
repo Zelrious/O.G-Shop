@@ -248,11 +248,22 @@ public class ChatService {
     }
     private boolean retained(StoredMessage message){Thread c=repository.thread(message.conversation()).orElseThrow();return commerce.retainMedia(c.buyer(),c.seller(),c.product())||evidence.retainsMessage(message.id());}
     public void notifyMessage(Thread c,long actor,long message,String title,String body,String type){
-        if ("CHAT_MESSAGE".equals(type) || "CHAT_MEDIA".equals(type)) {
+        long peer=actor==c.buyer()?c.seller():c.buyer();
+        if(peer==actor||peer<=0)return;
+        try{
+            var recipient=identity.customer(peer);
+            if(!recipient.buyer()&&!recipient.seller())return;
+        }catch(AccessDeniedException|RegistrationException|CommunicationException ignored){
             return;
         }
-        long peer=actor==c.buyer()?c.seller():c.buyer();
-        notices.enqueue("chat-message:"+message,c.id(),List.of(new PlatformNotificationFacade.Notice(peer,type,title,body,PlatformNotificationFacade.Destination.CONVERSATION,c.id(),message)));
+        String finalTitle=title;
+        if("CHAT_MESSAGE".equals(type)||"CHAT_MEDIA".equals(type)){
+            String senderName=identity.displayName(actor);
+            if(senderName!=null&&!senderName.isBlank()){
+                finalTitle="Tin nhắn mới từ "+senderName.strip();
+            }
+        }
+        notices.enqueue("chat-message:"+message,c.id(),List.of(new PlatformNotificationFacade.Notice(peer,type,finalTitle,body,PlatformNotificationFacade.Destination.CONVERSATION,c.id(),message)));
     }
     @Transactional public void read(long actor,long id,long message){owned(actor,id,true);repository.read(id,actor,message);}
     @Transactional(readOnly=true) public List<Block> blocks(long actor){identity.customer(actor);return repository.blocks(actor);}

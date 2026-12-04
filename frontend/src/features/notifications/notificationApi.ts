@@ -101,8 +101,10 @@ async function response<T>(value: Response): Promise<T> {
 }
 
 export const notificationApi = {
-  async list(page = 0, size = 20) {
-    return response<NotificationPage>(await authApi.authorizedFetch(`/notifications?page=${page}&size=${size}`));
+  async list(page = 0, size = 20, signal?: AbortSignal) {
+    return response<NotificationPage>(
+      await authApi.authorizedFetch(`/notifications?page=${page}&size=${size}`, signal ? { signal } : undefined)
+    );
   },
   async getDetail(id: number, signal?: AbortSignal): Promise<NotificationItem> {
     const value = await authApi.authorizedFetch(`/notifications/${id}`, { signal });
