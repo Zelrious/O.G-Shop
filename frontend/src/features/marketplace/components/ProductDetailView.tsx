@@ -439,7 +439,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
           <div className="og-product-detail__guarantee-box">
             <span style={{ fontSize: '1.3rem', flexShrink: 0 }}><Icon name="shield" /></span>
             <div>
-              <strong>Old but Gold cam kết:</strong> Nhận sản phẩm chuẩn như mô tả hoặc nhận hoàn tiền 100%. Tiền mua của bạn được bảo mật và tạm giữ an toàn trong suốt 48h kiểm tra hàng.
+              <strong>Old but Gold cam kết:</strong> Nhận sản phẩm chuẩn như mô tả hoặc nhận hoàn tiền 100%. Tiền mua của bạn được bảo mật và tạm giữ an toàn trong suốt 72 giờ kiểm tra hàng.
             </div>
           </div>
 
