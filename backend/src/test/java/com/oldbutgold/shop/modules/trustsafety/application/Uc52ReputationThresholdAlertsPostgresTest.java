@@ -9,9 +9,13 @@ import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.ManualFl
 import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.ReportDecisionRequest;
 import com.oldbutgold.shop.modules.communication.application.ChatService;
 import com.oldbutgold.shop.modules.communication.application.KtvChatModerationService;
+import com.oldbutgold.shop.modules.payment.infrastructure.persistence.PaymentEntity;
+import com.oldbutgold.shop.modules.payment.infrastructure.persistence.PaymentRepository;
 import com.oldbutgold.shop.modules.platform.application.NotificationDtos;
 import com.oldbutgold.shop.modules.platform.application.NotificationService;
+import com.oldbutgold.shop.modules.trustsafety.api.DisputeDtos.DisputeDecisionRequest;
 import com.oldbutgold.shop.modules.trustsafety.api.ReviewDtos.CreateReviewRequest;
+import com.oldbutgold.shop.modules.trustsafety.infrastructure.persistence.DisputeRepository;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -69,6 +73,8 @@ class Uc52ReputationThresholdAlertsPostgresTest {
     @Autowired private KtvChatModerationService ktvChatModerationService;
     @Autowired private AccountTrustFacade accountTrustFacade;
     @Autowired private OrderReviewService orderReviewService;
+    @Autowired private DisputeRepository disputeRepository;
+    @Autowired private PaymentRepository paymentRepository;
     @Autowired private NotificationService notificationService;
     @Autowired private ObjectMapper json;
     @Autowired private PlatformTransactionManager txManager;
@@ -300,6 +306,223 @@ class Uc52ReputationThresholdAlertsPostgresTest {
             .isEqualTo("ACTIVE");
     }
 
+    @Test
+    @DisplayName("BR-UC52-04 disputes HTTP+PG: RETURN_APPROVED & RESOLVED_REFUND (seller), RESOLVED_RELEASE (buyer), retry dedup, and ledger failure rollback consistency")
+    void disputeDecisionsPenaltyLedgerAndRollbackConsistency() throws Exception {
+        long buyerA = createUser("uc52.disp.ba." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Dispute Buyer A", List.of("BUYER"));
+        long sellerA = createUser("uc52.disp.sa." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Dispute Seller A", List.of("BUYER", "SELLER"));
+        long convSellerA = startConversation(buyerA, sellerA);
+
+        // Bring sellerA to 92 so -5 crosses < 90 and another -10 crosses < 80
+        manualPenalize(convSellerA, sellerA, 8, "Đưa seller về 92 trước tranh chấp");
+        assertThat(accountTrustFacade.reputation(sellerA).score()).isEqualTo(92);
+
+        long d1 = createDisputedOrderWithHeldPayment(buyerA, sellerA, new BigDecimal("200000.00"));
+        long order1 = jdbc.queryForObject("SELECT order_id FROM public.dispute_cases WHERE dispute_id = ?", Long.class, d1);
+
+        // 1) RETURN_APPROVED with penalty=5 -> sellerA 92 -> 87 -> emits REPUTATION_BELOW_90
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", d1)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RETURN_APPROVED", "Lỗi người bán giao sai mẫu", 5))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.verdictAction").value("RETURN_APPROVED"));
+        drainOutbox();
+
+        assertThat(accountTrustFacade.reputation(sellerA).score()).isEqualTo(87);
+        String cmdReturn = "DISPUTE_PENALTY:dispute:" + d1 + ":RETURN_APPROVED";
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(*) FROM og_compat.penalty_ledger pl
+            JOIN og_compat.reports r ON r.report_id = pl.report_id
+            WHERE pl.user_id = ? AND pl.points_delta = 5 AND pl.command_key = ?
+              AND pl.policy_id IS NOT NULL AND r.status = 'RESOLVED'
+            """, Integer.class, sellerA, cmdReturn)).isEqualTo(1);
+        assertThat(thresholdAlertsForTarget(ktvId, sellerA)).hasSize(1)
+            .allSatisfy(a -> assertThat(a.type()).isEqualTo("REPUTATION_BELOW_90"));
+
+        // Retry RETURN_APPROVED -> 400 ILLEGAL_STATE, zero duplicate ledger or alert
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", d1)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RETURN_APPROVED", "Retry RETURN_APPROVED", 5))))
+            .andExpect(status().isBadRequest());
+        drainOutbox();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM og_compat.penalty_ledger WHERE command_key = ?", Integer.class, cmdReturn)).isEqualTo(1);
+        assertThat(thresholdAlertsForTarget(ktvId, sellerA)).hasSize(1);
+
+        // 2) RESOLVED_REFUND with penalty=10 -> sellerA 87 -> 77 -> emits REPUTATION_BELOW_80 (RS-02 no auto-lock)
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", d1)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RESOLVED_REFUND", "Hoàn tiền toàn bộ do lỗi người bán", 10))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.verdictAction").value("RESOLVED_REFUND"));
+        drainOutbox();
+
+        assertThat(accountTrustFacade.reputation(sellerA).score()).isEqualTo(77);
+        String cmdRefund = "DISPUTE_PENALTY:dispute:" + d1 + ":RESOLVED_REFUND";
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM og_compat.penalty_ledger WHERE user_id = ? AND command_key = ?", Integer.class, sellerA, cmdRefund)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM public.dispute_cases WHERE dispute_id = ?", String.class, d1)).isEqualTo("RESOLVED_REFUND");
+        assertThat(jdbc.queryForObject("SELECT status FROM public.orders WHERE order_id = ?", String.class, order1)).isEqualTo("REFUNDED");
+        assertThat(jdbc.queryForObject("SELECT status FROM public.payments WHERE order_id = ?", String.class, order1)).isEqualTo("REFUNDED");
+        assertThat(thresholdAlertsForTarget(ktvId, sellerA)).hasSize(2);
+        assertThat(thresholdAlertsForTarget(ktvId, sellerA).stream().map(NotificationDtos.Item::type))
+            .containsExactlyInAnyOrder("REPUTATION_BELOW_90", "REPUTATION_BELOW_80");
+        assertThat(jdbc.queryForObject("SELECT status FROM public.users WHERE user_id = ?", String.class, sellerA)).isEqualTo("ACTIVE");
+
+        // Retry RESOLVED_REFUND -> 400, zero duplicate ledger or alert
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", d1)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RESOLVED_REFUND", "Retry refund", 10))))
+            .andExpect(status().isBadRequest());
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM og_compat.penalty_ledger WHERE command_key = ?", Integer.class, cmdRefund)).isEqualTo(1);
+
+        // 3) RESOLVED_RELEASE with penalty=12 on Buyer (100 -> 88) -> emits REPUTATION_BELOW_90
+        long buyerB = createUser("uc52.disp.bb." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Dispute Buyer B", List.of("BUYER"));
+        long d2 = createDisputedOrderWithHeldPayment(buyerB, sellerId, new BigDecimal("200000.00"));
+        long order2 = jdbc.queryForObject("SELECT order_id FROM public.dispute_cases WHERE dispute_id = ?", Long.class, d2);
+
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", d2)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RESOLVED_RELEASE", "Người mua khiếu nại sai sự thật", 12))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.verdictAction").value("RESOLVED_RELEASE"));
+        drainOutbox();
+
+        assertThat(accountTrustFacade.reputation(buyerB).score()).isEqualTo(88);
+        String cmdRelease = "DISPUTE_PENALTY:dispute:" + d2 + ":RESOLVED_RELEASE";
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(*) FROM og_compat.penalty_ledger pl
+            JOIN og_compat.reports r ON r.report_id = pl.report_id
+            WHERE pl.user_id = ? AND pl.points_delta = 12 AND pl.command_key = ?
+              AND pl.policy_id IS NOT NULL AND r.status = 'RESOLVED'
+            """, Integer.class, buyerB, cmdRelease)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT status FROM public.orders WHERE order_id = ?", String.class, order2)).isEqualTo("COMPLETED");
+        assertThat(jdbc.queryForObject("SELECT status FROM public.payments WHERE order_id = ?", String.class, order2)).isEqualTo("RELEASED");
+        assertThat(thresholdAlertsForTarget(ktvId, buyerB)).hasSize(1)
+            .allSatisfy(a -> assertThat(a.type()).isEqualTo("REPUTATION_BELOW_90"));
+
+        // 4) Ledger write failure consistency: non-KTV actor in DB triggers og_guard_penalty_entry -> HTTP error & full rollback
+        long nonKtvActor = createUser("uc52.disp.nonktv." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Fake KTV", List.of("BUYER"));
+        long sellerFail = createUser("uc52.disp.sf." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Dispute Seller Fail", List.of("BUYER", "SELLER"));
+        long dFail = createDisputedOrderWithHeldPayment(buyerB, sellerFail, new BigDecimal("200000.00"));
+        long orderFail = jdbc.queryForObject("SELECT order_id FROM public.dispute_cases WHERE dispute_id = ?", Long.class, dFail);
+
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", dFail)
+                .with(auth(nonKtvActor, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RESOLVED_REFUND", "Ghi ledger phải lỗi và rollback", 11))))
+            .andExpect(status().is4xxClientError());
+        drainOutbox();
+
+        assertThat(jdbc.queryForObject("SELECT status FROM public.dispute_cases WHERE dispute_id = ?", String.class, dFail)).isEqualTo("WAITING_KTV_REVIEW");
+        assertThat(jdbc.queryForObject("SELECT resolved_by FROM public.dispute_cases WHERE dispute_id = ?", Long.class, dFail)).isNull();
+        assertThat(jdbc.queryForObject("SELECT status FROM public.orders WHERE order_id = ?", String.class, orderFail)).isEqualTo("DISPUTED");
+        assertThat(jdbc.queryForObject("SELECT status FROM public.payments WHERE order_id = ?", String.class, orderFail)).isEqualTo("HELD");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM og_compat.penalty_ledger WHERE user_id = ?", Integer.class, sellerFail)).isEqualTo(0);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM public.outbox_events WHERE aggregate_id = ?", Integer.class, String.valueOf(sellerFail))).isEqualTo(0);
+        assertThat(thresholdAlertsForTarget(ktvId, sellerFail)).isEmpty();
+        assertThat(accountTrustFacade.reputation(sellerFail).score()).isEqualTo(100);
+    }
+
+    @Test
+    @DisplayName("BR-UC52-04 concurrency: penalty vs new review & penalty vs star upgrade in BOTH orderings with controlled overlap")
+    void concurrentPenaltyVsReviewRecoveryAndUpgradeBothOrderings() throws Exception {
+        // Case A1: Penalty (-4) vs New 5-star Review (+5) — Recovery FIRST, Penalty SECOND (87 -> 92 -> 88)
+        long b1 = createUser("uc52.c1." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Conc A1", List.of("BUYER"));
+        long conv1 = startConversation(b1, sellerId);
+        manualPenalize(conv1, b1, 13, "Đưa về 87 (1 cảnh báo < 90)");
+        assertThat(accountTrustFacade.reputation(b1).score()).isEqualTo(87);
+        assertThat(thresholdAlertsForTarget(ktvId, b1)).hasSize(1);
+        long ord1 = createDeliveredOrder(b1, sellerId);
+        long rep1 = createPendingChatReport(b1, sellerId, conv1, "Báo cáo đồng thời A1");
+
+        runOverlappingPair(
+            tx1 -> {
+                orderReviewService.submitReview(sellerId, new CreateReviewRequest(ord1, 5, "Phục hồi đồng thời trước"));
+                return 200;
+            },
+            () -> {
+                ktvChatModerationService.decide(rep1, ktvId, new ReportDecisionRequest("WARN", 4, null, "Phạt sau phục hồi"));
+                return 200;
+            }
+        );
+        drainOutbox();
+        assertThat(accountTrustFacade.reputation(b1).score()).isEqualTo(88);
+        assertThat(thresholdAlertsForTarget(ktvId, b1).stream().filter(a -> "REPUTATION_BELOW_90".equals(a.type())).count()).isEqualTo(2);
+
+        // Case A2: Penalty (-4) vs New 5-star Review (+5) — Penalty FIRST, Recovery SECOND (92 -> 88 -> 93)
+        long b2 = createUser("uc52.c2." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Conc A2", List.of("BUYER"));
+        long conv2 = startConversation(b2, sellerId);
+        manualPenalize(conv2, b2, 8, "Đưa về 92 (0 cảnh báo)");
+        assertThat(accountTrustFacade.reputation(b2).score()).isEqualTo(92);
+        long ord2 = createDeliveredOrder(b2, sellerId);
+        long rep2 = createPendingChatReport(b2, sellerId, conv2, "Báo cáo đồng thời A2");
+
+        runOverlappingPair(
+            tx1 -> {
+                ktvChatModerationService.decide(rep2, ktvId, new ReportDecisionRequest("WARN", 4, null, "Phạt trước phục hồi"));
+                return 200;
+            },
+            () -> {
+                orderReviewService.submitReview(sellerId, new CreateReviewRequest(ord2, 5, "Phục hồi sau phạt"));
+                return 200;
+            }
+        );
+        drainOutbox();
+        assertThat(accountTrustFacade.reputation(b2).score()).isEqualTo(93);
+        assertThat(thresholdAlertsForTarget(ktvId, b2).stream().filter(a -> "REPUTATION_BELOW_90".equals(a.type())).count()).isEqualTo(1);
+        assertThat(thresholdAlertsForTarget(ktvId, b2).stream().filter(a -> "REPUTATION_BELOW_80".equals(a.type())).count()).isEqualTo(0);
+
+        // Case B1: Penalty (-4) vs Review Star Upgrade (2★ -> 5★) — Upgrade FIRST, Penalty SECOND (87 -> 92 -> 88)
+        long b3 = createUser("uc52.c3." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Conc B1", List.of("BUYER"));
+        long conv3 = startConversation(b3, sellerId);
+        manualPenalize(conv3, b3, 13, "Đưa về 87");
+        long ord3 = createDeliveredOrder(b3, sellerId);
+        orderReviewService.submitReview(sellerId, new CreateReviewRequest(ord3, 2, "Ban đầu 2 sao"));
+        assertThat(accountTrustFacade.reputation(b3).score()).isEqualTo(87);
+        long rep3 = createPendingChatReport(b3, sellerId, conv3, "Báo cáo đồng thời B1");
+
+        runOverlappingPair(
+            tx1 -> {
+                orderReviewService.submitReview(sellerId, new CreateReviewRequest(ord3, 5, "Tăng sao lên 5 trước"));
+                return 200;
+            },
+            () -> {
+                ktvChatModerationService.decide(rep3, ktvId, new ReportDecisionRequest("WARN", 4, null, "Phạt sau tăng sao"));
+                return 200;
+            }
+        );
+        drainOutbox();
+        assertThat(accountTrustFacade.reputation(b3).score()).isEqualTo(88);
+        assertThat(thresholdAlertsForTarget(ktvId, b3).stream().filter(a -> "REPUTATION_BELOW_90".equals(a.type())).count()).isEqualTo(2);
+
+        // Case B2: Penalty (-4) vs Review Star Upgrade (2★ -> 5★) — Penalty FIRST, Upgrade SECOND (92 -> 88 -> 93)
+        long b4 = createUser("uc52.c4." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Conc B2", List.of("BUYER"));
+        long conv4 = startConversation(b4, sellerId);
+        manualPenalize(conv4, b4, 8, "Đưa về 92");
+        long ord4 = createDeliveredOrder(b4, sellerId);
+        orderReviewService.submitReview(sellerId, new CreateReviewRequest(ord4, 2, "Ban đầu 2 sao"));
+        assertThat(accountTrustFacade.reputation(b4).score()).isEqualTo(92);
+        long rep4 = createPendingChatReport(b4, sellerId, conv4, "Báo cáo đồng thời B2");
+
+        runOverlappingPair(
+            tx1 -> {
+                ktvChatModerationService.decide(rep4, ktvId, new ReportDecisionRequest("WARN", 4, null, "Phạt trước tăng sao"));
+                return 200;
+            },
+            () -> {
+                orderReviewService.submitReview(sellerId, new CreateReviewRequest(ord4, 5, "Tăng sao lên 5 sau"));
+                return 200;
+            }
+        );
+        drainOutbox();
+        assertThat(accountTrustFacade.reputation(b4).score()).isEqualTo(93);
+        assertThat(thresholdAlertsForTarget(ktvId, b4).stream().filter(a -> "REPUTATION_BELOW_90".equals(a.type())).count()).isEqualTo(1);
+    }
+
     private void manualPenalize(long convId, long buyerId, int points, String note) {
         var msg = chatService.send(buyerId, convId, new Send(UUID.randomUUID(), "Trao đổi thông tin sản phẩm cần kiểm tra", null));
         ktvChatModerationService.manualFlagAndDecide(
@@ -356,6 +579,68 @@ class Uc52ReputationThresholdAlertsPostgresTest {
             Future<Integer> f2 = pool.submit(() -> { ready.countDown(); go.await(); return second.call(); });
             ready.await();
             go.countDown();
+            f1.get();
+            f2.get();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private long createPendingChatReport(long offenderId, long reporterId, long convId, String reason) {
+        var msg = chatService.send(offenderId, convId, new Send(UUID.randomUUID(), "Trao đổi thông tin sản phẩm cần kiểm tra", null));
+        chatService.reportMessage(reporterId, convId, msg.id(), new ReportMessage(reason));
+        return jdbc.queryForObject("SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id = ?", Long.class, msg.id());
+    }
+
+    private long createDisputedOrderWithHeldPayment(long buyerId, long sellerId, BigDecimal amount) {
+        return new TransactionTemplate(txManager).execute(status -> {
+            long orderId = jdbc.queryForObject("""
+                INSERT INTO og_compat.orders(
+                    checkout_group_id, buyer_id, seller_id, shipping_recipient_name, shipping_phone_number,
+                    shipping_province, shipping_district, shipping_ward, shipping_detail_address,
+                    subtotal, shipping_fee, total_amount, seller_proceeds,
+                    voucher_discount_amount, buyer_system_fee, seller_system_fee,
+                    payment_due_at, status, workflow_model, valid_delivered_at
+                ) VALUES (
+                    ?, ?, ?, 'UC52 Dispute Receiver', '0900000001',
+                    'TP.HCM', 'Q1', 'P1', '123 Test St',
+                    ?, 0, ?, ?,
+                    0, 0, 0,
+                    CURRENT_TIMESTAMP + INTERVAL '1 hour', 'DISPUTED', 'LEGACY_V14', CURRENT_TIMESTAMP
+                ) RETURNING order_id
+                """, Long.class, UUID.randomUUID(), buyerId, sellerId, amount, amount, amount);
+            PaymentEntity payment = new PaymentEntity(orderId, amount, PaymentEntity.METHOD_VNPAY, java.time.Instant.now());
+            payment.markHeld("TX_UC52_" + UUID.randomUUID(), java.time.Instant.now());
+            paymentRepository.save(payment);
+            long disputeId = disputeRepository.createDispute(
+                orderId, buyerId, sellerId, "DAMAGED", "Sản phẩm có dấu hiệu lỗi khi nhận", List.of(), null
+            );
+            jdbc.update("UPDATE public.dispute_cases SET status = 'WAITING_KTV_REVIEW' WHERE dispute_id = ?", disputeId);
+            return disputeId;
+        });
+    }
+
+    private void runOverlappingPair(
+        java.util.function.Function<org.springframework.transaction.TransactionStatus, Integer> firstInTx,
+        Callable<Integer> secondIndependent
+    ) throws Exception {
+        var pool = Executors.newFixedThreadPool(2);
+        CountDownLatch firstLocked = new CountDownLatch(1);
+        try {
+            Future<Integer> f1 = pool.submit(() -> new TransactionTemplate(txManager).execute(txStatus -> {
+                Integer res = firstInTx.apply(txStatus);
+                firstLocked.countDown();
+                try {
+                    Thread.sleep(180);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return res;
+            }));
+            Future<Integer> f2 = pool.submit(() -> {
+                firstLocked.await();
+                return secondIndependent.call();
+            });
             f1.get();
             f2.get();
         } finally {

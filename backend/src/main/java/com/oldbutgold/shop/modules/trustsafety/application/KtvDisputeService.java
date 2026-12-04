@@ -63,11 +63,15 @@ public class KtvDisputeService {
                     ". Các lựa chọn hợp lệ: RETURN_APPROVED, RESOLVED_REFUND, RESOLVED_RELEASE");
         }
 
+        disputeRepository.lockDispute(disputeId);
         DisputeDetailDto dispute = disputeRepository.findDisputeById(disputeId)
                 .orElseThrow(() -> new NoSuchElementException("Không tìm thấy vụ việc tranh chấp #" + disputeId));
 
         if ("RESOLVED_REFUND".equals(dispute.status()) || "RESOLVED_RELEASE".equals(dispute.status())) {
             throw new IllegalStateException("Vụ việc tranh chấp #" + disputeId + " đã có phán quyết kết thúc trước đó (" + dispute.status() + ").");
+        }
+        if ("RETURN_APPROVED".equals(dispute.status()) && "RETURN_APPROVED".equals(verdict)) {
+            throw new IllegalStateException("Vụ việc tranh chấp #" + disputeId + " đã được chấp thuận trả hàng trước đó (RETURN_APPROVED).");
         }
 
         BigDecimal refundAmount = BigDecimal.ZERO;
@@ -167,10 +171,11 @@ public class KtvDisputeService {
     private void recordPenaltyWithThresholdAlert(long targetUserId, int penaltyPoints, String reason, long ktvId, String eventKey) {
         Integer scoreBefore = null;
         if (accountTrustFacade != null) {
+            // Lock order: Dispute -> Order -> Shipment -> Payment -> Reputation(targetUserId) -> users(og_guard_penalty_entry)
             accountTrustFacade.lockReputation(targetUserId);
             scoreBefore = accountTrustFacade.reputation(targetUserId).score();
         }
-        disputeRepository.recordPenalty(targetUserId, penaltyPoints, reason, ktvId);
+        disputeRepository.recordPenalty(targetUserId, penaltyPoints, reason, ktvId, "DISPUTE_PENALTY:" + eventKey);
         if (accountTrustFacade != null && scoreBefore != null) {
             int scoreAfter = accountTrustFacade.reputation(targetUserId).score();
             accountTrustFacade.evaluateAndAlertThresholdCrossings(targetUserId, scoreBefore, scoreAfter, eventKey, reason);

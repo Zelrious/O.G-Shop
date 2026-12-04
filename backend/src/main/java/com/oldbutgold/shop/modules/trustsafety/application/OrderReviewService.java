@@ -92,7 +92,11 @@ public class OrderReviewService {
                     ));
         }
 
-        int scoreBefore = reputationScore(revieweeId);
+        // Lock order: Order -> Review -> Reputation(revieweeId) -> RewardWallet(revieweeId)
+        if (accountTrustFacade != null) {
+            accountTrustFacade.lockReputation(revieweeId);
+        }
+        int scoreBefore = authoritativeReputationScore(revieweeId);
         if (existing == null) {
             disputeRepository.saveReview(order.getId(), userId, revieweeId, newStar, comment);
             ExistingReviewRow created = loadExistingActiveReviewForUpdate(order.getId(), userId);
@@ -122,7 +126,7 @@ public class OrderReviewService {
 
             sendReviewNotification(
                     revieweeId, order.getId(), reviewId, userId,
-                    null, newStar, reputationScore(revieweeId) - scoreBefore, recipientDelta, comment, false
+                    null, newStar, authoritativeReputationScore(revieweeId) - scoreBefore, recipientDelta, comment, false
             );
             log.debug("Created review orderId={}, reviewer={}, reviewee={}, star={}, submitCoins={}, recipientCoins={}",
                     order.getId(), userId, revieweeId, newStar, submitReward, recipientDelta);
@@ -157,12 +161,6 @@ public class OrderReviewService {
                 nextWaived = currentWaived + newlyWaived;
             }
 
-            Integer repBeforeEdit = null;
-            if (accountTrustFacade != null && newStar < oldStar) {
-                accountTrustFacade.lockReputation(revieweeId);
-                repBeforeEdit = accountTrustFacade.reputation(revieweeId).score();
-            }
-
             disputeRepository.saveReview(order.getId(), userId, revieweeId, newStar, comment);
             persistReviewCoinState(existing.reviewId, nextUnwaived, nextWaived);
 
@@ -176,14 +174,14 @@ public class OrderReviewService {
                 actualDelta = applyRecipientRewardDelta(revieweeId, order.getId(), userId, delta, reason, cmdKey);
             }
 
-            int scoreAfterEdit = accountTrustFacade != null ? accountTrustFacade.reputation(revieweeId).score() : reputationScore(revieweeId);
-            if (accountTrustFacade != null && repBeforeEdit != null && scoreAfterEdit < repBeforeEdit) {
+            int scoreAfterEdit = authoritativeReputationScore(revieweeId);
+            if (accountTrustFacade != null && scoreAfterEdit < scoreBefore) {
                 String reviewEventKey = "review-edit:" + existing.reviewId + ":rev" + revSeq + ":" + oldStar + "to" + newStar
                         + ":" + existing.updatedAt.toEpochMilli();
                 String reviewReason = String.format("Đánh giá đơn #%d được điều chỉnh từ %d sao xuống %d sao",
                         order.getId(), oldStar, newStar);
                 accountTrustFacade.evaluateAndAlertThresholdCrossings(
-                        revieweeId, repBeforeEdit, scoreAfterEdit, reviewEventKey, reviewReason
+                        revieweeId, scoreBefore, scoreAfterEdit, reviewEventKey, reviewReason
                 );
             }
 
@@ -466,6 +464,13 @@ public class OrderReviewService {
             case 4 -> 400L;
             default -> 0L;
         };
+    }
+
+    private int authoritativeReputationScore(long recipient) {
+        if (accountTrustFacade != null) {
+            return accountTrustFacade.reputation(recipient).score();
+        }
+        return reputationScore(recipient);
     }
 
     private int reputationScore(long recipient) {
