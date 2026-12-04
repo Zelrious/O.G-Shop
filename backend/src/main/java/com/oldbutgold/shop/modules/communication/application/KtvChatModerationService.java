@@ -261,13 +261,17 @@ public class KtvChatModerationService {
         if (decision.dismissed()) {
             return;
         }
+        // Lock order (shared with KtvDisputeService/OrderReviewService): Reputation(offenderId) advisory lock
+        // BEFORE any public.users row lock. incrementConfirmedViolationScore() and the og_guard_penalty_entry
+        // trigger both lock the users row; taking the advisory lock afterwards would invert the order used by
+        // dispute penalties and allow a deadlock when both penalize the same user concurrently.
+        Integer scoreBefore = null;
+        if (decision.penalty() > 0 && accountTrustFacade != null) {
+            accountTrustFacade.lockReputation(offenderId);
+            scoreBefore = accountTrustFacade.reputation(offenderId).score();
+        }
         repository.incrementConfirmedViolationScore(offenderId);
         if (decision.penalty() > 0) {
-            Integer scoreBefore = null;
-            if (accountTrustFacade != null) {
-                accountTrustFacade.lockReputation(offenderId);
-                scoreBefore = accountTrustFacade.reputation(offenderId).score();
-            }
             repository.applyPenalty(offenderId, decision.penalty(), decision.note(), ktvUserId);
             if (accountTrustFacade != null && scoreBefore != null) {
                 int scoreAfter = accountTrustFacade.reputation(offenderId).score();

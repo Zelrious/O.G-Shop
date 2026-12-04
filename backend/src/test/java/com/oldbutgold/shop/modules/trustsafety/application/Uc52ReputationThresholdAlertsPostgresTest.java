@@ -73,6 +73,7 @@ class Uc52ReputationThresholdAlertsPostgresTest {
     @Autowired private KtvChatModerationService ktvChatModerationService;
     @Autowired private AccountTrustFacade accountTrustFacade;
     @Autowired private OrderReviewService orderReviewService;
+    @Autowired private KtvDisputeService ktvDisputeService;
     @Autowired private DisputeRepository disputeRepository;
     @Autowired private PaymentRepository paymentRepository;
     @Autowired private NotificationService notificationService;
@@ -521,6 +522,83 @@ class Uc52ReputationThresholdAlertsPostgresTest {
         drainOutbox();
         assertThat(accountTrustFacade.reputation(b4).score()).isEqualTo(93);
         assertThat(thresholdAlertsForTarget(ktvId, b4).stream().filter(a -> "REPUTATION_BELOW_90".equals(a.type())).count()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("BR-UC52-04 lock order: chat sanction vs dispute penalty on the same user never deadlock (advisory lock before users row lock)")
+    void concurrentChatSanctionVsDisputePenaltySameUserNoDeadlock() throws Exception {
+        long buyer = createUser("uc52.mix.b." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Mix Buyer", List.of("BUYER"));
+        long seller = createUser("uc52.mix.s." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 Mix Seller", List.of("BUYER", "SELLER"));
+        long conv = startConversation(buyer, seller);
+        manualPenalize(conv, seller, 8, "Đưa seller về 92 trước kịch bản trộn");
+        assertThat(accountTrustFacade.reputation(seller).score()).isEqualTo(92);
+        long chatReport = createPendingChatReport(seller, buyer, conv, "Báo cáo trộn chat + tranh chấp");
+        long dispute = createDisputedOrderWithHeldPayment(buyer, seller, new BigDecimal("200000.00"));
+
+        var pool = Executors.newFixedThreadPool(2);
+        CountDownLatch disputeHoldsReputationLock = new CountDownLatch(1);
+        try {
+            // T1 = dispute path: takes Reputation(seller) first, then (after T2 has started) writes the penalty,
+            // whose og_guard_penalty_entry trigger locks the users row.
+            Future<Integer> disputeTx = pool.submit(() -> new TransactionTemplate(txManager).execute(tx -> {
+                accountTrustFacade.lockReputation(seller);
+                disputeHoldsReputationLock.countDown();
+                try {
+                    Thread.sleep(400);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                ktvDisputeService.submitDecision(dispute, ktvId,
+                    new DisputeDecisionRequest("RETURN_APPROVED", "Lỗi người bán (kịch bản trộn)", 5));
+                return 200;
+            }));
+            // T2 = chat path: before the fix it locked the users row first and then waited for Reputation(seller),
+            // so T1's trigger and T2 waited on each other (PostgreSQL deadlock_detected).
+            Future<Integer> chatTx = pool.submit(() -> {
+                disputeHoldsReputationLock.await();
+                ktvChatModerationService.decide(chatReport, ktvId, new ReportDecisionRequest("WARN", 4, null, "Phạt chat song song tranh chấp"));
+                return 200;
+            });
+            assertThat(disputeTx.get()).isEqualTo(200);
+            assertThat(chatTx.get()).isEqualTo(200);
+        } finally {
+            pool.shutdownNow();
+        }
+        drainOutbox();
+
+        // 92 - 5 (dispute) - 4 (chat) = 83: exactly one < 90 crossing, no < 80 alert.
+        assertThat(accountTrustFacade.reputation(seller).score()).isEqualTo(83);
+        var alerts = thresholdAlertsForTarget(ktvId, seller);
+        assertThat(alerts).hasSize(1).allSatisfy(a -> assertThat(a.type()).isEqualTo("REPUTATION_BELOW_90"));
+    }
+
+    @Test
+    @DisplayName("Seller KPI: ledger-only reports created for dispute penalties are not counted as verified user reports")
+    void disputePenaltyLedgerReportsAreExcludedFromSellerKpiVerifiedReports() throws Exception {
+        long buyer = createUser("uc52.kpi.b." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 KPI Buyer", List.of("BUYER"));
+        long seller = createUser("uc52.kpi.s." + UUID.randomUUID().toString().substring(0, 8) + "@test.local", "UC52 KPI Seller", List.of("BUYER", "SELLER"));
+        long dispute = createDisputedOrderWithHeldPayment(buyer, seller, new BigDecimal("200000.00"));
+
+        mvc.perform(post("/api/v1/ktv/disputes/{id}/decision", dispute)
+                .with(auth(ktvId, "KTV"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new DisputeDecisionRequest("RETURN_APPROVED", "Lỗi người bán (KPI)", 5))))
+            .andExpect(status().isOk());
+
+        // The ledger report exists (required by the penalty_ledger trigger) ...
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM og_compat.reports WHERE reported_user_id = ? AND incident_key LIKE 'DISPUTE_PENALTY:%'",
+            Integer.class, seller)).isEqualTo(1);
+        // ... but the same predicate SellerKpiRewardService.queryVerifiedReportsCount uses excludes it.
+        assertThat(jdbc.queryForObject("""
+            SELECT COUNT(DISTINCT COALESCE(NULLIF(btrim(r.incident_key), ''), 'REPORT:' || r.report_id))
+            FROM og_compat.reports r
+            WHERE r.reported_user_id = ?
+              AND r.status = 'RESOLVED'
+              AND r.resolved_by IS NOT NULL
+              AND og_has_role(r.resolved_by, 'KTV')
+              AND NOT starts_with(COALESCE(r.incident_key, ''), 'DISPUTE_PENALTY:')
+            """, Integer.class, seller)).isZero();
     }
 
     private void manualPenalize(long convId, long buyerId, int points, String note) {
