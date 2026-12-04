@@ -49,6 +49,9 @@ class Uc37AddUnavailablePostgresTest {
         r.add("spring.datasource.hikari.connection-init-sql", () -> "SET search_path TO og_compat,public");
         r.add("spring.flyway.enabled", PostgresTestSafetyGuard::isFlywayOptInEnabled);
         r.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+        r.add("app.reward.canonical-policy-code", () -> "REWARD_CHECKOUT_STANDARD");
+        r.add("app.reward.max-redemption-percentage", () -> "100");
+        r.add("app.reward.cap-po-approved", () -> "true");
     }
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -110,7 +113,11 @@ class Uc37AddUnavailablePostgresTest {
 
     @Test
     void partialSaleAddsRemainingUnitAndRejectsOnlyExcessWithoutChangingVersion() throws Exception {
-        buy(499, key());
+        creditCoins(c, 125_000_000L);
+        var partialSale = buy(499, key(), 124_750_000L);
+        orders.confirmSellerOrder(seller, partialSale.orders().getFirst().orderId());
+        assertThat(stock("quantity_sold")).isEqualTo(499);
+        assertThat(stock("quantity_held")).isZero();
         add(a, pid, 1, key(), 200);
         assertThat(notices(a)).isZero();
         var before = cart.getCart(a);
@@ -120,7 +127,14 @@ class Uc37AddUnavailablePostgresTest {
         assertThat(after.items().getFirst().quantity()).isEqualTo(1);
         assertThat(after.cartVersion()).isEqualTo(before.cartVersion());
         assertThat(after.items().getFirst().itemVersion()).isEqualTo(before.items().getFirst().itemVersion());
-        assertThat(stock("quantity_held")).isEqualTo(499);
+        assertThat(stock("quantity_held")).isZero();
+        var lastSale = buy(1, key(), 250_000L);
+        orders.confirmSellerOrder(seller, lastSale.orders().getFirst().orderId());
+        assertThat(stock("quantity_sold")).isEqualTo(500);
+        assertThat(stock("quantity_held")).isZero();
+        String soldOut = add(b, pid, 1, key(), 409);
+        assertThat(soldOut).contains("OUT_OF_STOCK").doesNotContain("RESERVED_HELD");
+        assertThat(notices(b)).isEqualTo(1);
     }
 
     @Test
@@ -247,10 +261,26 @@ class Uc37AddUnavailablePostgresTest {
                 .andExpect(status().is(expected)).andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
     }
     private GroupCheckoutResponse buy(int qty, String command) {
+        return buy(qty, command, 0L);
+    }
+    private GroupCheckoutResponse buy(int qty, String command, long coins) {
         return checkout.checkout(c, new GroupCheckoutRequest(command,
                 new ShippingAddressDto("UC37 Buyer", "0901234567", "HN", "BD", "W", "Street 1"),
-                "SELF_PICKUP", null, "VNPAY", null, 0L,
+                "SELF_PICKUP", null, "VNPAY", null, coins,
                 List.of(new GroupCheckoutItemRequest(pid, qty, null, true, Row65PostgresFixtureHelper.PRODUCT_UNIT_PRICE))));
+    }
+    private void creditCoins(long buyer, long amount) {
+        long admin = user("uc37-admin", "ADMIN");
+        Long policy = jdbc.query("SELECT policy_id FROM og_compat.reward_policies WHERE policy_code='REWARD_CHECKOUT_STANDARD' LIMIT 1",
+                (rs, n) -> rs.getLong(1)).stream().findFirst().orElseGet(() -> jdbc.queryForObject("""
+                INSERT INTO og_compat.reward_policies(policy_code,point_value,policy_snapshot,created_by)
+                VALUES ('REWARD_CHECKOUT_STANDARD',1,'{"max_redemption_percentage":100}'::jsonb,?) RETURNING policy_id
+                """, Long.class, admin));
+        jdbc.update("INSERT INTO og_compat.reward_accounts(user_id) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM og_compat.reward_accounts WHERE user_id=?)", buyer, buyer);
+        jdbc.update("""
+                INSERT INTO og_compat.reward_ledger(entry_id,user_id,policy_id,entry_type,points_delta,actor_id,reason,command_key)
+                VALUES (?,?,?,'CORRECTION',?,?,'UC37 isolated fixture',?)
+                """, UUID.randomUUID(), buyer, policy, amount, admin, key());
     }
     private long user(String prefix, String role) {
         long id = Row65PostgresFixtureHelper.createTestUser(jdbc, prefix);
