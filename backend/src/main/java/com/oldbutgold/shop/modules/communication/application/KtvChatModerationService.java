@@ -6,6 +6,7 @@ import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.*;
 import com.oldbutgold.shop.modules.communication.infrastructure.persistence.ChatModerationRepository;
 import com.oldbutgold.shop.modules.communication.infrastructure.persistence.ChatRepository;
 import com.oldbutgold.shop.modules.platform.application.PlatformNotificationFacade;
+import com.oldbutgold.shop.modules.trustsafety.application.AccountTrustFacade;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,13 +30,22 @@ public class KtvChatModerationService {
     private final PlatformNotificationFacade notices;
     private final Clock clock;
     private final ChatMediaService chatMediaService;
+    private final AccountTrustFacade accountTrustFacade;
     private final ObjectMapper json = new ObjectMapper();
 
     public KtvChatModerationService(ChatModerationRepository repository,
                                     ChatRepository chatRepository,
                                     PlatformNotificationFacade notices,
                                     Clock clock) {
-        this(repository, chatRepository, notices, clock, null);
+        this(repository, chatRepository, notices, clock, null, null);
+    }
+
+    public KtvChatModerationService(ChatModerationRepository repository,
+                                    ChatRepository chatRepository,
+                                    PlatformNotificationFacade notices,
+                                    Clock clock,
+                                    ChatMediaService chatMediaService) {
+        this(repository, chatRepository, notices, clock, chatMediaService, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -43,12 +53,14 @@ public class KtvChatModerationService {
                                     ChatRepository chatRepository,
                                     PlatformNotificationFacade notices,
                                     Clock clock,
-                                    @org.springframework.beans.factory.annotation.Autowired(required = false) ChatMediaService chatMediaService) {
+                                    @org.springframework.beans.factory.annotation.Autowired(required = false) ChatMediaService chatMediaService,
+                                    @org.springframework.beans.factory.annotation.Autowired(required = false) AccountTrustFacade accountTrustFacade) {
         this.repository = repository;
         this.chatRepository = chatRepository;
         this.notices = notices;
         this.clock = clock;
         this.chatMediaService = chatMediaService;
+        this.accountTrustFacade = accountTrustFacade;
     }
 
     public ChatMediaService.MediaFile readMessageMedia(long messageId) {
@@ -251,7 +263,18 @@ public class KtvChatModerationService {
         }
         repository.incrementConfirmedViolationScore(offenderId);
         if (decision.penalty() > 0) {
+            Integer scoreBefore = null;
+            if (accountTrustFacade != null) {
+                accountTrustFacade.lockReputation(offenderId);
+                scoreBefore = accountTrustFacade.reputation(offenderId).score();
+            }
             repository.applyPenalty(offenderId, decision.penalty(), decision.note(), ktvUserId);
+            if (accountTrustFacade != null && scoreBefore != null) {
+                int scoreAfter = accountTrustFacade.reputation(offenderId).score();
+                accountTrustFacade.evaluateAndAlertThresholdCrossings(
+                    offenderId, scoreBefore, scoreAfter, eventKey, decision.note()
+                );
+            }
         }
         switch (decision.action()) {
             case "RESTRICT_CHAT" -> repository.restrictChat(offenderId, now.plus(Duration.ofDays(decision.days())));

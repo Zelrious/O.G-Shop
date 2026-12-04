@@ -15,4 +15,6 @@ public interface AccountTrustFacade {
     boolean confirmedSystemIssue(long userId,long caseId);
     boolean confirmedOutage(long caseId,Instant from,Instant until);
     void compensateDeadline(long actorId,long userId,long caseId,long systemCaseId,Instant from,Instant until,String reason,String key);
+    default void lockReputation(long userId) {}
+    default void evaluateAndAlertThresholdCrossings(long userId,int scoreBefore,int scoreAfter,String businessEventKey,String confirmedReason) {}
 }

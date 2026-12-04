@@ -6,6 +6,7 @@ import com.oldbutgold.shop.modules.trustsafety.api.ReviewDtos.*;
 import com.oldbutgold.shop.modules.trustsafety.infrastructure.persistence.DisputeRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import com.oldbutgold.shop.modules.trustsafety.infrastructure.persistence.AccountTrustRepository;
 import org.springframework.jdbc.core.ConnectionCallback;
@@ -31,6 +32,7 @@ public class OrderReviewService {
     private final DisputeRepository disputeRepository;
     private final OrderRepository orderRepository;
     private final JdbcTemplate jdbc;
+    private AccountTrustFacade accountTrustFacade;
 
     public OrderReviewService(
             DisputeRepository disputeRepository,
@@ -40,6 +42,11 @@ public class OrderReviewService {
         this.disputeRepository = disputeRepository;
         this.orderRepository = orderRepository;
         this.jdbc = jdbc;
+    }
+
+    @Autowired(required = false)
+    public void setAccountTrustFacade(AccountTrustFacade accountTrustFacade) {
+        this.accountTrustFacade = accountTrustFacade;
     }
 
     public ReviewResponse submitReview(long userId, CreateReviewRequest request) {
@@ -150,19 +157,37 @@ public class OrderReviewService {
                 nextWaived = currentWaived + newlyWaived;
             }
 
+            Integer repBeforeEdit = null;
+            if (accountTrustFacade != null && newStar < oldStar) {
+                accountTrustFacade.lockReputation(revieweeId);
+                repBeforeEdit = accountTrustFacade.reputation(revieweeId).score();
+            }
+
             disputeRepository.saveReview(order.getId(), userId, revieweeId, newStar, comment);
             persistReviewCoinState(existing.reviewId, nextUnwaived, nextWaived);
 
+            long revSeq = 0L;
             long actualDelta = 0L;
             if (delta != 0L) {
-                long revSeq = nextRecipientRevisionSeq(order.getId(), existing.reviewId);
+                revSeq = nextRecipientRevisionSeq(order.getId(), existing.reviewId);
                 String reason = String.format("Điều chỉnh đánh giá %d sao -> %d sao đơn #%d [U=%d,W=%d]",
                         oldStar, newStar, order.getId(), nextUnwaived, nextWaived);
                 String cmdKey = "REVIEW_RECIPIENT:" + existing.reviewId + ":REV:" + revSeq;
                 actualDelta = applyRecipientRewardDelta(revieweeId, order.getId(), userId, delta, reason, cmdKey);
             }
 
-            int repDelta = reputationScore(revieweeId) - scoreBefore;
+            int scoreAfterEdit = accountTrustFacade != null ? accountTrustFacade.reputation(revieweeId).score() : reputationScore(revieweeId);
+            if (accountTrustFacade != null && repBeforeEdit != null && scoreAfterEdit < repBeforeEdit) {
+                String reviewEventKey = "review-edit:" + existing.reviewId + ":rev" + revSeq + ":" + oldStar + "to" + newStar
+                        + ":" + existing.updatedAt.toEpochMilli();
+                String reviewReason = String.format("Đánh giá đơn #%d được điều chỉnh từ %d sao xuống %d sao",
+                        order.getId(), oldStar, newStar);
+                accountTrustFacade.evaluateAndAlertThresholdCrossings(
+                        revieweeId, repBeforeEdit, scoreAfterEdit, reviewEventKey, reviewReason
+                );
+            }
+
+            int repDelta = scoreAfterEdit - scoreBefore;
             sendReviewNotification(
                     revieweeId, order.getId(), existing.reviewId, userId,
                     oldStar, newStar, repDelta, actualDelta, comment, true

@@ -25,6 +25,7 @@ public class KtvDisputeService {
     private final DisputeRepository disputeRepository;
     private final CommerceDisputeFacade commerceDisputeFacade;
     private OrderRepository orderRepository;
+    private AccountTrustFacade accountTrustFacade;
 
     public KtvDisputeService(
             DisputeRepository disputeRepository,
@@ -37,6 +38,11 @@ public class KtvDisputeService {
     @Autowired(required = false)
     public void setOrderRepository(OrderRepository orderRepository) {
         this.orderRepository = orderRepository;
+    }
+
+    @Autowired(required = false)
+    public void setAccountTrustFacade(AccountTrustFacade accountTrustFacade) {
+        this.accountTrustFacade = accountTrustFacade;
     }
 
     @Transactional(readOnly = true)
@@ -77,8 +83,13 @@ public class KtvDisputeService {
                 commerceDisputeFacade.resolveDisputeReturnApproved(dispute.orderId(), notes);
                 message = "Đã chấp thuận cho Người mua trả hàng theo UC62. Đơn hàng chuyển sang chờ Người mua giao trả về Người bán.";
                 if (penaltyPoints > 0) {
-                    disputeRepository.recordPenalty(dispute.sellerId(), penaltyPoints,
-                            "KTV phán quyết chấp thuận trả hàng do lỗi người bán (Đơn #" + dispute.orderId() + "): " + notes, ktvId);
+                    recordPenaltyWithThresholdAlert(
+                            dispute.sellerId(),
+                            penaltyPoints,
+                            "KTV phán quyết chấp thuận trả hàng do lỗi người bán (Đơn #" + dispute.orderId() + "): " + notes,
+                            ktvId,
+                            "dispute:" + disputeId + ":RETURN_APPROVED"
+                    );
                 }
                 disputeRepository.recordNotification(
                         dispute.buyerId(),
@@ -98,8 +109,13 @@ public class KtvDisputeService {
                 commerceDisputeFacade.resolveDisputeRefund(dispute.orderId(), refundAmount, notes);
                 message = "Đã phán quyết hoàn tiền 100% cho Người mua theo UC83 và giải phóng khoản ký quỹ.";
                 if (penaltyPoints > 0) {
-                    disputeRepository.recordPenalty(dispute.sellerId(), penaltyPoints,
-                            "KTV phán quyết hoàn tiền do lỗi người bán (Đơn #" + dispute.orderId() + "): " + notes, ktvId);
+                    recordPenaltyWithThresholdAlert(
+                            dispute.sellerId(),
+                            penaltyPoints,
+                            "KTV phán quyết hoàn tiền do lỗi người bán (Đơn #" + dispute.orderId() + "): " + notes,
+                            ktvId,
+                            "dispute:" + disputeId + ":RESOLVED_REFUND"
+                    );
                 }
                 disputeRepository.recordNotification(
                         dispute.buyerId(),
@@ -119,8 +135,13 @@ public class KtvDisputeService {
                 commerceDisputeFacade.resolveDisputeRelease(dispute.orderId(), notes);
                 message = "Đã bác khiếu nại và giải ngân tiền ký quỹ Escrow cho Người bán theo UC71.";
                 if (penaltyPoints > 0) {
-                    disputeRepository.recordPenalty(dispute.buyerId(), penaltyPoints,
-                            "KTV phán quyết bác khiếu nại do người mua khiếu nại sai/bom hàng (Đơn #" + dispute.orderId() + "): " + notes, ktvId);
+                    recordPenaltyWithThresholdAlert(
+                            dispute.buyerId(),
+                            penaltyPoints,
+                            "KTV phán quyết bác khiếu nại do người mua khiếu nại sai/bom hàng (Đơn #" + dispute.orderId() + "): " + notes,
+                            ktvId,
+                            "dispute:" + disputeId + ":RESOLVED_RELEASE"
+                    );
                 }
                 disputeRepository.recordNotification(
                         dispute.buyerId(),
@@ -141,6 +162,19 @@ public class KtvDisputeService {
         disputeRepository.applyDecision(disputeId, ktvId, verdict, refundAmount, notes, penaltyPoints);
 
         return new DisputeDecisionResponse(disputeId, verdict, verdict, message);
+    }
+
+    private void recordPenaltyWithThresholdAlert(long targetUserId, int penaltyPoints, String reason, long ktvId, String eventKey) {
+        Integer scoreBefore = null;
+        if (accountTrustFacade != null) {
+            accountTrustFacade.lockReputation(targetUserId);
+            scoreBefore = accountTrustFacade.reputation(targetUserId).score();
+        }
+        disputeRepository.recordPenalty(targetUserId, penaltyPoints, reason, ktvId);
+        if (accountTrustFacade != null && scoreBefore != null) {
+            int scoreAfter = accountTrustFacade.reputation(targetUserId).score();
+            accountTrustFacade.evaluateAndAlertThresholdCrossings(targetUserId, scoreBefore, scoreAfter, eventKey, reason);
+        }
     }
 
     private BigDecimal resolveRefundableGoodsAmount(DisputeDetailDto dispute) {
