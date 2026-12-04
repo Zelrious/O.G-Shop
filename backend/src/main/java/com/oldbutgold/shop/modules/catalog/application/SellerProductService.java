@@ -353,7 +353,8 @@ public class SellerProductService {
 
         listingWorkflow.ensurePublishable(product);
         product.publish(clock.instant());
-        ProductEntity saved = productRepository.saveAndFlush(product);
+        ProductEntity saved = productRepository.save(product);
+        productRepository.flush();
         if (cartAvailabilityNotifications != null) {
             cartAvailabilityNotifications.onProductAvailabilityChanged(productId, "SELLER_PUBLISH", String.valueOf(productId));
         }
@@ -369,7 +370,8 @@ public class SellerProductService {
         List<CategoryEntity> categories = categoryRepository.findForProduct(product);
 
         product.hide(clock.instant());
-        ProductEntity saved = productRepository.saveAndFlush(product);
+        ProductEntity saved = productRepository.save(product);
+        productRepository.flush();
         if (cartAvailabilityNotifications != null) {
             cartAvailabilityNotifications.onProductAvailabilityChanged(productId, "SELLER_HIDE", String.valueOf(productId));
         }
