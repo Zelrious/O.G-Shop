@@ -1,5 +1,14 @@
 # Decisions Pending
 
+## Đã chốt Q3 cho UC47 — Gộp thông báo tin nhắn mới (2026-12-04)
+
+- **Quyết định Q3 đã được người dùng chốt**:
+  - Áp dụng **cửa sổ cố định 5 phút kể từ lúc tạo thông báo (`created_at`)**, theo cặp **người nhận + hội thoại (`recipient_id`, `conversation_id`)**, dùng chung cho văn bản (`CHAT_MESSAGE`), ảnh và video (`CHAT_MEDIA`).
+  - Trong cửa sổ `[created_at, created_at + 5 phút)`, nếu thông báo mới nhất của cặp `(người nhận, hội thoại)` còn **chưa đọc**, cập nhật trực tiếp bản đó bằng tin mới nhất được phép hiển thị (**không thay đổi `created_at`**, không kéo dài cửa sổ).
+  - Nếu thông báo mới nhất **đã đọc**, hoặc thời điểm sự kiện tin mới **đạt/vượt mốc 5 phút** (`eventTime >= created_at + 5 phút`), tạo một thông báo mới chưa đọc với `created_at = eventTime`.
+  - **Chống trùng & sự kiện đến sai thứ tự**: Dùng thời điểm sự kiện tin nhắn (`eventTime` lưu trong `outbox_events.occurred_at` và payload) làm căn cứ tính cửa sổ khi outbox giao chậm. Xử lý lại cùng `event_id` là idempotent (no-op). Nếu sự kiện đến muộn/sai thứ tự có `eventTime` cũ hơn (hoặc cùng mốc thời gian với `messageId <= lastMessageId`) so với tin mới nhất đã phản ánh trên thông báo hiện có, hệ thống ghi nhận `event_id` đã xử lý nhưng **không tạo thông báo mới và không ghi đè nội dung xem trước của tin mới hơn**.
+  - Không thêm migration Flyway mới; metadata gộp (`lastMessageId`, `lastEventTime`, `appliedEventIds`) lưu trong `notifications.target_data` JSONB.
+
 ## Đã chốt Phương án A cho xung đột PR #17 (`PO-CHOICE-3` vs `D-08`) — TASK-0119 / 2026-11-19
 
 - **Quyết định chủ dự án ("dùng phương án A")**:

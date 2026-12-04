@@ -69,23 +69,34 @@ export function NotificationsPage() {
   });
 
   useEffect(() => {
+    setPage(0);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId) {
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    const controller = new AbortController();
     let ignore = false;
     setLoading(true);
     setError(null);
     clearRouteFeedback();
     notificationApi
-      .list(page)
+      .list(page, 20, controller.signal)
       .then(result => {
-        if (!ignore) setSnapshot({ owner: userId, data: result });
+        if (!ignore && !controller.signal.aborted) setSnapshot({ owner: userId, data: result });
       })
       .catch((e: unknown) => {
-        if (!ignore) setError(e instanceof Error ? e.message : 'Không tải được thông báo.');
+        if (!ignore && !controller.signal.aborted) setError(e instanceof Error ? e.message : 'Không tải được thông báo.');
       })
       .finally(() => {
-        if (!ignore) setLoading(false);
+        if (!ignore && !controller.signal.aborted) setLoading(false);
       });
     return () => {
       ignore = true;
+      controller.abort();
     };
   }, [page, refresh, userId, clearRouteFeedback]);
 

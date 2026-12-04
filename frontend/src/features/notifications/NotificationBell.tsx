@@ -47,23 +47,29 @@ export function NotificationBell() {
     if (!userId) return;
     let ignore = false;
     let fetching = false;
+    let activeController: AbortController | null = null;
     setLoading(true);
     setError(null);
     clearRouteFeedback();
     const load = async () => {
       if (fetching || document.hidden) return;
       fetching = true;
+      const controller = new AbortController();
+      activeController = controller;
       try {
-        const result = await notificationApi.list(0, 6);
-        if (!ignore) {
+        const result = await notificationApi.list(0, 6, controller.signal);
+        if (!ignore && !controller.signal.aborted) {
           setSnapshot({ owner: userId, data: result });
           setError(null);
         }
       } catch (reason) {
-        if (!ignore) setError(reason instanceof Error ? reason.message : 'Chưa tải được thông báo.');
+        if (!ignore && !controller.signal.aborted) {
+          setError(reason instanceof Error ? reason.message : 'Chưa tải được thông báo.');
+        }
       } finally {
         fetching = false;
-        if (!ignore) setLoading(false);
+        if (activeController === controller) activeController = null;
+        if (!ignore && !controller.signal.aborted) setLoading(false);
       }
     };
     void load();
@@ -73,6 +79,8 @@ export function NotificationBell() {
     document.addEventListener('visibilitychange', load);
     return () => {
       ignore = true;
+      activeController?.abort();
+      activeController = null;
       window.clearInterval(timer);
       window.removeEventListener('og-notifications-read', load);
       window.removeEventListener('og-chat-updated', load);
