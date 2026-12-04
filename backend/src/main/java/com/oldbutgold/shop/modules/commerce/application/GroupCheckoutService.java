@@ -55,6 +55,12 @@ public class GroupCheckoutService {
     private final IdentityCommerceFacade identityCommerceFacade;
     private final VoucherService voucherService;
     private final NegotiatedCheckoutFacade negotiatedCheckoutFacade;
+    private CartAvailabilityNotificationFacade cartAvailabilityNotifications;
+
+    @Autowired(required = false)
+    public void setCartAvailabilityNotifications(CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
+        this.cartAvailabilityNotifications = cartAvailabilityNotifications;
+    }
     private CartService cartService;
 
     @jakarta.persistence.PersistenceContext
@@ -1256,19 +1262,28 @@ public class GroupCheckoutService {
         // MUST NOT create DEBIT_CHECKOUT or discount_allocations in T1.
         // Ledger debit and allocations occur strictly in T2 upon payment confirmation.
 
-        // UC23 B3.1: Deduct only the purchased quantities from buyer's persistent DB cart
-        // without clobbering other items or extra quantities added concurrently on another device.
-        if (cartService != null && jdbcTemplate != null) {
-            Map<Long, Integer> purchasedByProduct = new LinkedHashMap<>();
-            for (List<OrderItemEntity> orderItems : itemsByOrderId.values()) {
-                for (OrderItemEntity oi : orderItems) {
-                    if (oi.getProductId() != null && oi.getQuantity() > 0) {
-                        purchasedByProduct.merge(oi.getProductId(), oi.getQuantity(), Integer::sum);
-                    }
+        // UC23 B3.1 & UC36 B3.2: Deduct only purchased quantities from buyer's persistent DB cart,
+        // then notify any other cart owners if a product is no longer buyable.
+        Map<Long, Integer> purchasedByProduct = new LinkedHashMap<>();
+        for (List<OrderItemEntity> orderItems : itemsByOrderId.values()) {
+            for (OrderItemEntity oi : orderItems) {
+                if (oi.getProductId() != null && oi.getQuantity() > 0) {
+                    purchasedByProduct.merge(oi.getProductId(), oi.getQuantity(), Integer::sum);
                 }
             }
-            if (!purchasedByProduct.isEmpty()) {
+        }
+        if (!purchasedByProduct.isEmpty()) {
+            if (cartService != null && jdbcTemplate != null) {
                 cartService.deductPurchasedItems(buyerId, purchasedByProduct, "CHECKOUT:" + group.getGroupId());
+            }
+            if (cartAvailabilityNotifications != null && jdbcTemplate != null) {
+                for (Long productId : purchasedByProduct.keySet()) {
+                    cartAvailabilityNotifications.onProductAvailabilityChanged(
+                            productId,
+                            "GROUP_CHECKOUT",
+                            String.valueOf(group.getGroupId())
+                    );
+                }
             }
         }
 

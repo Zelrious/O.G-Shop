@@ -19,6 +19,7 @@ export type NotificationDestination =
   | 'SYSTEM_COMPLAINTS'
   | 'ADMIN_SYSTEM_FEES'
   | 'ADMIN_BROADCAST'
+  | 'CART_ITEM'
   | (string & {})
   | null;
 
@@ -175,6 +176,10 @@ export function notificationTarget(item: NotificationItem, roles: string[]): str
   if (item.destination === 'KTV_ESCROW') {
     if (!roles.includes('KTV')) return null;
     return item.orderId ? `/ktv/escrow/orders/${item.orderId}` : '/ktv/escrow';
+  }
+  if (item.destination === 'CART_ITEM') {
+    if (!roles.some(role => ['BUYER', 'SELLER'].includes(role))) return null;
+    return item.productId ? `/cart?highlightProductId=${item.productId}` : '/cart';
   }
   if (item.destination === 'PRODUCT_DETAIL') {
     return item.productId ? `/products/${item.productId}` : null;

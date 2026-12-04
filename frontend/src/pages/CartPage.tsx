@@ -1,6 +1,6 @@
 import { Icon } from '../shared/components/Icon/Icon';
 import React, { useState, useEffect, useMemo, useContext } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useCart, type CartItemLiveSnapshot } from '../shared/context';
 import { AuthContext } from '../features/auth/context';
 
@@ -44,6 +44,13 @@ export const CartPage: React.FC = () => {
   const authContext = useContext(AuthContext);
   const currentAccountId = authContext?.user?.userId ?? 'guest';
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const highlightedProductId = useMemo(() => {
+    const raw = searchParams.get('highlightProductId');
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  }, [searchParams]);
 
   // State: các sản phẩm được chọn (reset ngay khi đổi tài khoản / đăng xuất)
   const [selectedProductIds, setSelectedProductIds] = useState<Set<number>>(
@@ -541,6 +548,7 @@ export const CartPage: React.FC = () => {
               {items.map((item) => {
                 const snap = liveByProductId[item.productId];
                 const unavailable = isItemUnavailable(snap);
+                const isHighlighted = highlightedProductId === item.productId;
                 const qty = Math.max(1, item.quantity ?? 1);
                 const livePrice = getEffectiveUnitPrice(item.productId, item.price);
                 const priceChanged = Boolean(snap && snap.livePrice !== null && snap.livePrice !== item.price);
@@ -556,6 +564,7 @@ export const CartPage: React.FC = () => {
                   <div
                     key={item.productId}
                     data-testid={`cart-item-${item.productId}`}
+                    data-highlighted={isHighlighted ? 'true' : undefined}
                     style={{
                       display: 'flex',
                       alignItems: 'center',
@@ -564,14 +573,18 @@ export const CartPage: React.FC = () => {
                       background: unavailable ? '#f8fafc' : 'var(--og-color-surface)',
                       opacity: unavailable ? 0.85 : 1,
                       borderRadius: 'var(--og-radius-md)',
-                      border: unavailable || insufficientStock
-                        ? '1px solid #f87171'
-                        : priceChanged
-                          ? '1px solid #f59e0b'
-                          : selectedProductIds.has(item.productId)
-                            ? '1px solid var(--og-color-primary)'
-                            : '1px solid var(--og-color-border)',
-                      boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                      border: isHighlighted
+                        ? '2px solid #d97706'
+                        : unavailable || insufficientStock
+                          ? '1px solid #f87171'
+                          : priceChanged
+                            ? '1px solid #f59e0b'
+                            : selectedProductIds.has(item.productId)
+                              ? '1px solid var(--og-color-primary)'
+                              : '1px solid var(--og-color-border)',
+                      boxShadow: isHighlighted
+                        ? '0 0 0 3px rgba(217, 119, 6, 0.18)'
+                        : '0 2px 8px rgba(0,0,0,0.03)',
                       transition: 'border-color 0.15s ease',
                     }}
                   >

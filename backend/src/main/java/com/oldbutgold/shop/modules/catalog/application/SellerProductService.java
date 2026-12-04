@@ -39,6 +39,15 @@ public class SellerProductService {
     private final PlatformAuditFacade platformAuditFacade;
     private final Clock clock;
     private final ListingWorkflowService listingWorkflow;
+    private com.oldbutgold.shop.modules.commerce.application.CartAvailabilityNotificationFacade cartAvailabilityNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCartAvailabilityNotifications(
+            @org.springframework.context.annotation.Lazy
+            com.oldbutgold.shop.modules.commerce.application.CartAvailabilityNotificationFacade cartAvailabilityNotifications
+    ) {
+        this.cartAvailabilityNotifications = cartAvailabilityNotifications;
+    }
 
     public SellerProductService(ProductRepository productRepository,
                                 CategoryRepository categoryRepository,
@@ -344,7 +353,10 @@ public class SellerProductService {
 
         listingWorkflow.ensurePublishable(product);
         product.publish(clock.instant());
-        ProductEntity saved = productRepository.save(product);
+        ProductEntity saved = productRepository.saveAndFlush(product);
+        if (cartAvailabilityNotifications != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(productId, "SELLER_PUBLISH", String.valueOf(productId));
+        }
         List<ProductMediaEntity> mediaList = productMediaRepository.findByProductIdOrderByDisplayOrderAscIdAsc(productId);
         return CatalogDtos.SellerProductDetailResponse.from(saved, categories, mediaList);
     }
@@ -357,7 +369,10 @@ public class SellerProductService {
         List<CategoryEntity> categories = categoryRepository.findForProduct(product);
 
         product.hide(clock.instant());
-        ProductEntity saved = productRepository.save(product);
+        ProductEntity saved = productRepository.saveAndFlush(product);
+        if (cartAvailabilityNotifications != null) {
+            cartAvailabilityNotifications.onProductAvailabilityChanged(productId, "SELLER_HIDE", String.valueOf(productId));
+        }
         List<ProductMediaEntity> mediaList = productMediaRepository.findByProductIdOrderByDisplayOrderAscIdAsc(productId);
         return CatalogDtos.SellerProductDetailResponse.from(saved, categories, mediaList);
     }

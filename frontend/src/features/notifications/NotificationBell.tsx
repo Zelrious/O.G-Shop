@@ -160,16 +160,22 @@ export function NotificationBell() {
                     to={routeFeedback.nextStepPath}
                     onClick={close}
                   >
-                    Hoàn tất xác minh eKYC
+                    {routeFeedback.nextStepPath.startsWith('/cart')
+                      ? 'Quay lại giỏ hàng'
+                      : 'Hoàn tất xác minh eKYC'}
                   </Link>
                 )}
-                <Link
-                  className="og-button og-button--outline og-button--sm"
-                  to={routeFeedback.fallbackPath}
-                  onClick={close}
-                >
-                  Về danh sách thông báo
-                </Link>
+                {routeFeedback.fallbackPath !== routeFeedback.nextStepPath && (
+                  <Link
+                    className="og-button og-button--outline og-button--sm"
+                    to={routeFeedback.fallbackPath}
+                    onClick={close}
+                  >
+                    {routeFeedback.fallbackPath.startsWith('/cart')
+                      ? 'Quay lại giỏ hàng'
+                      : 'Về danh sách thông báo'}
+                  </Link>
+                )}
               </div>
             </div>
           )}
@@ -216,6 +222,8 @@ export function NotificationBell() {
                         name={
                           item.destination === 'CONVERSATION'
                             ? 'message'
+                            : item.destination === 'CART_ITEM'
+                            ? 'cart'
                             : item.destination === 'ACCOUNT_SELF' || item.destination === 'KTV_ACCOUNT'
                             ? 'user'
                             : 'file'

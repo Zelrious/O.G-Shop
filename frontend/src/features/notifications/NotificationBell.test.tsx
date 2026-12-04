@@ -57,6 +57,7 @@ function App() {
         <Route path="/notifications" element={<h1>Toàn bộ thông báo</h1>} />
         <Route path="/ktv/notifications" element={<h1>Thông báo KTV</h1>} />
         <Route path="/seller-verification" element={<h1>Xác minh eKYC</h1>} />
+        <Route path="/cart" element={<h1>Giỏ hàng</h1>} />
         <Route path="/login" element={<LoginProbe />} />
         <Route path="*" element={<h1>Trang đang xem</h1>} />
       </Routes>
@@ -221,5 +222,71 @@ describe('Notification quick menu', () => {
       expect(screen.getByRole('heading', { name: 'Trang đang xem' })).toBeInTheDocument();
     });
     expect(notificationApi.read).not.toHaveBeenCalled();
+  });
+
+  it('UC36: opens viewable CART_ITEM notice to /cart?highlightProductId and renders Quay lại giỏ hàng for hidden/blocked fallback', async () => {
+    actor.roles = ['BUYER'];
+    vi.mocked(notificationApi.list).mockResolvedValue({
+      page: 0,
+      size: 6,
+      totalElements: 2,
+      unreadCount: 2,
+      items: [
+        {
+          id: 361,
+          type: 'CART_ITEM_OUT_OF_STOCK',
+          title: 'Sản phẩm trong giỏ hàng đã hết',
+          content: 'Sản phẩm "Máy ảnh cổ" đã hết hàng.',
+          read: false,
+          createdAt: '2026-10-13T01:00:00Z',
+          destination: 'CART_ITEM',
+          productId: 77,
+        },
+        {
+          id: 362,
+          type: 'CART_ITEM_UNAVAILABLE',
+          title: 'Sản phẩm trong giỏ hàng đã ngừng hiển thị',
+          content: 'Sản phẩm "Đài cổ" đã bị ẩn.',
+          read: false,
+          createdAt: '2026-10-13T01:05:00Z',
+          destination: 'CART_ITEM',
+          productId: 78,
+        },
+      ],
+    });
+    vi.mocked(notificationApi.resolveTarget)
+      .mockResolvedValueOnce({
+        notificationId: 362,
+        status: 'NOT_FOUND',
+        destination: 'CART_ITEM',
+        referenceType: 'PRODUCT',
+        referenceId: 78,
+        targetPath: null,
+        fallbackPath: '/notifications',
+        nextStepPath: '/cart',
+        reason: 'Sản phẩm không còn hiển thị. Bạn có thể quay lại giỏ hàng để cập nhật hoặc xóa món này.',
+      })
+      .mockResolvedValueOnce({
+        notificationId: 361,
+        status: 'ALLOWED',
+        destination: 'CART_ITEM',
+        referenceType: 'PRODUCT',
+        referenceId: 77,
+        targetPath: '/cart?highlightProductId=77',
+        fallbackPath: '/notifications',
+        nextStepPath: null,
+        reason: null,
+      });
+
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Sản phẩm trong giỏ hàng đã ngừng hiển thị' }));
+    expect(
+      await screen.findByText('Sản phẩm không còn hiển thị. Bạn có thể quay lại giỏ hàng để cập nhật hoặc xóa món này.')
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Quay lại giỏ hàng' })).toHaveAttribute('href', '/cart');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mở thông báo: Sản phẩm trong giỏ hàng đã hết' }));
+    expect(await screen.findByRole('heading', { name: 'Giỏ hàng' })).toBeInTheDocument();
   });
 });

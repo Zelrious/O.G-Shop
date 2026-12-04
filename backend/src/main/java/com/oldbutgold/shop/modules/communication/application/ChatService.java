@@ -6,6 +6,7 @@ import com.oldbutgold.shop.modules.communication.infrastructure.persistence.Chat
 import com.oldbutgold.shop.modules.communication.infrastructure.persistence.OfferRepository;
 import com.oldbutgold.shop.modules.catalog.application.ConversationCatalogFacade;
 import com.oldbutgold.shop.modules.catalog.application.ConversationCatalogFacade.Product;
+import com.oldbutgold.shop.modules.commerce.application.CartAvailabilityNotificationFacade;
 import com.oldbutgold.shop.modules.commerce.application.ConversationCommerceFacade;
 import com.oldbutgold.shop.modules.identity.application.ConversationIdentityFacade;
 import com.oldbutgold.shop.modules.platform.application.PlatformNotificationFacade;
@@ -23,6 +24,11 @@ public class ChatService {
     private final ChatRepository repository;private final OfferRepository offers;private final ConversationCatalogFacade catalog;
     private final ConversationCommerceFacade commerce;private final ConversationIdentityFacade identity;private final PlatformNotificationFacade notices;private final ConversationEvidenceFacade evidence;private final Clock clock;
     private final TextModerator textModerator;
+    private CartAvailabilityNotificationFacade cartAvailabilityNotifications;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCartAvailabilityNotifications(@org.springframework.context.annotation.Lazy CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
+        this.cartAvailabilityNotifications = cartAvailabilityNotifications;
+    }
     public ChatService(ChatRepository repository,OfferRepository offers,ConversationCatalogFacade catalog,ConversationCommerceFacade commerce,
       ConversationIdentityFacade identity,PlatformNotificationFacade notices,ConversationEvidenceFacade evidence,Clock clock,InteractionAuditFacade audit,TextModerator textModerator){this.repository=repository;this.offers=offers;this.catalog=catalog;this.commerce=commerce;this.identity=identity;this.notices=notices;this.evidence=evidence;this.clock=clock;this.audit=audit;this.textModerator=textModerator;}
     public Thread owned(long actor,long id,boolean lock){identity.customer(actor);return repository.owned(actor,id,lock).orElseThrow(()->problem(404,"CONVERSATION_NOT_FOUND","Không có hội thoại trong phạm vi của bạn."));}
@@ -283,6 +289,9 @@ public class ChatService {
         if(before!=request.blocked()||(request.blocked()&&(!Objects.equals(oldReason,Objects.toString(reason,""))||!Objects.equals(oldScope,scope)))){
             repository.block(actor,targetId,reason,request.blocked(),scope);
             audit.blockChanged(actor,targetId,before,request.blocked(),reason);
+            if(cartAvailabilityNotifications!=null){
+                cartAvailabilityNotifications.onPurchaseBlockChanged(actor,targetId,request.blocked(),scope,actor+":"+targetId);
+            }
         }
         return repository.blocks(actor);
     }
