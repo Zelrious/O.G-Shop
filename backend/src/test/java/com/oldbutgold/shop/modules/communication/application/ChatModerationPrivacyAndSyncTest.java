@@ -98,9 +98,11 @@ class ChatModerationPrivacyAndSyncTest {
         var thread = new ChatRepository.Thread(10L, 1L, 2L, 50L, "Vintage Watch", null, now, "ACTIVE");
         var peerMsg = new ChatRepository.StoredMessage(500L, 10L, 2L, "TEXT", "Chuyển khoản ngoài sàn đi bạn", now, null, null, null, Map.of(), null, null);
 
-        when(chatRepo.owned(1L, 10L, false)).thenReturn(Optional.of(thread));
+        when(chatRepo.owned(1L, 10L, true)).thenReturn(Optional.of(thread));
         when(chatRepo.message(500L)).thenReturn(Optional.of(peerMsg));
         when(chatRepo.hasActiveUserReport(500L, 1L)).thenReturn(false);
+        when(chatRepo.createModerationReport(anyLong(), anyLong(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString())).thenReturn(77L);
+        when(identity.activeKtvIds()).thenReturn(List.of(99L));
 
         ChatDtos.ReportResult result = service.reportMessage(1L, 10L, 500L, new ChatDtos.ReportMessage("Dụ giao dịch ngoài sàn"));
 
@@ -140,7 +142,7 @@ class ChatModerationPrivacyAndSyncTest {
         var ownMsg = new ChatRepository.StoredMessage(501L, 10L, 1L, "TEXT", "Tin của mình", now, null, null, null, Map.of(), null, null);
         var peerMsg = new ChatRepository.StoredMessage(502L, 10L, 2L, "TEXT", "Tin của đối tác", now, null, null, null, Map.of(), null, null);
 
-        when(chatRepo.owned(1L, 10L, false)).thenReturn(Optional.of(thread));
+        when(chatRepo.owned(1L, 10L, true)).thenReturn(Optional.of(thread));
         when(chatRepo.message(501L)).thenReturn(Optional.of(ownMsg));
         when(chatRepo.message(502L)).thenReturn(Optional.of(peerMsg));
         when(chatRepo.hasActiveUserReport(502L, 1L)).thenReturn(true);
@@ -155,6 +157,16 @@ class ChatModerationPrivacyAndSyncTest {
 
         ChatDtos.ReportResult dup = service.reportMessage(1L, 10L, 502L, null);
         assertThat(dup.status()).isEqualTo("ALREADY_REPORTED");
+        verify(chatRepo, never()).createModerationReport(anyLong(), anyLong(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString());
+
+        var decidedMsg = new ChatRepository.StoredMessage(503L, 10L, 2L, "TEXT", "hello", now, null, null, null, Map.of(), "ACTIVE", null);
+        when(chatRepo.message(503L)).thenReturn(Optional.of(decidedMsg));
+        when(chatRepo.findIncidentReportsForUpdate(10L, 2L, 503L)).thenReturn(List.of(
+            new ChatRepository.IncidentReportSummary(900L, 10L, 2L, 99L, 503L, "RESOLVED", "RESTRICT_CHAT")
+        ));
+        ChatDtos.ReportResult alreadyDecided = service.reportMessage(1L, 10L, 503L, new ChatDtos.ReportMessage("re-report"));
+        assertThat(alreadyDecided.status()).isEqualTo("ALREADY_DECIDED");
+        assertThat(alreadyDecided.message()).contains("#900");
         verify(chatRepo, never()).createModerationReport(anyLong(), anyLong(), any(), any(), anyString(), anyString(), anyString(), anyString(), anyString());
     }
 

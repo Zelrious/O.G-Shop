@@ -107,10 +107,55 @@ public class ChatRepository {
           AND (u.full_name ILIKE '%'||?||'%' OR u.user_id::text=?) ORDER BY u.user_id DESC LIMIT 20
         """,seller,query,query);}
     public void logModeration(long conversationId, long senderId, String originalContent, String maskedContent, String violationType, String triggeredRule) {
-        jdbc.update("""
+        logModerationReturningId(conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
+    }
+    public long logModerationReturningId(long conversationId, long senderId, String originalContent, String maskedContent, String violationType, String triggeredRule) {
+        Long logId = jdbc.queryForObject("""
             INSERT INTO public.chat_moderation_logs(conversation_id, sender_id, original_content, masked_content, violation_type, triggered_rule)
             VALUES(?, ?, ?, ?, ?, ?)
-            """, conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
+            RETURNING log_id
+            """, Long.class, conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
+        return logId != null ? logId : 0L;
+    }
+    public record BlockedReportMatch(long reportId, String violationType, String severityLevel, String flaggedContent) {}
+    public Optional<BlockedReportMatch> findBlockedReportByClientId(long conversationId, long offenderId, UUID clientId) {
+        if (clientId == null) return Optional.empty();
+        ensureReportsTableExists();
+        String marker = "\"clientId\":\"" + clientId + "\"";
+        var candidates = jdbc.query("""
+            SELECT report_id, violation_type, severity_level, flagged_content, context_snippet
+            FROM public.chat_moderation_reports
+            WHERE conversation_id = ?
+              AND offender_id = ?
+              AND reporter_id IS NULL
+              AND context_snippet LIKE ?
+            ORDER BY report_id ASC
+            LIMIT 5
+            """,
+            (rs, n) -> Map.entry(
+                new BlockedReportMatch(
+                    rs.getLong("report_id"),
+                    rs.getString("violation_type"),
+                    rs.getString("severity_level"),
+                    rs.getString("flagged_content")
+                ),
+                rs.getString("context_snippet")
+            ),
+            conversationId, offenderId, "%" + marker + "%"
+        );
+        for (var entry : candidates) {
+            try {
+                Map<String, Object> meta = decode(entry.getValue());
+                if (clientId.toString().equals(Objects.toString(meta.get("clientId"), null))) {
+                    return Optional.of(entry.getKey());
+                }
+            } catch (Exception ignored) {
+                if (entry.getValue() != null && entry.getValue().contains(marker)) {
+                    return Optional.of(entry.getKey());
+                }
+            }
+        }
+        return Optional.empty();
     }
     public void incrementViolationScore(long senderId) {
         jdbc.update("UPDATE public.users SET chat_violation_score = chat_violation_score + 1 WHERE user_id = ?", senderId);
@@ -150,6 +195,33 @@ public class ChatRepository {
             RETURNING report_id
             """, Long.class, conversationId, offenderId, reporterId, flaggedMessageId, violationType, severityLevel, status, flaggedContent, contextSnippet);
     }
+    public record IncidentReportSummary(long reportId, long conversationId, long offenderId, Long reporterId,
+                                        Long flaggedMessageId, String status, String decisionAction) {}
+
+    public List<IncidentReportSummary> findIncidentReportsForUpdate(long conversationId, long offenderId, long messageId) {
+        ensureReportsTableExists();
+        return jdbc.query("""
+            SELECT report_id, conversation_id, offender_id, reporter_id, flagged_message_id, status, decision_action
+            FROM public.chat_moderation_reports
+            WHERE conversation_id = ?
+              AND offender_id = ?
+              AND flagged_message_id = ?
+            ORDER BY report_id ASC
+            FOR UPDATE
+            """,
+            (rs, n) -> new IncidentReportSummary(
+                rs.getLong("report_id"),
+                rs.getLong("conversation_id"),
+                rs.getLong("offender_id"),
+                rs.getObject("reporter_id", Long.class),
+                rs.getObject("flagged_message_id", Long.class),
+                rs.getString("status"),
+                rs.getString("decision_action")
+            ),
+            conversationId, offenderId, messageId
+        );
+    }
+
     public boolean hasActiveUserReport(long messageId, long reporterId) {
         ensureReportsTableExists();
         return Boolean.TRUE.equals(jdbc.queryForObject("""
@@ -230,32 +302,56 @@ public class ChatRepository {
 
         return encode(items);
     }
+    private volatile boolean reportsTableReady;
+
     private void ensureReportsTableExists() {
-        try {
-            jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS public.chat_moderation_reports (
-                  report_id BIGSERIAL PRIMARY KEY,
-                  conversation_id BIGINT NOT NULL,
-                  offender_id BIGINT NOT NULL,
-                  reporter_id BIGINT NULL,
-                  flagged_message_id BIGINT NULL,
-                  violation_type VARCHAR(64) NOT NULL,
-                  severity_level VARCHAR(32) NOT NULL DEFAULT 'MEDIUM',
-                  status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
-                  flagged_content TEXT NOT NULL,
-                  context_snippet TEXT NOT NULL,
-                  decision_action VARCHAR(64) NULL,
-                  reputation_penalty INT NOT NULL DEFAULT 0,
-                  decision_note TEXT NULL,
-                  resolved_by BIGINT NULL,
-                  resolved_at TIMESTAMP WITH TIME ZONE NULL,
-                  created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
-                )
-                """);
-        } catch (Exception ignored) {}
-        try {
-            jdbc.execute("ALTER TABLE public.chat_moderation_reports ADD COLUMN IF NOT EXISTS flagged_message_id BIGINT NULL");
-        } catch (Exception ignored) {}
+        if (reportsTableReady) {
+            return;
+        }
+        synchronized (this) {
+            if (reportsTableReady) {
+                return;
+            }
+            try {
+                Integer colCount = jdbc.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'chat_moderation_reports'
+                      AND column_name = 'flagged_message_id'
+                    """, Integer.class);
+                if (colCount != null && colCount > 0) {
+                    reportsTableReady = true;
+                    return;
+                }
+            } catch (Exception ignored) {}
+            try {
+                jdbc.execute("""
+                    CREATE TABLE IF NOT EXISTS public.chat_moderation_reports (
+                      report_id BIGSERIAL PRIMARY KEY,
+                      conversation_id BIGINT NOT NULL,
+                      offender_id BIGINT NOT NULL,
+                      reporter_id BIGINT NULL,
+                      flagged_message_id BIGINT NULL,
+                      violation_type VARCHAR(64) NOT NULL,
+                      severity_level VARCHAR(32) NOT NULL DEFAULT 'MEDIUM',
+                      status VARCHAR(32) NOT NULL DEFAULT 'PENDING',
+                      flagged_content TEXT NOT NULL,
+                      context_snippet TEXT NOT NULL,
+                      decision_action VARCHAR(64) NULL,
+                      reputation_penalty INT NOT NULL DEFAULT 0,
+                      decision_note TEXT NULL,
+                      resolved_by BIGINT NULL,
+                      resolved_at TIMESTAMP WITH TIME ZONE NULL,
+                      created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+                    )
+                    """);
+            } catch (Exception ignored) {}
+            try {
+                jdbc.execute("ALTER TABLE public.chat_moderation_reports ADD COLUMN IF NOT EXISTS flagged_message_id BIGINT NULL");
+            } catch (Exception ignored) {}
+            reportsTableReady = true;
+        }
     }
     public Map<String,Object> decode(String value){try{return value==null?Map.of():json.readValue(value,new TypeReference<>(){});}catch(Exception e){throw new IllegalStateException("Cannot decode chat metadata",e);}}
     public String encode(Object value){try{return json.writeValueAsString(value);}catch(Exception e){throw new IllegalStateException("Cannot encode chat metadata",e);}}

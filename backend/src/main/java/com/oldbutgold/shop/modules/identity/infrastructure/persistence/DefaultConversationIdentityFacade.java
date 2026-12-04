@@ -7,6 +7,7 @@ import com.oldbutgold.shop.modules.identity.application.RegistrationException;
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
+import java.util.List;
 @Service
 public class DefaultConversationIdentityFacade implements ConversationIdentityFacade {
     private final JdbcTemplate jdbc; private final AccountAccessService access; private final IdentityCommerceFacade commerce;
@@ -27,4 +28,17 @@ public class DefaultConversationIdentityFacade implements ConversationIdentityFa
     public void requireNewConversation(long buyer,long seller) {access.requireAllowed(buyer,"NEW_TRANSACTIONS");access.requireAllowed(seller,"NEW_TRANSACTIONS");}
     public void requireBlockManager(long actor) {customer(actor);access.requireAllowed(actor,"NEW_TRANSACTIONS");}
     public void requireTrade(long buyer,long seller,boolean ekyc) {customer(buyer);if(!customer(seller).seller())throw new AccessDeniedException("Đối tác không có quyền bán.");commerce.requirePurchaseAllowed(buyer,seller,ekyc);if(ekyc&&!commerce.isUserVerified(buyer))throw new RegistrationException("BUYER_EKYC_REQUIRED","Sản phẩm yêu cầu người mua xác thực eKYC.",403);}
+    @Override
+    public List<Long> activeKtvIds() {
+        return jdbc.query("""
+            SELECT DISTINCT u.user_id
+            FROM public.users u
+            WHERE u.record_type = 'users'
+              AND u.deleted_at IS NULL
+              AND u.status = 'ACTIVE'
+              AND COALESCE(u.governance_state, 'ACTIVE') = 'ACTIVE'
+              AND public.og_has_role(u.user_id, 'KTV')
+            ORDER BY u.user_id ASC
+            """, (r, n) -> r.getLong(1));
+    }
 }

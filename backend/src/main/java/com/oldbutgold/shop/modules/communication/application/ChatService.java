@@ -96,7 +96,8 @@ public class ChatService {
         boolean blockedByPeer=peerScope.isPresent();
         return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id()),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
     }
-    @Transactional public Message send(long actor,long id,Send request){
+    @Transactional(noRollbackFor = CommunicationException.class)
+    public Message send(long actor,long id,Send request){
         Thread initial=owned(actor,id,false);lockParties(initial);Thread c=owned(actor,id,true);
         String text=request.text()==null?"":request.text().strip();if(text.isEmpty()||text.length()>2000)throw problem(400,"CHAT_TEXT_INVALID","Nội dung từ1 đến2000 ký tự.");
         var replay=repository.replay(id,request.clientId());
@@ -106,51 +107,69 @@ public class ChatService {
             if(m.sender()!=actor||!m.type().equals("TEXT")||!contentMatch||!Objects.equals(m.reply(),request.replyTo()))throw problem(409,"CHAT_CLIENT_ID_CONFLICT","Mã gửi đã dùng cho nội dung khác.");
             return message(m);
         }
+        var blockedReplay=repository.findBlockedReportByClientId(id,actor,request.clientId());
+        if(blockedReplay.isPresent()){
+            var prior=blockedReplay.get();
+            if(!Objects.equals(prior.flaggedContent(),text)){
+                throw problem(409,"CHAT_CLIENT_ID_CONFLICT","Mã gửi đã dùng cho nội dung khác.");
+            }
+            throw blockedModerationException(prior.severityLevel(),prior.reportId());
+        }
         requireSending(actor,c);
         if(request.replyTo()!=null&&repository.message(request.replyTo()).filter(m->m.conversation()==id).isEmpty())throw problem(400,"CHAT_REPLY_INVALID","Tin được trả lời không thuộc hội thoại.");
 
         var moderation=textModerator.moderate(id,actor,text);
-        if (moderation.isViolation() && "CRITICAL".equals(moderation.severityLevel())) {
-            Instant banUntil = clock.instant().plus(Duration.ofDays(90));
-            repository.setChatRestrictedUntil(actor, banUntil);
-            repository.incrementViolationScore(actor);
-            repository.logModeration(id, actor, text, moderation.maskedText(), moderation.violationType(), moderation.reason());
-            repository.createModerationReport(id, actor, null, moderation.violationType(), "CRITICAL", "PENDING", text, "[]");
-            throw problem(403, "MESSAGE_BLOCKED_SECURITY", "Tin nhắn bị chặn do vi phạm nghiêm trọng an ninh thông tin và chính sách pháp luật O.G Shop.");
-        }
-
-        String storedText=text;
-        Map<String,Object> metadata=null;
-        if(moderation.isViolation()){
-            storedText=moderation.maskedText();
-            metadata=new HashMap<>();
-            metadata.put("moderationStatus","MASKED");
-            metadata.put("violationType",moderation.violationType());
-            metadata.put("rawContent",text);
-            repository.logModeration(id,actor,text,moderation.maskedText(),moderation.violationType(),moderation.reason());
-            repository.incrementViolationScore(actor);
-        }
-
-        long message=repository.append(id,actor,request.clientId(),"TEXT",storedText,request.replyTo(),null,null,metadata,null);
-        notifyMessage(c,actor,message,"Tin nhắn mới",storedText.length()>80?storedText.substring(0,80)+"…":storedText,"CHAT_MESSAGE");
-
-        if(moderation.isViolation()){
-            int newScore = repository.getViolationScore(actor);
-            boolean triggerKtv = "HIGH".equals(moderation.severityLevel()) || newScore >= 4;
-            if (triggerKtv) {
-                repository.createModerationReport(id, actor, null, message, moderation.violationType(),
-                    moderation.severityLevel() != null ? moderation.severityLevel() : "MEDIUM",
-                    "PENDING", text, "[]");
+        if (moderation.isViolation()) {
+            String severity = moderation.severityLevel() != null ? moderation.severityLevel().toUpperCase(Locale.ROOT) : "MEDIUM";
+            String violationType = moderation.violationType() != null ? moderation.violationType() : "POLICY_SUSPICION";
+            String checkReason = moderation.reason() != null && !moderation.reason().isBlank()
+                ? moderation.reason().strip()
+                : "Hệ thống phát hiện dấu hiệu nghi vi phạm chính sách trao đổi.";
+            long logId = repository.logModerationReturningId(id, actor, text, moderation.maskedText(), violationType, checkReason);
+            Map<String, Object> evidenceMeta = new LinkedHashMap<>();
+            evidenceMeta.put("source", "AUTO_DETECTED");
+            if (request.clientId() != null) {
+                evidenceMeta.put("clientId", request.clientId().toString());
             }
+            evidenceMeta.put("conversationId", id);
+            evidenceMeta.put("logId", logId);
+            evidenceMeta.put("reason", checkReason);
+            long reportId = repository.createModerationReport(
+                id,
+                actor,
+                null,
+                null,
+                violationType,
+                severity,
+                "PENDING",
+                text,
+                repository.encode(evidenceMeta)
+            );
+            enqueueKtvModerationNotification(reportId, violationType, severity, checkReason, false);
+            throw blockedModerationException(severity, reportId);
         }
 
+        long message=repository.append(id,actor,request.clientId(),"TEXT",text,request.replyTo(),null,null,null,null);
+        notifyMessage(c,actor,message,"Tin nhắn mới",text.length()>80?text.substring(0,80)+"…":text,"CHAT_MESSAGE");
         return message(repository.message(message).orElseThrow());
     }
     @Transactional public ReportResult reportMessage(long actor,long conversationId,long messageId,ReportMessage request){
-        owned(actor,conversationId,false);
+        owned(actor,conversationId,true);
         var msg=repository.message(messageId).filter(m->m.conversation()==conversationId)
             .orElseThrow(()->problem(404,"CHAT_MESSAGE_NOT_FOUND","Không tìm thấy tin nhắn trong hội thoại này."));
         if(msg.sender()==actor)throw problem(400,"CANNOT_REPORT_OWN_MESSAGE","Không thể tự báo cáo tin nhắn của chính mình.");
+        var existingIncidentReports=repository.findIncidentReportsForUpdate(conversationId,msg.sender(),messageId);
+        if(existingIncidentReports!=null&&!existingIncidentReports.isEmpty()){
+            var decided=existingIncidentReports.stream().filter(r->!"PENDING".equals(r.status())).findFirst();
+            if(decided.isPresent()){
+                var d=decided.get();
+                String outcome="DISMISSED".equals(d.status())?"bác nghi vấn":"xử lý kiểm duyệt";
+                return new ReportResult(messageId,conversationId,"ALREADY_DECIDED",
+                    "Tin nhắn này đã được KTV "+outcome+" trước đó (hồ sơ #"+d.reportId()+").");
+            }
+            return new ReportResult(messageId,conversationId,"ALREADY_REPORTED",
+                "Tin nhắn này đã được ghi nhận báo cáo trước đó. Bộ phận kiểm duyệt sẽ xem xét.");
+        }
         if(repository.hasActiveUserReport(messageId,actor)){
             return new ReportResult(messageId,conversationId,"ALREADY_REPORTED","Bạn đã báo cáo tin nhắn này trước đó. Bộ phận kiểm duyệt sẽ xem xét.");
         }
@@ -160,8 +179,65 @@ public class ChatService {
             :msg.content();
         if(rawContent==null||rawContent.isBlank())rawContent="["+msg.type()+"]";
         String flaggedContent=reason.isEmpty()?rawContent:"[Lý do báo cáo: "+reason+"] "+rawContent;
-        repository.createModerationReport(conversationId,msg.sender(),actor,messageId,"USER_REPORTED","MEDIUM","PENDING",flaggedContent,"[]");
+        long reportId=repository.createModerationReport(conversationId,msg.sender(),actor,messageId,"USER_REPORTED","MEDIUM","PENDING",flaggedContent,"[]");
+        String safeReason=reason.isEmpty()?"Người dùng gửi báo cáo tin nhắn cần KTV kiểm tra.":"Người dùng báo cáo tin nhắn thủ công cần KTV kiểm tra.";
+        enqueueKtvModerationNotification(reportId,"USER_REPORTED","MEDIUM",safeReason,true);
         return new ReportResult(messageId,conversationId,"REPORTED","Đã gửi báo cáo tin nhắn cho bộ phận kiểm duyệt.");
+    }
+    private CommunicationException blockedModerationException(String severity, long reportId) {
+        if ("CRITICAL".equalsIgnoreCase(severity)) {
+            return problem(
+                403,
+                "MESSAGE_BLOCKED_SECURITY",
+                "Tin nhắn bị chặn không hiển thị cho đối tác do nghi vi phạm nghiêm trọng an ninh thông tin. Hồ sơ #" + reportId + " đã được chuyển KTV kiểm tra."
+            );
+        }
+        return problem(
+            403,
+            "MESSAGE_BLOCKED_MODERATION",
+            "Tin nhắn bị chặn không hiển thị cho đối tác do có dấu hiệu nghi vi phạm chính sách O.G Shop. Hồ sơ #" + reportId + " đã được chuyển KTV xem xét."
+        );
+    }
+    private void enqueueKtvModerationNotification(long reportId, String violationType, String severity, String checkReason, boolean manualReport) {
+        List<Long> ktvIds = identity.activeKtvIds();
+        if (ktvIds == null || ktvIds.isEmpty()) {
+            return;
+        }
+        String typeLabel = violationTypeLabel(violationType);
+        String title = manualReport
+            ? "Báo cáo tin nhắn cần kiểm duyệt (#" + reportId + ")"
+            : "Cảnh báo tin nhắn nghi vi phạm (#" + reportId + ")";
+        String content = "Hồ sơ #" + reportId
+            + " · Loại nghi vấn: " + typeLabel
+            + " (Mức " + severity + "). Lý do kiểm tra: " + checkReason
+            + " Mở hồ sơ để xem bằng chứng và quyết định xử lý.";
+        List<PlatformNotificationFacade.Notice> list = ktvIds.stream()
+            .map(ktvId -> new PlatformNotificationFacade.Notice(
+                ktvId,
+                manualReport ? "CHAT_MODERATION_REPORT" : "CHAT_MODERATION_ALERT",
+                title,
+                content,
+                PlatformNotificationFacade.Destination.KTV_CHAT_MODERATION,
+                reportId,
+                1L
+            ))
+            .toList();
+        notices.enqueue("chat-moderation-report:" + reportId, reportId, list);
+    }
+    private String violationTypeLabel(String violationType) {
+        if (violationType == null) return "Nghi vi phạm chính sách";
+        return switch (violationType) {
+            case "POLITICAL_SUBVERSIVE" -> "Chính trị / An ninh thông tin";
+            case "HATE_SPEECH_REGIONAL" -> "Kỳ thị vùng miền / Ngôn từ thù ghét";
+            case "HARASSMENT_THREAT" -> "Đe dọa / Công kích cá nhân";
+            case "OFFENSIVE_PROFANITY" -> "Ngôn từ tục tĩu / Xúc phạm";
+            case "PHONE_LEAK" -> "Nghi lộ số điện thoại";
+            case "PLATFORM_REDIRECT" -> "Nghi điều hướng ngoài sàn";
+            case "OFF_PLATFORM_PAYMENT" -> "Nghi giao dịch ngoài sàn";
+            case "PII_LEAK" -> "Nghi lộ giấy tờ tùy thân (CCCD/CMND)";
+            case "USER_REPORTED" -> "Người dùng báo cáo";
+            default -> violationType;
+        };
     }
     public Message message(StoredMessage m){
         Media media=null;boolean attachment=Set.of("IMAGE","VIDEO").contains(m.type());boolean managed="CHAT_V31".equals(m.metadata().get("managedBy"));

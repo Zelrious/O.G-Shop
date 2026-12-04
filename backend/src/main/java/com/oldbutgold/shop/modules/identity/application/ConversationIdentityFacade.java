@@ -1,4 +1,7 @@
 package com.oldbutgold.shop.modules.identity.application;
+
+import java.util.List;
+
 public interface ConversationIdentityFacade {
     record Person(long id,String name,boolean seller,boolean buyer) {}
     Person customer(long id);
@@ -9,4 +12,5 @@ public interface ConversationIdentityFacade {
     boolean chatAllowed(long id);
     void requireNewConversation(long buyer,long seller);
     void requireBlockManager(long seller);
+    default List<Long> activeKtvIds() { return List.of(); }
 }
