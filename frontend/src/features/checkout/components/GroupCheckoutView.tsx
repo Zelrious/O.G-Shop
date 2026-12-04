@@ -280,7 +280,7 @@ function saveCommandKeys(currentAccountId: string | number, keys: Record<string,
 export const GroupCheckoutView: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
-  const { items: cartItems, removeItems } = useCart();
+  const { items: cartItems, removeItems, refreshCartItems } = useCart();
   const authContext = useContext(AuthContext);
   const authLoading = authContext?.isLoading ?? false;
   const accountId = authContext?.user?.userId ?? 'guest';
@@ -430,13 +430,18 @@ export const GroupCheckoutView: React.FC = () => {
       setRecoveryNotice(null);
       setRecoveryState({ status: 'IDLE' });
 
-      // Only remove products that were actually created in orders
+      // Backend GroupCheckoutService atomically deducted only purchased quantities from DB cart;
+      // refreshCartItems() syncs the UI without clobbering items/quantities added on other devices.
       const orderedProductIds = response.orders.flatMap((o) =>
         (o.items ?? []).map((it) => it.productId)
       );
       const idsToRemove = orderedProductIds.length > 0 ? orderedProductIds : fallbackProductIds;
       if (idsToRemove.length > 0) {
-        removeItems(idsToRemove);
+        if (reqAccountId === 'guest') {
+          void removeItems(idsToRemove);
+        } else {
+          void refreshCartItems();
+        }
         setSelectedItems((prev) => {
           const remaining = prev.filter((i) => !idsToRemove.includes(i.productId));
           saveCartSelection(reqAccountId, remaining);
@@ -453,7 +458,7 @@ export const GroupCheckoutView: React.FC = () => {
         });
       }
     },
-    [isCurrentSession, navigate, removeItems]
+    [isCurrentSession, navigate, refreshCartItems, removeItems]
   );
 
   const verifyPendingRecovery = useCallback(

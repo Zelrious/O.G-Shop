@@ -55,6 +55,7 @@ public class GroupCheckoutService {
     private final IdentityCommerceFacade identityCommerceFacade;
     private final VoucherService voucherService;
     private final NegotiatedCheckoutFacade negotiatedCheckoutFacade;
+    private CartService cartService;
 
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entityManager;
@@ -129,6 +130,11 @@ public class GroupCheckoutService {
         this.identityCommerceFacade = identityCommerceFacade;
         this.voucherService = voucherService;
         this.negotiatedCheckoutFacade = negotiatedCheckoutFacade;
+    }
+
+    @Autowired(required = false)
+    public void setCartService(CartService cartService) {
+        this.cartService = cartService;
     }
 
     public GroupCheckoutResponse checkout(long buyerId, GroupCheckoutRequest request) {
@@ -1249,6 +1255,22 @@ public class GroupCheckoutService {
         // DEC-10.4: For expectedTotal > 0, T1 READY only pins rewardPolicyId and snapshots points discounts.
         // MUST NOT create DEBIT_CHECKOUT or discount_allocations in T1.
         // Ledger debit and allocations occur strictly in T2 upon payment confirmation.
+
+        // UC23 B3.1: Deduct only the purchased quantities from buyer's persistent DB cart
+        // without clobbering other items or extra quantities added concurrently on another device.
+        if (cartService != null && jdbcTemplate != null) {
+            Map<Long, Integer> purchasedByProduct = new LinkedHashMap<>();
+            for (List<OrderItemEntity> orderItems : itemsByOrderId.values()) {
+                for (OrderItemEntity oi : orderItems) {
+                    if (oi.getProductId() != null && oi.getQuantity() > 0) {
+                        purchasedByProduct.merge(oi.getProductId(), oi.getQuantity(), Integer::sum);
+                    }
+                }
+            }
+            if (!purchasedByProduct.isEmpty()) {
+                cartService.deductPurchasedItems(buyerId, purchasedByProduct, "CHECKOUT:" + group.getGroupId());
+            }
+        }
 
         return new GroupCheckoutExecutionResult(buildResponse(group), false);
     }

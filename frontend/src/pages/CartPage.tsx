@@ -15,7 +15,7 @@ const CONDITION_MAP: Record<string, string> = {
 export const CART_CHECKOUT_SELECTION_KEY = 'og_cart_checkout_selection';
 
 function isItemUnavailable(snap?: CartItemLiveSnapshot): boolean {
-  return snap?.status === 'OUT_OF_STOCK' || snap?.status === 'UNAVAILABLE';
+  return snap?.status === 'OUT_OF_STOCK' || snap?.status === 'UNAVAILABLE' || snap?.status === 'BLOCKED';
 }
 
 export const CartPage: React.FC = () => {
@@ -24,9 +24,16 @@ export const CartPage: React.FC = () => {
     totalCount,
     ownerKey,
     isCartReady,
+    isSyncing,
     liveByProductId,
     refreshStatus,
     refreshError,
+    mutationError,
+    canRetryMutation,
+    importNotice,
+    dismissImportNotice,
+    clearMutationError,
+    retryLastMutation,
     updateQuantity,
     removeFromCart,
     clearCart,
@@ -49,14 +56,12 @@ export const CartPage: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey]);
 
-  // Tự động kiểm tra lại giá & tồn kho từ API khi mở giỏ hàng hoặc khi đổi tài khoản xong
-  const itemIdsKey = useMemo(() => items.map((i) => i.productId).sort((a, b) => a - b).join(','), [items]);
+  // Tự động tải lại giỏ hàng từ DB và kiểm tra giá/tồn khi mở trang giỏ hoặc khi đổi tài khoản
   useEffect(() => {
     if (!isCartReady) return;
-    if (items.length === 0) return;
     void refreshCartItems();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isCartReady, ownerKey, itemIdsKey]);
+  }, [isCartReady, ownerKey]);
 
   // Đồng bộ lựa chọn khi danh sách món hoặc trạng thái khả dụng thay đổi (bỏ chọn món hết hàng/ngừng bán nhưng giữ trong giỏ)
   useEffect(() => {
@@ -108,7 +113,7 @@ export const CartPage: React.FC = () => {
       const qty = Math.max(1, item.quantity ?? 1);
       if (snap.quantityAvailable > 0 && qty > snap.quantityAvailable) {
         insufficient.push(item.productId);
-      } else if (snap.livePrice !== null && snap.livePrice !== item.price) {
+      } else if ((snap.livePrice !== null && snap.livePrice !== item.price) || snap.returnPolicyChanged) {
         priceChanged.push(item.productId);
       }
     }
@@ -122,6 +127,7 @@ export const CartPage: React.FC = () => {
 
   const hasBlockingCheckoutIssue =
     selectedCount === 0 ||
+    isSyncing ||
     refreshStatus === 'loading' ||
     refreshStatus === 'error' ||
     affectedSelectedIssues.insufficient.length > 0 ||
@@ -153,8 +159,12 @@ export const CartPage: React.FC = () => {
   const handleDeleteSelected = () => {
     if (selectedCount === 0) return;
     if (window.confirm(`Bạn có chắc muốn xóa ${selectedCount} món đồ đã chọn khỏi giỏ hàng?`)) {
-      selectedItems.forEach((i) => removeFromCart(i.productId));
-      setSelectedProductIds(new Set());
+      void (async () => {
+        for (const i of selectedItems) {
+          await removeFromCart(i.productId);
+        }
+        setSelectedProductIds(new Set());
+      })();
     }
   };
 
@@ -248,6 +258,115 @@ export const CartPage: React.FC = () => {
           </Link>
         </div>
       </div>
+
+      {/* Syncing Status Banner */}
+      {isSyncing && (
+        <div
+          role="status"
+          data-testid="cart-syncing-banner"
+          style={{
+            padding: '10px 16px',
+            marginBottom: '14px',
+            borderRadius: 'var(--og-radius-md)',
+            background: '#eff6ff',
+            border: '1px solid #bfdbfe',
+            color: '#1e40af',
+            fontSize: '0.88rem',
+            fontWeight: 600,
+          }}
+        >
+          Đang đồng bộ thay đổi giỏ hàng với máy chủ…
+        </div>
+      )}
+
+      {/* Mutation Error Banner with Idempotent Retry */}
+      {mutationError && (
+        <div
+          role="alert"
+          data-testid="cart-mutation-error"
+          style={{
+            padding: '14px 18px',
+            marginBottom: '16px',
+            borderRadius: 'var(--og-radius-md)',
+            background: '#fef2f2',
+            border: '1px solid #fecaca',
+            color: '#991b1b',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <strong>Chưa đồng bộ được thao tác giỏ hàng:</strong> {mutationError}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            {canRetryMutation && (
+              <button
+                type="button"
+                className="og-button og-button--primary og-button--sm"
+                data-testid="cart-retry-mutation-btn"
+                onClick={() => void retryLastMutation()}
+                disabled={isSyncing}
+              >
+                Thử lại
+              </button>
+            )}
+            <button
+              type="button"
+              className="og-button og-button--outline og-button--sm"
+              onClick={clearMutationError}
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Local Cart One-Time Import Summary */}
+      {importNotice && (
+        <div
+          role="status"
+          data-testid="cart-import-notice"
+          style={{
+            padding: '14px 18px',
+            marginBottom: '16px',
+            borderRadius: 'var(--og-radius-md)',
+            background: '#f0fdf4',
+            border: '1px solid #bbf7d0',
+            color: '#166534',
+            fontSize: '0.88rem',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <div>
+              <strong>Đã đồng bộ giỏ hàng lưu cục bộ vào tài khoản:</strong>{' '}
+              {importNotice.importedCount > 0 && `${importNotice.importedCount} món đã nhập. `}
+              {importNotice.adjustedCount > 0 && `${importNotice.adjustedCount} món đã điều chỉnh số lượng theo tồn kho. `}
+              {importNotice.rejectedCount > 0 && `${importNotice.rejectedCount} món bị từ chối do không còn đủ điều kiện mua.`}
+            </div>
+            <button
+              type="button"
+              className="og-button og-button--outline og-button--sm"
+              onClick={dismissImportNotice}
+            >
+              Đã hiểu
+            </button>
+          </div>
+          {importNotice.outcomes.some((o) => o.status !== 'IMPORTED') && (
+            <ul style={{ margin: '8px 0 0 18px', padding: 0 }}>
+              {importNotice.outcomes
+                .filter((o) => o.status !== 'IMPORTED')
+                .map((o) => (
+                  <li key={o.productId}>
+                    Sản phẩm #{o.productId}: {o.message}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </div>
+      )}
 
       {/* API Error Banner */}
       {refreshStatus === 'error' && refreshError && (

@@ -25,6 +25,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [authActionName, setAuthActionName] = useState<string>('');
   const [cartSuccessMsg, setCartSuccessMsg] = useState<string | null>(null);
+  const [isAddingToCart, setIsAddingToCart] = useState(false);
   const [isFavorited, setIsFavorited] = useState(false);
   const [publicSeller, setPublicSeller] = useState<PublicSellerProfile | null>(null);
   const [sellerReviews, setSellerReviews] = useState<PublicSellerReviewItem[]>([]);
@@ -120,7 +121,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
 
   const handleAddToCart = () => {
     requireAuth('Thêm sản phẩm vào giỏ hàng', () => {
-      const result = addToCart({
+      if (isAddingToCart) return;
+      setIsAddingToCart(true);
+      void addToCart({
         productId: product.productId,
         title: product.title,
         price: product.listedPrice,
@@ -131,9 +134,14 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
         location: product.location,
         returnAllowed: product.returnAllowed ?? undefined,
         maxQuantity: product.quantityAvailable ?? undefined,
-      });
-      setCartSuccessMsg(result.message);
-      setTimeout(() => setCartSuccessMsg(null), 4000);
+      })
+        .then((result) => {
+          setCartSuccessMsg(result.message);
+          setTimeout(() => setCartSuccessMsg(null), 4000);
+        })
+        .finally(() => {
+          setIsAddingToCart(false);
+        });
     });
   };
 
@@ -428,6 +436,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
                 type="button"
                 className="og-btn-add-cart"
                 onClick={handleAddToCart}
+                disabled={isAddingToCart}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',

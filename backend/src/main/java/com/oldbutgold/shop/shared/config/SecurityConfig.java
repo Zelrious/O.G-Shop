@@ -92,6 +92,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/ktv/chat-moderation/**").hasRole("KTV")
                         .requestMatchers("/api/v1/ktv/**").hasRole("KTV")
                         .requestMatchers("/api/v1/commerce/vouchers/**").hasAnyRole("BUYER","SELLER")
+                        .requestMatchers("/api/v1/commerce/cart", "/api/v1/commerce/cart/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/account/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/chat/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/profile/security/2fa", "/api/v1/profile/security/2fa/**").hasAnyRole("BUYER", "SELLER")
