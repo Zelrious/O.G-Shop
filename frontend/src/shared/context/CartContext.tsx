@@ -61,10 +61,31 @@ export interface CartMutationResult {
 }
 
 type PendingRetryState =
-  | { type: 'ADD'; item: Omit<CartItem, 'addedAt'>; commandKey: string }
-  | { type: 'QTY'; productId: number; quantity: number; expectedItemVersion: number | null | undefined; commandKey: string }
-  | { type: 'DEL'; productId: number; commandKey: string }
-  | { type: 'CLEAR'; commandKey: string };
+  | { type: 'ADD'; item: Omit<CartItem, 'addedAt'>; commandKey: string; ownerKey: string; sessionEpoch: number }
+  | {
+      type: 'QTY';
+      productId: number;
+      quantity: number;
+      expectedItemVersion: number | null | undefined;
+      commandKey: string;
+      ownerKey: string;
+      sessionEpoch: number;
+    }
+  | { type: 'DEL'; productId: number; commandKey: string; ownerKey: string; sessionEpoch: number }
+  | { type: 'CLEAR'; commandKey: string; ownerKey: string; sessionEpoch: number };
+
+interface OwnedCartState {
+  ownerKey: string;
+  items: CartItem[];
+  cartVersion: number;
+  liveByProductId: Record<number, CartItemLiveSnapshot>;
+  refreshStatus: 'idle' | 'loading' | 'ready' | 'error';
+  refreshError: string | null;
+  isSyncing: boolean;
+  mutationError: string | null;
+  pendingRetry: PendingRetryState | null;
+  importNotice: CartImportNotice | null;
+}
 
 interface CartContextValue {
   items: CartItem[];
@@ -95,6 +116,9 @@ interface CartContextValue {
 }
 
 const CartContext = createContext<CartContextValue | undefined>(undefined);
+
+const EMPTY_ITEMS: CartItem[] = [];
+const EMPTY_LIVE: Record<number, CartItemLiveSnapshot> = {};
 
 export const LEGACY_CART_STORAGE_KEY = 'og_cart_items';
 export const CART_STORAGE_PREFIX = 'og_cart_items:';
@@ -196,6 +220,25 @@ function canUseServerCart(roles: string[] | undefined): boolean {
   return roles.some((r) => r === 'BUYER' || r === 'SELLER');
 }
 
+function createEmptyOwnedState(
+  ownerKey: string,
+  initialItems: CartItem[] = [],
+  refreshStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle'
+): OwnedCartState {
+  return {
+    ownerKey,
+    items: initialItems,
+    cartVersion: 0,
+    liveByProductId: {},
+    refreshStatus,
+    refreshError: null,
+    isSyncing: false,
+    mutationError: null,
+    pendingRetry: null,
+    importNotice: null,
+  };
+}
+
 export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const authContext = useContext(AuthContext);
   const authLoading = authContext?.isLoading ?? false;
@@ -205,101 +248,191 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const ownerKey = authLoading ? 'loading' : userId !== null ? `user:${userId}` : 'guest';
   const isCartReady = !authLoading;
 
-  const [items, setItems] = useState<CartItem[]>(() =>
-    authLoading ? [] : userId === null ? readGuestCart() : []
+  const [cartState, setCartState] = useState<OwnedCartState>(() =>
+    createEmptyOwnedState(
+      ownerKey,
+      authLoading ? [] : userId === null ? readGuestCart() : [],
+      !authLoading && isAuthenticatedBuyer ? 'loading' : 'idle'
+    )
   );
-  const [cartVersion, setCartVersion] = useState<number>(0);
-  const [liveByProductId, setLiveByProductId] = useState<Record<number, CartItemLiveSnapshot>>({});
-  const [refreshStatus, setRefreshStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [refreshError, setRefreshError] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [mutationError, setMutationError] = useState<string | null>(null);
-  const [pendingRetry, setPendingRetry] = useState<PendingRetryState | null>(null);
-  const [importNotice, setImportNotice] = useState<CartImportNotice | null>(null);
 
+  // Authoritative session refs for async staleness & A -> B -> A epoch isolation.
   const sessionOwnerRef = useRef<string>(ownerKey);
-  const itemsRef = useRef<CartItem[]>(items);
+  const sessionEpochRef = useRef<number>(1);
+  const appliedCartVersionRef = useRef<number>(0);
+  const mutationSeqRef = useRef<number>(0);
+  const itemsRef = useRef<CartItem[]>(cartState.items);
   const refreshSeqRef = useRef<number>(0);
-  const inFlightRefreshRef = useRef<{ owner: string; promise: Promise<void> } | null>(null);
+  const inFlightRefreshRef = useRef<{ owner: string; epoch: number; promise: Promise<void> } | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
   const lastFocusRefreshRef = useRef<number>(0);
   // Tracks the first-seen price & returnAllowed in the current browser session so live changes before checkout trigger reconfirmation.
   const baselineSnapshotRef = useRef<Record<number, { price: number; returnAllowed: boolean | null }>>({});
 
+  // Synchronously derive owner-matched view state BEFORE useEffect runs so switching A -> B
+  // never flashes A's cart items, totals, notices, or errors.
+  const stateMatchesOwner = cartState.ownerKey === ownerKey;
+  const items = stateMatchesOwner ? cartState.items : EMPTY_ITEMS;
+  const cartVersion = stateMatchesOwner ? cartState.cartVersion : 0;
+  const liveByProductId = stateMatchesOwner ? cartState.liveByProductId : EMPTY_LIVE;
+  const refreshStatus = stateMatchesOwner
+    ? cartState.refreshStatus
+    : isAuthenticatedBuyer
+      ? 'loading'
+      : 'idle';
+  const refreshError = stateMatchesOwner ? cartState.refreshError : null;
+  const isSyncing = stateMatchesOwner ? cartState.isSyncing : false;
+  const mutationError = stateMatchesOwner ? cartState.mutationError : null;
+  const pendingRetry = stateMatchesOwner ? cartState.pendingRetry : null;
+  const importNotice = stateMatchesOwner ? cartState.importNotice : null;
+
   useEffect(() => {
-    itemsRef.current = items;
-  }, [items]);
+    if (cartState.ownerKey === sessionOwnerRef.current) {
+      itemsRef.current = cartState.items;
+    }
+  }, [cartState.items, cartState.ownerKey]);
 
-  const applyServerCart = useCallback((serverCart: ServerCartResponse) => {
-    const nowIso = new Date().toISOString();
-    const nextItems: CartItem[] = [];
-    const nextLive: Record<number, CartItemLiveSnapshot> = {};
+  const isCurrentSession = useCallback(
+    (startedOwner: string, startedEpoch: number) =>
+      sessionOwnerRef.current === startedOwner && sessionEpochRef.current === startedEpoch,
+    []
+  );
 
-    for (const sItem of serverCart.items) {
-      const livePrice = Number(sItem.listedPrice ?? 0);
-      const baseline = baselineSnapshotRef.current[sItem.productId];
-      if (!baseline) {
-        baselineSnapshotRef.current[sItem.productId] = {
-          price: livePrice,
+  const applyServerCart = useCallback(
+    (
+      serverCart: ServerCartResponse,
+      options: {
+        source: 'GET' | 'MUTATION';
+        startedOwner: string;
+        startedEpoch: number;
+        startedMutationSeq?: number;
+      }
+    ): boolean => {
+      if (!isCurrentSession(options.startedOwner, options.startedEpoch)) {
+        return false;
+      }
+      if (
+        serverCart.ownerUserId !== null &&
+        serverCart.ownerUserId !== undefined &&
+        `user:${serverCart.ownerUserId}` !== options.startedOwner
+      ) {
+        return false;
+      }
+
+      const incomingVersion = Number(serverCart.cartVersion ?? 0);
+      const currentVersion = appliedCartVersionRef.current;
+
+      // Reject any response carrying an older cartVersion than what is already applied
+      // (protects against delayed GETs and out-of-order mutation responses).
+      if (incomingVersion < currentVersion) {
+        return false;
+      }
+
+      // If a GET was already in-flight when a mutation committed, ignore the stale GET
+      // unless the GET actually carries a strictly newer server cartVersion.
+      if (
+        options.source === 'GET' &&
+        options.startedMutationSeq !== undefined &&
+        mutationSeqRef.current !== options.startedMutationSeq &&
+        incomingVersion <= currentVersion
+      ) {
+        return false;
+      }
+
+      const nowIso = new Date().toISOString();
+      const nextItems: CartItem[] = [];
+      const nextLive: Record<number, CartItemLiveSnapshot> = {};
+
+      for (const sItem of serverCart.items) {
+        const livePrice = Number(sItem.listedPrice ?? 0);
+        const baseline = baselineSnapshotRef.current[sItem.productId];
+        if (!baseline) {
+          baselineSnapshotRef.current[sItem.productId] = {
+            price: livePrice,
+            returnAllowed: sItem.returnAllowed ?? null,
+          };
+        }
+        const basePrice = baseline ? baseline.price : livePrice;
+        const baseReturn = baseline ? baseline.returnAllowed : (sItem.returnAllowed ?? null);
+        const priceChanged = baseline !== undefined && livePrice !== basePrice;
+        const returnPolicyChanged = baseline !== undefined && (sItem.returnAllowed ?? null) !== baseReturn;
+
+        let status: CartItemLiveStatus = sItem.availabilityStatus;
+        if (status === 'OK' && priceChanged) {
+          status = 'PRICE_CHANGED';
+        }
+
+        nextItems.push({
+          productId: sItem.productId,
+          title: sItem.title,
+          price: basePrice,
+          quantity: sItem.quantity,
+          maxQuantity: sItem.quantityAvailable > 0 ? sItem.quantityAvailable : undefined,
+          returnAllowed: sItem.returnAllowed ?? undefined,
+          thumbnailUrl: sItem.thumbnailUrl,
+          condition: sItem.condition,
+          sellerId: sItem.sellerId,
+          sellerName: sItem.sellerName,
+          location: sItem.location,
+          addedAt: sItem.addedAt,
+          itemVersion: sItem.itemVersion,
+        });
+
+        nextLive[sItem.productId] = {
+          productId: sItem.productId,
+          status,
+          livePrice: status === 'UNAVAILABLE' ? null : livePrice,
+          quantityAvailable: sItem.quantityAvailable,
           returnAllowed: sItem.returnAllowed ?? null,
+          returnPolicyChanged,
+          availabilityMessage: sItem.availabilityMessage,
+          title: sItem.title,
+          checkedAt: nowIso,
         };
       }
-      const basePrice = baseline ? baseline.price : livePrice;
-      const baseReturn = baseline ? baseline.returnAllowed : (sItem.returnAllowed ?? null);
-      const priceChanged = baseline !== undefined && livePrice !== basePrice;
-      const returnPolicyChanged = baseline !== undefined && (sItem.returnAllowed ?? null) !== baseReturn;
 
-      let status: CartItemLiveStatus = sItem.availabilityStatus;
-      if (status === 'OK' && priceChanged) {
-        status = 'PRICE_CHANGED';
+      appliedCartVersionRef.current = Math.max(currentVersion, incomingVersion);
+      if (options.source === 'MUTATION') {
+        mutationSeqRef.current += 1;
       }
-
-      nextItems.push({
-        productId: sItem.productId,
-        title: sItem.title,
-        price: basePrice,
-        quantity: sItem.quantity,
-        maxQuantity: sItem.quantityAvailable > 0 ? sItem.quantityAvailable : undefined,
-        returnAllowed: sItem.returnAllowed ?? undefined,
-        thumbnailUrl: sItem.thumbnailUrl,
-        condition: sItem.condition,
-        sellerId: sItem.sellerId,
-        sellerName: sItem.sellerName,
-        location: sItem.location,
-        addedAt: sItem.addedAt,
-        itemVersion: sItem.itemVersion,
-      });
-
-      nextLive[sItem.productId] = {
-        productId: sItem.productId,
-        status,
-        livePrice: status === 'UNAVAILABLE' ? null : livePrice,
-        quantityAvailable: sItem.quantityAvailable,
-        returnAllowed: sItem.returnAllowed ?? null,
-        returnPolicyChanged,
-        availabilityMessage: sItem.availabilityMessage,
-        title: sItem.title,
-        checkedAt: nowIso,
-      };
-    }
-
-    itemsRef.current = nextItems;
-    setItems(nextItems);
-    setCartVersion(serverCart.cartVersion);
-    setLiveByProductId(nextLive);
-    setRefreshStatus('ready');
-    setRefreshError(null);
-  }, []);
+      itemsRef.current = nextItems;
+      setCartState((prev) => ({
+        ...(prev.ownerKey === options.startedOwner ? prev : createEmptyOwnedState(options.startedOwner)),
+        ownerKey: options.startedOwner,
+        items: nextItems,
+        cartVersion: appliedCartVersionRef.current,
+        liveByProductId: nextLive,
+        refreshStatus: 'ready',
+        refreshError: null,
+      }));
+      return true;
+    },
+    [isCurrentSession]
+  );
 
   const refreshCartItems = useCallback(async () => {
     const startedOwner = sessionOwnerRef.current;
+    const startedEpoch = sessionEpochRef.current;
     if (startedOwner === 'loading') return;
-    if (inFlightRefreshRef.current && inFlightRefreshRef.current.owner === startedOwner) {
+    if (
+      inFlightRefreshRef.current &&
+      inFlightRefreshRef.current.owner === startedOwner &&
+      inFlightRefreshRef.current.epoch === startedEpoch
+    ) {
       return inFlightRefreshRef.current.promise;
     }
 
     const seq = ++refreshSeqRef.current;
-    setRefreshStatus('loading');
-    setRefreshError(null);
+    const startedMutationSeq = mutationSeqRef.current;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setCartState((prev) => ({
+      ...(prev.ownerKey === startedOwner ? prev : createEmptyOwnedState(startedOwner)),
+      ownerKey: startedOwner,
+      refreshStatus: 'loading',
+      refreshError: null,
+    }));
 
     const run = (async () => {
       if (isAuthenticatedBuyer && userId !== null) {
@@ -310,14 +443,17 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             const { items: localItems, fromLegacy } = readOwnedLocalItemsForImport(userId);
             if (localItems.length > 0) {
               const importKey = getOrCreateImportKey(userId);
-              const importRes = await cartApi.importLocalCart({
-                importKey,
-                items: localItems.map((i) => ({
-                  productId: i.productId,
-                  quantity: Math.max(1, Math.floor(i.quantity ?? 1)),
-                })),
-              });
-              if (sessionOwnerRef.current !== startedOwner || refreshSeqRef.current !== seq) {
+              const importRes = await cartApi.importLocalCart(
+                {
+                  importKey,
+                  items: localItems.map((i) => ({
+                    productId: i.productId,
+                    quantity: Math.max(1, Math.floor(i.quantity ?? 1)),
+                  })),
+                },
+                controller.signal
+              );
+              if (!isCurrentSession(startedOwner, startedEpoch) || refreshSeqRef.current !== seq) {
                 return;
               }
               // Mark local as imported ONLY after backend confirms success
@@ -331,35 +467,65 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
               } catch {
                 // ignore storage cleanup errors
               }
-              if (!importRes.replayed && (importRes.importedCount > 0 || importRes.adjustedCount > 0 || importRes.rejectedCount > 0)) {
-                setImportNotice({
-                  importKey: importRes.importKey,
-                  replayed: importRes.replayed,
-                  importedCount: importRes.importedCount,
-                  adjustedCount: importRes.adjustedCount,
-                  rejectedCount: importRes.rejectedCount,
-                  outcomes: importRes.outcomes,
-                });
+              const applied = applyServerCart(importRes.cart, {
+                source: 'MUTATION',
+                startedOwner,
+                startedEpoch,
+              });
+              if (
+                applied &&
+                !importRes.replayed &&
+                (importRes.importedCount > 0 || importRes.adjustedCount > 0 || importRes.rejectedCount > 0)
+              ) {
+                setCartState((prev) =>
+                  prev.ownerKey === startedOwner
+                    ? {
+                        ...prev,
+                        importNotice: {
+                          importKey: importRes.importKey,
+                          replayed: importRes.replayed,
+                          importedCount: importRes.importedCount,
+                          adjustedCount: importRes.adjustedCount,
+                          rejectedCount: importRes.rejectedCount,
+                          outcomes: importRes.outcomes,
+                        },
+                      }
+                    : prev
+                );
               }
-              applyServerCart(importRes.cart);
               return;
             }
           }
 
-          const serverCart = await cartApi.getCart();
-          if (sessionOwnerRef.current !== startedOwner || refreshSeqRef.current !== seq) {
+          const serverCart = await cartApi.getCart(controller.signal);
+          if (!isCurrentSession(startedOwner, startedEpoch) || refreshSeqRef.current !== seq) {
             return;
           }
-          applyServerCart(serverCart);
+          applyServerCart(serverCart, {
+            source: 'GET',
+            startedOwner,
+            startedEpoch,
+            startedMutationSeq,
+          });
         } catch (err) {
-          if (sessionOwnerRef.current !== startedOwner || refreshSeqRef.current !== seq) {
+          if (
+            (err instanceof Error && err.name === 'AbortError') ||
+            !isCurrentSession(startedOwner, startedEpoch) ||
+            refreshSeqRef.current !== seq
+          ) {
             return;
           }
-          setRefreshStatus('error');
-          setRefreshError(
-            err instanceof Error
-              ? err.message
-              : 'Chưa thể đồng bộ giỏ hàng từ máy chủ. Vui lòng thử lại.'
+          setCartState((prev) =>
+            prev.ownerKey === startedOwner
+              ? {
+                  ...prev,
+                  refreshStatus: 'error',
+                  refreshError:
+                    err instanceof Error
+                      ? err.message
+                      : 'Chưa thể đồng bộ giỏ hàng từ máy chủ. Vui lòng thử lại.',
+                }
+              : prev
           );
         }
         return;
@@ -368,9 +534,11 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Guest or non-buyer role fallback: check live product status for local guest cart
       const currentItems = itemsRef.current;
       if (currentItems.length === 0) {
-        setLiveByProductId({});
-        setRefreshStatus('ready');
-        setRefreshError(null);
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? { ...prev, liveByProductId: {}, refreshStatus: 'ready', refreshError: null }
+            : prev
+        );
         return;
       }
       try {
@@ -380,7 +548,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return { item, res };
           })
         );
-        if (sessionOwnerRef.current !== startedOwner || refreshSeqRef.current !== seq) {
+        if (!isCurrentSession(startedOwner, startedEpoch) || refreshSeqRef.current !== seq) {
           return;
         }
         const nowIso = new Date().toISOString();
@@ -415,60 +583,68 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             checkedAt: nowIso,
           };
         }
-        setLiveByProductId(nextLive);
-        setRefreshStatus('ready');
-        setRefreshError(null);
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? { ...prev, liveByProductId: nextLive, refreshStatus: 'ready', refreshError: null }
+            : prev
+        );
       } catch (err) {
-        if (sessionOwnerRef.current !== startedOwner || refreshSeqRef.current !== seq) {
+        if (!isCurrentSession(startedOwner, startedEpoch) || refreshSeqRef.current !== seq) {
           return;
         }
-        setRefreshStatus('error');
-        setRefreshError(
-          err instanceof Error
-            ? err.message
-            : 'Chưa kiểm tra được giá và tồn kho hiện tại. Vui lòng thử lại.'
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? {
+                ...prev,
+                refreshStatus: 'error',
+                refreshError:
+                  err instanceof Error
+                    ? err.message
+                    : 'Chưa kiểm tra được giá và tồn kho hiện tại. Vui lòng thử lại.',
+              }
+            : prev
         );
       }
     })().finally(() => {
       if (inFlightRefreshRef.current?.promise === run) {
         inFlightRefreshRef.current = null;
       }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     });
 
-    inFlightRefreshRef.current = { owner: startedOwner, promise: run };
+    inFlightRefreshRef.current = { owner: startedOwner, epoch: startedEpoch, promise: run };
     return run;
-  }, [applyServerCart, isAuthenticatedBuyer, userId]);
+  }, [applyServerCart, isAuthenticatedBuyer, isCurrentSession, userId]);
 
-  // Immediately clear old account's cart & invalidate any in-flight responses when auth owner changes.
+  // Immediately invalidate & abort previous session on every ownerKey change (including A -> B -> A).
   useEffect(() => {
     const ownerChanged = sessionOwnerRef.current !== ownerKey;
-    sessionOwnerRef.current = ownerKey;
     if (ownerChanged) {
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      sessionOwnerRef.current = ownerKey;
+      sessionEpochRef.current += 1;
+      appliedCartVersionRef.current = 0;
+      mutationSeqRef.current = 0;
       refreshSeqRef.current += 1;
       inFlightRefreshRef.current = null;
       baselineSnapshotRef.current = {};
-      setLiveByProductId({});
-      setCartVersion(0);
-      setRefreshStatus('idle');
-      setRefreshError(null);
-      setMutationError(null);
-      setPendingRetry(null);
-      setImportNotice(null);
-      setIsSyncing(false);
 
       if (authLoading) {
         itemsRef.current = [];
-        setItems([]);
+        setCartState(createEmptyOwnedState(ownerKey, [], 'idle'));
         return;
       }
       if (userId === null) {
         const guest = readGuestCart();
         itemsRef.current = guest;
-        setItems(guest);
+        setCartState(createEmptyOwnedState(ownerKey, guest, 'idle'));
         return;
       }
       itemsRef.current = [];
-      setItems([]);
+      setCartState(createEmptyOwnedState(ownerKey, [], isAuthenticatedBuyer ? 'loading' : 'idle'));
     }
 
     if (!authLoading && isAuthenticatedBuyer) {
@@ -517,47 +693,58 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
             )
           : [{ ...item, quantity: qty, addedAt: new Date().toISOString() }, ...itemsRef.current];
         itemsRef.current = nextItems;
-        setItems(nextItems);
+        setCartState((prev) => ({ ...prev, ownerKey, items: nextItems }));
         writeGuestCart(nextItems);
         return { success: true, message: 'Đã thêm món đồ vào giỏ hàng thành công!' };
       }
 
       const startedOwner = sessionOwnerRef.current;
-      setIsSyncing(true);
-      setMutationError(null);
-      setPendingRetry(null);
+      const startedEpoch = sessionEpochRef.current;
+      setCartState((prev) =>
+        prev.ownerKey === startedOwner
+          ? { ...prev, isSyncing: true, mutationError: null, pendingRetry: null }
+          : prev
+      );
       try {
         const updated = await cartApi.addItem({
           productId: item.productId,
           quantity: qty,
           commandKey,
         });
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
-        applyServerCart(updated);
+        applyServerCart(updated, { source: 'MUTATION', startedOwner, startedEpoch });
         return {
           success: true,
           message: 'Đã thêm món đồ vào giỏ hàng thành công!',
         };
       } catch (err) {
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         const apiErr = err as CartApiError;
         const msg = apiErr?.message || 'Không thể thêm sản phẩm vào giỏ hàng. Vui lòng thử lại.';
-        setMutationError(msg);
-        if (!apiErr?.status || apiErr.status >= 500) {
-          setPendingRetry({ type: 'ADD', item, commandKey });
-        }
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? {
+                ...prev,
+                mutationError: msg,
+                pendingRetry:
+                  !apiErr?.status || apiErr.status >= 500
+                    ? { type: 'ADD', item, commandKey, ownerKey: startedOwner, sessionEpoch: startedEpoch }
+                    : prev.pendingRetry,
+              }
+            : prev
+        );
         return { success: false, message: msg };
       } finally {
-        if (sessionOwnerRef.current === startedOwner) {
-          setIsSyncing(false);
+        if (isCurrentSession(startedOwner, startedEpoch)) {
+          setCartState((prev) => (prev.ownerKey === startedOwner ? { ...prev, isSyncing: false } : prev));
         }
       }
     },
-    [applyServerCart, authLoading, isAuthenticatedBuyer]
+    [applyServerCart, authLoading, isAuthenticatedBuyer, isCurrentSession, ownerKey]
   );
 
   const addToCart = useCallback(
@@ -578,53 +765,67 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           item.productId === productId ? { ...item, quantity: safeQty } : item
         );
         itemsRef.current = nextItems;
-        setItems(nextItems);
+        setCartState((prev) => ({ ...prev, ownerKey, items: nextItems }));
         writeGuestCart(nextItems);
         return { success: true, message: 'Đã cập nhật số lượng.' };
       }
 
       const startedOwner = sessionOwnerRef.current;
-      setIsSyncing(true);
-      setMutationError(null);
-      setPendingRetry(null);
+      const startedEpoch = sessionEpochRef.current;
+      setCartState((prev) =>
+        prev.ownerKey === startedOwner
+          ? { ...prev, isSyncing: true, mutationError: null, pendingRetry: null }
+          : prev
+      );
       try {
         const updated = await cartApi.updateItemQuantity(productId, {
           quantity: safeQty,
           expectedItemVersion,
           commandKey,
         });
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
-        applyServerCart(updated);
+        applyServerCart(updated, { source: 'MUTATION', startedOwner, startedEpoch });
         return { success: true, message: 'Đã cập nhật số lượng.' };
       } catch (err) {
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         const apiErr = err as CartApiError;
         const msg = apiErr?.message || 'Không thể cập nhật số lượng. Vui lòng thử lại.';
-        setMutationError(msg);
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? {
+                ...prev,
+                mutationError: msg,
+                pendingRetry:
+                  !apiErr?.status || apiErr.status >= 500
+                    ? {
+                        type: 'QTY',
+                        productId,
+                        quantity: safeQty,
+                        expectedItemVersion,
+                        commandKey,
+                        ownerKey: startedOwner,
+                        sessionEpoch: startedEpoch,
+                      }
+                    : null,
+              }
+            : prev
+        );
         if (apiErr?.status === 409) {
           // Reload authoritative DB cart when conflict / stock change occurs
           void refreshCartItems();
-        } else if (!apiErr?.status || apiErr.status >= 500) {
-          setPendingRetry({
-            type: 'QTY',
-            productId,
-            quantity: safeQty,
-            expectedItemVersion,
-            commandKey,
-          });
         }
         return { success: false, message: msg };
       } finally {
-        if (sessionOwnerRef.current === startedOwner) {
-          setIsSyncing(false);
+        if (isCurrentSession(startedOwner, startedEpoch)) {
+          setCartState((prev) => (prev.ownerKey === startedOwner ? { ...prev, isSyncing: false } : prev));
         }
       }
     },
-    [applyServerCart, isAuthenticatedBuyer, refreshCartItems]
+    [applyServerCart, isAuthenticatedBuyer, isCurrentSession, ownerKey, refreshCartItems]
   );
 
   const updateQuantity = useCallback(
@@ -645,46 +846,56 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!isAuthenticatedBuyer) {
         const nextItems = itemsRef.current.filter((item) => item.productId !== productId);
         itemsRef.current = nextItems;
-        setItems(nextItems);
-        writeGuestCart(nextItems);
-        setLiveByProductId((prev) => {
-          const next = { ...prev };
-          delete next[productId];
-          return next;
+        setCartState((prev) => {
+          const nextLive = { ...prev.liveByProductId };
+          delete nextLive[productId];
+          return { ...prev, ownerKey, items: nextItems, liveByProductId: nextLive };
         });
+        writeGuestCart(nextItems);
         return { success: true, message: 'Đã xóa khỏi giỏ hàng.' };
       }
 
       const startedOwner = sessionOwnerRef.current;
-      setIsSyncing(true);
-      setMutationError(null);
-      setPendingRetry(null);
+      const startedEpoch = sessionEpochRef.current;
+      setCartState((prev) =>
+        prev.ownerKey === startedOwner
+          ? { ...prev, isSyncing: true, mutationError: null, pendingRetry: null }
+          : prev
+      );
       try {
         const updated = await cartApi.removeItem(productId, commandKey);
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         delete baselineSnapshotRef.current[productId];
-        applyServerCart(updated);
+        applyServerCart(updated, { source: 'MUTATION', startedOwner, startedEpoch });
         return { success: true, message: 'Đã xóa khỏi giỏ hàng.' };
       } catch (err) {
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         const apiErr = err as CartApiError;
         const msg = apiErr?.message || 'Không thể xóa sản phẩm khỏi giỏ hàng.';
-        setMutationError(msg);
-        if (!apiErr?.status || apiErr.status >= 500) {
-          setPendingRetry({ type: 'DEL', productId, commandKey });
-        }
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? {
+                ...prev,
+                mutationError: msg,
+                pendingRetry:
+                  !apiErr?.status || apiErr.status >= 500
+                    ? { type: 'DEL', productId, commandKey, ownerKey: startedOwner, sessionEpoch: startedEpoch }
+                    : prev.pendingRetry,
+              }
+            : prev
+        );
         return { success: false, message: msg };
       } finally {
-        if (sessionOwnerRef.current === startedOwner) {
-          setIsSyncing(false);
+        if (isCurrentSession(startedOwner, startedEpoch)) {
+          setCartState((prev) => (prev.ownerKey === startedOwner ? { ...prev, isSyncing: false } : prev));
         }
       }
     },
-    [applyServerCart, isAuthenticatedBuyer]
+    [applyServerCart, isAuthenticatedBuyer, isCurrentSession, ownerKey]
   );
 
   const removeFromCart = useCallback(
@@ -699,53 +910,67 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const toRemove = new Set(productIds);
         const nextItems = itemsRef.current.filter((item) => !toRemove.has(item.productId));
         itemsRef.current = nextItems;
-        setItems(nextItems);
+        setCartState((prev) => ({ ...prev, ownerKey, items: nextItems }));
         writeGuestCart(nextItems);
         return;
       }
+      const startedOwner = sessionOwnerRef.current;
+      const startedEpoch = sessionEpochRef.current;
       for (const productId of productIds) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
+          return;
+        }
         await removeFromCart(productId);
       }
     },
-    [isAuthenticatedBuyer, removeFromCart]
+    [isAuthenticatedBuyer, isCurrentSession, ownerKey, removeFromCart]
   );
 
   const executeClearCart = useCallback(
     async (commandKey: string): Promise<CartMutationResult> => {
       if (!isAuthenticatedBuyer) {
         itemsRef.current = [];
-        setItems([]);
+        setCartState((prev) => ({ ...prev, ownerKey, items: [], liveByProductId: {} }));
         writeGuestCart([]);
-        setLiveByProductId({});
         return { success: true, message: 'Đã xóa toàn bộ giỏ hàng.' };
       }
       const startedOwner = sessionOwnerRef.current;
-      setIsSyncing(true);
-      setMutationError(null);
-      setPendingRetry(null);
+      const startedEpoch = sessionEpochRef.current;
+      setCartState((prev) =>
+        prev.ownerKey === startedOwner
+          ? { ...prev, isSyncing: true, mutationError: null, pendingRetry: null }
+          : prev
+      );
       try {
         const updated = await cartApi.clearCart(commandKey);
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         baselineSnapshotRef.current = {};
-        applyServerCart(updated);
+        applyServerCart(updated, { source: 'MUTATION', startedOwner, startedEpoch });
         return { success: true, message: 'Đã xóa toàn bộ giỏ hàng.' };
       } catch (err) {
-        if (sessionOwnerRef.current !== startedOwner) {
+        if (!isCurrentSession(startedOwner, startedEpoch)) {
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         const msg = err instanceof Error ? err.message : 'Không thể xóa giỏ hàng.';
-        setMutationError(msg);
-        setPendingRetry({ type: 'CLEAR', commandKey });
+        setCartState((prev) =>
+          prev.ownerKey === startedOwner
+            ? {
+                ...prev,
+                mutationError: msg,
+                pendingRetry: { type: 'CLEAR', commandKey, ownerKey: startedOwner, sessionEpoch: startedEpoch },
+              }
+            : prev
+        );
         return { success: false, message: msg };
       } finally {
-        if (sessionOwnerRef.current === startedOwner) {
-          setIsSyncing(false);
+        if (isCurrentSession(startedOwner, startedEpoch)) {
+          setCartState((prev) => (prev.ownerKey === startedOwner ? { ...prev, isSyncing: false } : prev));
         }
       }
     },
-    [applyServerCart, isAuthenticatedBuyer]
+    [applyServerCart, isAuthenticatedBuyer, isCurrentSession, ownerKey]
   );
 
   const clearCart = useCallback(
@@ -754,7 +979,7 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const retryLastMutation = useCallback(async (): Promise<CartMutationResult> => {
-    if (!pendingRetry) {
+    if (!pendingRetry || !isCurrentSession(pendingRetry.ownerKey, pendingRetry.sessionEpoch)) {
       await refreshCartItems();
       return { success: true, message: 'Đã tải lại giỏ hàng.' };
     }
@@ -773,7 +998,15 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
       case 'CLEAR':
         return executeClearCart(pendingRetry.commandKey);
     }
-  }, [executeAddToCart, executeClearCart, executeRemoveItem, executeUpdateQuantity, pendingRetry, refreshCartItems]);
+  }, [
+    executeAddToCart,
+    executeClearCart,
+    executeRemoveItem,
+    executeUpdateQuantity,
+    isCurrentSession,
+    pendingRetry,
+    refreshCartItems,
+  ]);
 
   const acknowledgePriceChange = useCallback(
     (productId: number) => {
@@ -783,8 +1016,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         price: snap.livePrice,
         returnAllowed: snap.returnAllowed ?? null,
       };
-      setItems((prev) => {
-        const next = prev.map((item) =>
+      setCartState((prev) => {
+        if (prev.ownerKey !== ownerKey) return prev;
+        const nextItems = prev.items.map((item) =>
           item.productId === productId
             ? {
                 ...item,
@@ -795,25 +1029,26 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
               }
             : item
         );
-        itemsRef.current = next;
-        if (!isAuthenticatedBuyer) writeGuestCart(next);
-        return next;
-      });
-      setLiveByProductId((prev) => {
-        const cur = prev[productId];
-        if (!cur) return prev;
-        const item = itemsRef.current.find((i) => i.productId === productId);
-        const qty = Math.max(1, item?.quantity ?? 1);
-        const nextStatus: CartItemLiveStatus =
-          cur.quantityAvailable <= 0
-            ? 'OUT_OF_STOCK'
-            : qty > cur.quantityAvailable
-              ? 'INSUFFICIENT_STOCK'
-              : 'OK';
-        return { ...prev, [productId]: { ...cur, status: nextStatus, returnPolicyChanged: false } };
+        itemsRef.current = nextItems;
+        if (!isAuthenticatedBuyer) writeGuestCart(nextItems);
+
+        const cur = prev.liveByProductId[productId];
+        const nextLive = { ...prev.liveByProductId };
+        if (cur) {
+          const item = nextItems.find((i) => i.productId === productId);
+          const qty = Math.max(1, item?.quantity ?? 1);
+          const nextStatus: CartItemLiveStatus =
+            cur.quantityAvailable <= 0
+              ? 'OUT_OF_STOCK'
+              : qty > cur.quantityAvailable
+                ? 'INSUFFICIENT_STOCK'
+                : 'OK';
+          nextLive[productId] = { ...cur, status: nextStatus, returnPolicyChanged: false };
+        }
+        return { ...prev, items: nextItems, liveByProductId: nextLive };
       });
     },
-    [isAuthenticatedBuyer, liveByProductId]
+    [isAuthenticatedBuyer, liveByProductId, ownerKey]
   );
 
   const syncQuantityToStock = useCallback(
@@ -854,11 +1089,12 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
         mutationError,
         canRetryMutation: Boolean(pendingRetry),
         importNotice,
-        dismissImportNotice: () => setImportNotice(null),
-        clearMutationError: () => {
-          setMutationError(null);
-          setPendingRetry(null);
-        },
+        dismissImportNotice: () =>
+          setCartState((prev) => (prev.ownerKey === ownerKey ? { ...prev, importNotice: null } : prev)),
+        clearMutationError: () =>
+          setCartState((prev) =>
+            prev.ownerKey === ownerKey ? { ...prev, mutationError: null, pendingRetry: null } : prev
+          ),
         retryLastMutation,
         addToCart,
         updateQuantity,

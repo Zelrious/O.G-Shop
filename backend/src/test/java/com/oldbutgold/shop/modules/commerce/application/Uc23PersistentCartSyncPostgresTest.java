@@ -29,6 +29,7 @@ import java.util.UUID;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -276,7 +277,7 @@ class Uc23PersistentCartSyncPostgresTest {
 
     @Test
     @DisplayName("UC23 + UC24 checkout integration: paid & zero-VND group checkout deducts ONLY purchased qty and preserves other items")
-    void groupCheckoutPaidAndZeroVndDeductsOnlyPurchasedItems() {
+    void groupCheckoutPaidAndZeroVndDeductsOnlyPurchasedItems() throws Exception {
         long p1 = createPublicUc83Product(sellerId, "UC23 Checkout Paid", new BigDecimal("100000"), 5, true);
         long p2 = createPublicUc83Product(sellerId, "UC23 Checkout Zero", new BigDecimal("50000"), 5, true);
 
@@ -284,7 +285,11 @@ class Uc23PersistentCartSyncPostgresTest {
         cartService.addItem(buyerA, new AddCartItemRequest(p1, 2, "chk-add-p1"));
         cartService.addItem(buyerA, new AddCartItemRequest(p2, 1, "chk-add-p2"));
 
-        // 1) Paid checkout for ONLY p1 (qty 1) -> cart must keep p1 (qty 1) and p2 (qty 1)
+        // Capture itemVersion held by Device B before Device A partially checks out p1
+        long p1VersionBeforeCheckout = cartService.getCart(buyerA).items().stream()
+            .filter(i -> i.productId() == p1).findFirst().orElseThrow().itemVersion();
+
+        // 1) Paid checkout for ONLY p1 (qty 1) -> cart must keep p1 (qty 1) with bumped itemVersion and p2 (qty 1)
         String paidKey = "UC23-CHK-PAID-" + UUID.randomUUID();
         var addr = new ShippingAddressDto("Buyer A", "0901234567", "TP.HCM", "Quận 1", "Bến Nghé", "12 Lê Duẩn");
         var paidReq = new GroupCheckoutRequest(
@@ -297,8 +302,27 @@ class Uc23PersistentCartSyncPostgresTest {
 
         CartResponse afterPaid = cartService.getCart(buyerA);
         assertThat(afterPaid.items()).hasSize(2);
-        assertThat(afterPaid.items().stream().filter(i -> i.productId() == p1).findFirst().orElseThrow().quantity()).isEqualTo(1);
+        CartItemResponse p1AfterPaid = afterPaid.items().stream().filter(i -> i.productId() == p1).findFirst().orElseThrow();
+        assertThat(p1AfterPaid.quantity()).isEqualTo(1);
+        assertThat(p1AfterPaid.itemVersion()).isGreaterThan(p1VersionBeforeCheckout);
         assertThat(afterPaid.items().stream().filter(i -> i.productId() == p2).findFirst().orElseThrow().quantity()).isEqualTo(1);
+
+        // Device B sends stale PUT with pre-checkout itemVersion -> MUST reject with 409 and keep qty = 1!
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new UpdateCartItemQuantityRequest(3, p1VersionBeforeCheckout, "devB-stale-after-chk"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message", containsString("CART_VERSION_CONFLICT")));
+        assertThat(cartService.getCart(buyerA).items().stream().filter(i -> i.productId() == p1).findFirst().orElseThrow().quantity()).isEqualTo(1);
+
+        // Future/mismatched expectedItemVersion -> MUST also reject with 409!
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new UpdateCartItemQuantityRequest(3, p1AfterPaid.itemVersion() + 50, "devB-future-ver"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message", containsString("CART_VERSION_CONFLICT")));
 
         // Replay same checkout commandKey -> does NOT deduct p1 a second time!
         GroupCheckoutResponse paidReplay = groupCheckoutService.checkout(buyerA, paidReq);
@@ -325,6 +349,87 @@ class Uc23PersistentCartSyncPostgresTest {
         assertThat(afterZero.items()).hasSize(1);
         assertThat(afterZero.items().getFirst().productId()).isEqualTo(p1);
         assertThat(afterZero.items().getFirst().quantity()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("UC23 delete+re-add, clearCart, local re-import, and lost-response-after-commit maintain monotonic itemVersion")
+    void deleteReaddClearImportAndLostResponseAfterCommit() throws Exception {
+        long p1 = createPublicUc83Product(sellerId, "UC23 Monotonic Item", new BigDecimal("180000"), 6, true);
+
+        // 1) Add p1 (qty 2) -> capture v1
+        CartResponse r1 = cartService.addItem(buyerA, new AddCartItemRequest(p1, 2, "mono-add-1"));
+        long v1 = r1.items().getFirst().itemVersion();
+
+        // 2) Remove p1 -> re-add p1 (qty 1) -> itemVersion must strictly increase (v2 > v1)
+        cartService.removeItem(buyerA, p1, "mono-del-1");
+        CartResponse r2 = cartService.addItem(buyerA, new AddCartItemRequest(p1, 1, "mono-readd-1"));
+        long v2 = r2.items().getFirst().itemVersion();
+        assertThat(v2).isGreaterThan(v1);
+
+        // Stale PUT with v1 MUST fail with 409; PUT with v2 MUST succeed
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new UpdateCartItemQuantityRequest(4, v1, "mono-stale-1"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message", containsString("CART_VERSION_CONFLICT")));
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new UpdateCartItemQuantityRequest(2, v2, "mono-ok-2"))))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.items[0].quantity").value(2));
+        long v3 = cartService.getCart(buyerA).items().getFirst().itemVersion();
+        assertThat(v3).isGreaterThan(v2);
+
+        // 3) Clear entire cart -> re-add p1 (qty 2) -> v4 > v3, stale PUT with v3 MUST fail with 409
+        mvc.perform(delete("/api/v1/commerce/cart").param("commandKey", "mono-clear-1").with(auth(buyerA, "BUYER")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.totalItems").value(0));
+        CartResponse r4 = cartService.addItem(buyerA, new AddCartItemRequest(p1, 2, "mono-readd-after-clear"));
+        long v4 = r4.items().getFirst().itemVersion();
+        assertThat(v4).isGreaterThan(v3);
+
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new UpdateCartItemQuantityRequest(5, v3, "mono-stale-after-clear"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message", containsString("CART_VERSION_CONFLICT")));
+
+        // 4) Local import adds qty 1 to p1 -> v5 > v4, stale PUT with v4 MUST fail with 409
+        ImportCartResponse imp = cartService.importLocalItems(
+            buyerA,
+            new ImportCartRequest("mono-import-" + UUID.randomUUID(), List.of(new ImportCartItemInput(p1, 1)))
+        );
+        long v5 = imp.cart().items().getFirst().itemVersion();
+        assertThat(imp.cart().items().getFirst().quantity()).isEqualTo(3);
+        assertThat(v5).isGreaterThan(v4);
+
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(new UpdateCartItemQuantityRequest(1, v4, "mono-stale-after-import"))))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.message", containsString("CART_VERSION_CONFLICT")));
+
+        // 5) Lost-response after backend commit: retry same commandKey with same expectedItemVersion -> 200 OK replayed=true, applied once
+        String lostCmdKey = "mono-lost-after-commit-" + UUID.randomUUID();
+        var commitReq = new UpdateCartItemQuantityRequest(4, v5, lostCmdKey);
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(commitReq)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.replayed").value(false))
+            .andExpect(jsonPath("$.items[0].quantity").value(4));
+        mvc.perform(put("/api/v1/commerce/cart/items/" + p1)
+                .with(auth(buyerA, "BUYER"))
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(commitReq)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.replayed").value(true))
+            .andExpect(jsonPath("$.items[0].quantity").value(4));
     }
 
     private void ensureSellerApproved(long ownerSellerId) {

@@ -55,10 +55,16 @@ function readSeededServerItems(): ServerCartItem[] {
   }
 }
 
+let activeMockOwnerUserId = 42;
+
+function resolveMockOwnerUserId(): number {
+  return activeMockOwnerUserId;
+}
+
 function buildMockServerCart(items: ServerCartItem[]): ServerCartResponse {
   return {
     cartId: 1,
-    ownerUserId: 42,
+    ownerUserId: resolveMockOwnerUserId(),
     cartVersion: 1,
     totalItems: items.length,
     totalQuantity: items.reduce((s, i) => s + i.quantity, 0),
@@ -141,6 +147,7 @@ vi.mock('../checkoutApi', async (importOriginal) => {
 describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    activeMockOwnerUserId = 42;
     mockDbCartByKey.clear();
     localStorage.clear();
     sessionStorage.clear();
@@ -424,16 +431,19 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     expect(await screen.findByTestId('payment-route')).toBeInTheDocument();
   });
 
-  const makeAuthValue = (userId: number): AuthContextType => ({
-    user: { userId, email: `buyer${userId}@test.local`, fullName: `Buyer ${userId}`, roles: ['BUYER'], createdAt: '' },
-    isAuthenticated: true,
-    isLoading: false,
-    login: vi.fn(),
-    register: vi.fn(),
-    verifyRegistration: vi.fn(),
-    logout: vi.fn(),
-    reloadCurrentUser: vi.fn(),
-  });
+  const makeAuthValue = (userId: number): AuthContextType => {
+    activeMockOwnerUserId = userId;
+    return {
+      user: { userId, email: `buyer${userId}@test.local`, fullName: `Buyer ${userId}`, roles: ['BUYER'], createdAt: '' },
+      isAuthenticated: true,
+      isLoading: false,
+      login: vi.fn(),
+      register: vi.fn(),
+      verifyRegistration: vi.fn(),
+      logout: vi.fn(),
+      reloadCurrentUser: vi.fn(),
+    };
+  };
 
   const renderWithAuth = (userId: number, cartSelection?: Array<{ productId: number; quantity: number }>) =>
     render(

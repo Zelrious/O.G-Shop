@@ -131,6 +131,15 @@ public class CartRepository {
         );
     }
 
+    public List<Long> findCartProductIds(long cartId) {
+        return jdbc.queryForList("""
+                SELECT product_id
+                FROM og_compat.cart_items
+                WHERE cart_id = ?
+                ORDER BY product_id ASC
+                """, Long.class, cartId);
+    }
+
     public int clearCartItems(long cartId) {
         return jdbc.update("DELETE FROM og_compat.cart_items WHERE cart_id = ?", cartId);
     }

@@ -134,7 +134,7 @@ public class CartService {
 
         if (request.expectedItemVersion() != null) {
             long currentItemVer = cartRepository.currentItemVersion(buyerId, productId);
-            if (request.expectedItemVersion() < currentItemVer) {
+            if (!request.expectedItemVersion().equals(currentItemVer)) {
                 throw new ResponseStatusException(
                         HttpStatus.CONFLICT,
                         "CART_VERSION_CONFLICT: Món hàng đã được cập nhật mới hơn trên thiết bị khác. Vui lòng tải lại giỏ hàng."
@@ -202,9 +202,19 @@ public class CartService {
             return buildCartResponse(cart, true);
         }
 
+        List<Long> clearedProductIds = cartRepository.findCartProductIds(cart.cartId());
         int deleted = cartRepository.clearCartItems(cart.cartId());
         if (deleted > 0 || cmdKey != null) {
             cartRepository.touchCart(cart.cartId());
+            for (Long clearedProductId : clearedProductIds) {
+                cartRepository.recordCommand(
+                        buyerId,
+                        "CART_CLEAR_ITEM",
+                        clearedProductId,
+                        null,
+                        toJson(Map.of("productId", clearedProductId))
+                );
+            }
             cartRepository.recordCommand(
                     buyerId,
                     "CART_CLEAR",
@@ -385,11 +395,26 @@ public class CartService {
                 continue;
             }
             int currentQty = currentOpt.get();
+            int remainingQty;
             if (currentQty <= boughtQty) {
                 cartRepository.deleteCartItem(cart.cartId(), productId);
+                remainingQty = 0;
             } else {
-                cartRepository.updateCartItemQuantity(cart.cartId(), productId, currentQty - boughtQty);
+                remainingQty = currentQty - boughtQty;
+                cartRepository.updateCartItemQuantity(cart.cartId(), productId, remainingQty);
             }
+            cartRepository.recordCommand(
+                    buyerId,
+                    "CART_CHECKOUT_DEDUCT_ITEM",
+                    productId,
+                    null,
+                    toJson(Map.of(
+                            "checkoutCommandKey", cmdKey != null ? cmdKey : "",
+                            "productId", productId,
+                            "bought", boughtQty,
+                            "remaining", remainingQty
+                    ))
+            );
             mutated = true;
         }
 

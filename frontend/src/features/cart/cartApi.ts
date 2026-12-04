@@ -95,8 +95,8 @@ export function createCartCommandKey(action: string, productId?: number): string
 }
 
 export const cartApi = {
-  async getCart(): Promise<ServerCartResponse> {
-    const res = await authApi.authorizedFetch('/commerce/cart');
+  async getCart(signal?: AbortSignal): Promise<ServerCartResponse> {
+    const res = await authApi.authorizedFetch('/commerce/cart', signal ? { signal } : undefined);
     return handleResponse<ServerCartResponse>(res);
   },
 
@@ -155,14 +155,18 @@ export const cartApi = {
     return handleResponse<ServerCartResponse>(res);
   },
 
-  async importLocalCart(input: {
-    importKey: string;
-    items: ImportCartItemInput[];
-  }): Promise<ServerImportCartResponse> {
+  async importLocalCart(
+    input: {
+      importKey: string;
+      items: ImportCartItemInput[];
+    },
+    signal?: AbortSignal
+  ): Promise<ServerImportCartResponse> {
     const res = await authApi.authorizedFetch('/commerce/cart/import', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(input),
+      ...(signal ? { signal } : {}),
     });
     return handleResponse<ServerImportCartResponse>(res);
   },

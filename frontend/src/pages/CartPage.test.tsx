@@ -301,4 +301,282 @@ describe('CartPage & CartContext (UC23 DB-Backed Persistent Cart Sync)', () => {
       expect(screen.getByText('Món từ thiết bị 2')).toBeInTheDocument();
     });
   });
+
+  it('ignores delayed stale GET response that resolves after a newer quantity mutation succeeded', async () => {
+    let resolveDelayedGet!: (v: ServerCartResponse) => void;
+    vi.mocked(cartApi.getCart)
+      .mockResolvedValueOnce(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', quantity: 1, itemVersion: 1 })], 1)
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveDelayedGet = resolve;
+          })
+      );
+
+    vi.mocked(cartApi.updateItemQuantity).mockResolvedValueOnce(
+      makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', quantity: 2, itemVersion: 2 })], 2)
+    );
+
+    const buyerA = makeUser(11, 'a@ogshop.test');
+    render(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerA)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Máy ảnh phim')).toBeInTheDocument();
+    });
+
+    // Trigger a background GET via focus (held in-flight)
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    fireEvent(document, new Event('visibilitychange'));
+    await waitFor(() => {
+      expect(vi.mocked(cartApi.getCart)).toHaveBeenCalledTimes(2);
+    });
+
+    // User increments quantity -> PUT succeeds with cartVersion = 2, quantity = 2
+    fireEvent.click(screen.getByRole('button', { name: /Tăng số lượng/i }));
+    await waitFor(() => {
+      expect(screen.getByText('2')).toBeInTheDocument();
+    });
+
+    // Now the older GET (cartVersion = 1, quantity = 1) finally resolves -> UI MUST keep quantity 2
+    await act(async () => {
+      resolveDelayedGet(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', quantity: 1, itemVersion: 1 })], 1)
+      );
+    });
+
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.queryByText(/^1$/)).not.toBeInTheDocument();
+  });
+
+  it('keeps the newer cartVersion when two mutations resolve out of order', async () => {
+    vi.mocked(cartApi.getCart).mockResolvedValueOnce(
+      makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', quantity: 1, itemVersion: 1 })], 1)
+    );
+
+    let resolveFirstPut!: (v: ServerCartResponse) => void;
+    let resolveSecondPut!: (v: ServerCartResponse) => void;
+    vi.mocked(cartApi.updateItemQuantity)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstPut = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondPut = resolve;
+          })
+      );
+
+    const buyerA = makeUser(11, 'a@ogshop.test');
+    render(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerA)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Máy ảnh phim')).toBeInTheDocument();
+    });
+
+    const incBtn = screen.getByRole('button', { name: /Tăng số lượng/i });
+    fireEvent.click(incBtn);
+    fireEvent.click(incBtn);
+
+    await waitFor(() => {
+      expect(vi.mocked(cartApi.updateItemQuantity)).toHaveBeenCalledTimes(2);
+    });
+
+    // Resolve SECOND mutation (cartVersion = 3, quantity = 3) FIRST
+    await act(async () => {
+      resolveSecondPut(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', quantity: 3, itemVersion: 3 })], 3)
+      );
+    });
+    expect(screen.getByText('3')).toBeInTheDocument();
+
+    // Resolve FIRST mutation (cartVersion = 2, quantity = 2) SECOND -> MUST be ignored
+    await act(async () => {
+      resolveFirstPut(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', quantity: 2, itemVersion: 2 })], 2)
+      );
+    });
+    expect(screen.getByText('3')).toBeInTheDocument();
+  });
+
+  it('still syncs live price changes on fresh GET even when cartVersion is unchanged', async () => {
+    vi.mocked(cartApi.getCart)
+      .mockResolvedValueOnce(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', listedPrice: 2000000, quantity: 1 })], 2)
+      )
+      .mockResolvedValueOnce(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Máy ảnh phim', listedPrice: 2300000, quantity: 1 })], 2)
+      );
+
+    const buyerA = makeUser(11, 'a@ogshop.test');
+    render(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerA)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Máy ảnh phim')).toBeInTheDocument();
+    });
+
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    fireEvent(document, new Event('visibilitychange'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cart-price-changed-101')).toHaveTextContent('Giá đã thay đổi');
+    });
+  });
+
+  it('hides Buyer A cart immediately on render when switching to Buyer B while B is still loading', async () => {
+    let resolveBuyerBCart!: (v: ServerCartResponse) => void;
+    vi.mocked(cartApi.getCart)
+      .mockResolvedValueOnce(
+        makeServerCart(11, [makeServerItem({ productId: 101, title: 'Đồ riêng của Buyer A', listedPrice: 500000 })], 1)
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveBuyerBCart = resolve;
+          })
+      );
+
+    const buyerA = makeUser(11, 'a@ogshop.test');
+    const buyerB = makeUser(22, 'b@ogshop.test');
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerA)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('Đồ riêng của Buyer A')).toBeInTheDocument();
+    });
+
+    // Switch to Buyer B while B's GET /cart is still unresolved -> A's item MUST disappear immediately!
+    rerender(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerB)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByText('Đồ riêng của Buyer A')).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolveBuyerBCart(makeServerCart(22, [], 0));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('cart-empty-state')).toBeInTheDocument();
+    });
+  });
+
+  it('isolates A -> B -> A sessions so a late response from first A session cannot overwrite second A session', async () => {
+    let resolveFirstA!: (v: ServerCartResponse) => void;
+    let resolveSecondA!: (v: ServerCartResponse) => void;
+    vi.mocked(cartApi.getCart)
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstA = resolve;
+          })
+      )
+      .mockResolvedValueOnce(makeServerCart(22, [], 0))
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondA = resolve;
+          })
+      );
+
+    const buyerA = makeUser(11, 'a@ogshop.test');
+    const buyerB = makeUser(22, 'b@ogshop.test');
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerA)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    // Switch A -> B
+    rerender(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerB)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    // Switch B -> A (new session epoch!)
+    rerender(
+      <MemoryRouter>
+        <AuthContext.Provider value={makeAuth(buyerA)}>
+          <CartProvider>
+            <CartPage />
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(vi.mocked(cartApi.getCart)).toHaveBeenCalledTimes(3);
+    });
+
+    // Second A session resolves with fresh item (cartVersion 1)
+    await act(async () => {
+      resolveSecondA(
+        makeServerCart(11, [makeServerItem({ productId: 303, title: 'Món phiên A mới', quantity: 1 })], 1)
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByText('Món phiên A mới')).toBeInTheDocument();
+    });
+
+    // Late response from FIRST A session (even with higher version 99!) MUST be ignored due to sessionEpoch mismatch
+    await act(async () => {
+      resolveFirstA(
+        makeServerCart(11, [makeServerItem({ productId: 999, title: 'Món phiên A cũ bị trễ', quantity: 5 })], 99)
+      );
+    });
+    expect(screen.getByText('Món phiên A mới')).toBeInTheDocument();
+    expect(screen.queryByText('Món phiên A cũ bị trễ')).not.toBeInTheDocument();
+  });
 });
