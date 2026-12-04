@@ -162,7 +162,7 @@ export function NotificationBell() {
                   >
                     {routeFeedback.nextStepPath.startsWith('/cart')
                       ? 'Quay lại giỏ hàng'
-                      : 'Hoàn tất xác minh eKYC'}
+                      : routeFeedback.nextStepPath.startsWith('/marketplace') ? 'Tìm mặt hàng khác' : 'Hoàn tất xác minh eKYC'}
                   </Link>
                 )}
                 {routeFeedback.fallbackPath !== routeFeedback.nextStepPath && (
@@ -173,7 +173,7 @@ export function NotificationBell() {
                   >
                     {routeFeedback.fallbackPath.startsWith('/cart')
                       ? 'Quay lại giỏ hàng'
-                      : 'Về danh sách thông báo'}
+                      : routeFeedback.fallbackPath.startsWith('/marketplace') ? 'Tìm mặt hàng khác' : 'Về danh sách thông báo'}
                   </Link>
                 )}
               </div>

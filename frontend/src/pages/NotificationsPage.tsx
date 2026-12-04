@@ -326,7 +326,7 @@ export function NotificationsPage() {
                   <Link to={routeFeedback.nextStepPath} className="og-button og-button--primary og-button--sm">
                     {routeFeedback.nextStepPath.startsWith('/cart')
                       ? 'Quay lại giỏ hàng'
-                      : 'Hoàn tất xác minh eKYC'}
+                      : routeFeedback.nextStepPath.startsWith('/marketplace') ? 'Tìm mặt hàng khác' : 'Hoàn tất xác minh eKYC'}
                   </Link>
                 )}
                 {routeFeedback.fallbackPath !== routeFeedback.nextStepPath && (
@@ -337,7 +337,7 @@ export function NotificationsPage() {
                   >
                     {routeFeedback.fallbackPath.startsWith('/cart')
                       ? 'Quay lại giỏ hàng'
-                      : 'Về danh sách thông báo'}
+                      : routeFeedback.fallbackPath.startsWith('/marketplace') ? 'Tìm mặt hàng khác' : 'Về danh sách thông báo'}
                   </Link>
                 )}
               </div>

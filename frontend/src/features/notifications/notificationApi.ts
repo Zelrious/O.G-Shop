@@ -20,6 +20,7 @@ export type NotificationDestination =
   | 'ADMIN_SYSTEM_FEES'
   | 'ADMIN_BROADCAST'
   | 'CART_ITEM'
+  | 'MARKETPLACE'
   | (string & {})
   | null;
 
@@ -184,6 +185,7 @@ export function notificationTarget(item: NotificationItem, roles: string[]): str
   if (item.destination === 'PRODUCT_DETAIL') {
     return item.productId ? `/products/${item.productId}` : null;
   }
+  if (item.destination === 'MARKETPLACE') return '/marketplace';
   if (item.destination === 'ADMIN_BROADCAST' || item.type === 'ADMIN_BROADCAST') {
     return `${home}?notificationId=${item.id}`;
   }

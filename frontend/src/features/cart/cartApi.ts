@@ -78,8 +78,9 @@ async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as ApiErrorBody;
     const message = body.message || `Thao tác giỏ hàng không thành công (${res.status}).`;
-    const err = new Error(message) as CartApiError;
-    err.code = body.code;
+    const prefix = /^([A-Z][A-Z0-9_]+):\s*/.exec(message);
+    const err = new Error(prefix ? message.slice(prefix[0].length) : message) as CartApiError;
+    err.code = prefix?.[1] ?? body.code;
     err.status = res.status;
     throw err;
   }

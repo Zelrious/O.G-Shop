@@ -25,6 +25,7 @@ public interface PlatformNotificationFacade {
         KTV_MODERATION(ReferenceType.PRODUCT, "productId", "LISTING_NOTIFICATION"),
         PRODUCT_DETAIL(ReferenceType.PRODUCT, "productId", "LISTING_NOTIFICATION"),
         CART_ITEM(ReferenceType.PRODUCT, "productId", "CART_NOTIFICATION"),
+        MARKETPLACE(ReferenceType.NONE, "referenceId", "CART_NOTIFICATION"),
         ACCOUNT_SELF(ReferenceType.USER, "userId", "ACCOUNT_NOTIFICATION"),
         KTV_ACCOUNT(ReferenceType.USER, "userId", "ACCOUNT_NOTIFICATION"),
         CONVERSATION(ReferenceType.CONVERSATION, "conversationId", "CHAT_NOTIFICATION"),

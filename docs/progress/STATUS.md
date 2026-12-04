@@ -1,5 +1,12 @@
 # Project Status
 
+## UC37 — B3.3: thông báo khi thêm giỏ không thành công / 2026-12-05
+
+- Lưu kết quả lệnh thêm giỏ và thông báo trước khi trả lỗi nghiệp vụ, không ghi món thất bại. Kết quả gắn Buyer + productId + quantity + commandKey; retry không lặp thao tác.
+- Phân biệt hết tồn, đang giữ, thiếu số lượng và tin không công khai; thông báo riêng tư không chứa tên/thông tin tin bị ẩn. Điều hướng kiểm lại quyền và cho tìm mặt hàng khác. Tái sử dụng thông báo UC36 cùng đợt cho món đã nằm trong giỏ.
+- Giao diện tách lỗi khỏi thông báo thành công, giữ mã lệnh khi thử lại sau mất phản hồi và cách ly theo Buyer. Không thêm migration; giữ mốc 72 giờ và giải ngân mô phỏng.
+- Kiểm chứng local: PostgreSQL UC37 10/10 + UC23 5/5 + UC36 9/9 (0 skip), frontend 407 pass/5 skip, lint và build đạt. Chrome/API thật và full verify CI bàn giao theo SHA trong PR; chờ review trước merge.
+
 ## Tối Ưu Giao Diện Admin Console, Shared `DateTimePicker` & Redesign Kênh Người Bán (Quản Lý Tin Đăng) — TASK-0133 / 2026-12-03
 
 - **Mục tiêu**:

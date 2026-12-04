@@ -58,6 +58,7 @@ function App() {
         <Route path="/ktv/notifications" element={<h1>Thông báo KTV</h1>} />
         <Route path="/seller-verification" element={<h1>Xác minh eKYC</h1>} />
         <Route path="/cart" element={<h1>Giỏ hàng</h1>} />
+        <Route path="/marketplace" element={<h1>Tìm mặt hàng khác</h1>} />
         <Route path="/login" element={<LoginProbe />} />
         <Route path="*" element={<h1>Trang đang xem</h1>} />
       </Routes>
@@ -86,6 +87,22 @@ beforeEach(() => {
 });
 
 describe('Notification quick menu', () => {
+  it('UC37 shows search action instead of eKYC when the product is no longer accessible', async () => {
+    actor.roles = ['BUYER'];
+    vi.mocked(notificationApi.list).mockResolvedValue({ ...page, items: [{ ...page.items[0],
+      id: 371, type: 'CART_ADD_UNAVAILABLE', title: 'Chưa thể thêm mặt hàng vào giỏ', destination: 'PRODUCT_DETAIL',
+    }] });
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValue({ notificationId: 371, status: 'NOT_FOUND',
+      destination: 'PRODUCT_DETAIL', referenceType: 'PRODUCT', referenceId: 10, targetPath: null,
+      fallbackPath: '/marketplace', nextStepPath: '/marketplace', reason: 'Mặt hàng không còn công khai.' });
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mở thông báo: Chưa thể thêm mặt hàng vào giỏ' }));
+    expect(await screen.findByText('Mặt hàng không còn công khai.')).toBeInTheDocument();
+    expect(screen.queryByText('Hoàn tất xác minh eKYC')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Tìm mặt hàng khác' }));
+    expect(await screen.findByRole('heading', { name: 'Tìm mặt hàng khác' })).toBeInTheDocument();
+  });
   it('reads the notice and opens its authorized destination', async () => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: /^Thông báo/ }));
