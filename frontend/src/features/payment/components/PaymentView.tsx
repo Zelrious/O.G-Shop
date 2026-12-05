@@ -803,7 +803,7 @@ export const PaymentView: React.FC<PaymentViewProps> = ({ orderId }) => {
             </div>
             <div style={{ borderTop: '1px dashed var(--og-color-border)', paddingTop: 6, marginTop: 6 }}>
               <span style={{ color: 'var(--og-color-text-secondary)' }}>🏪 Người bán: </span>
-              <strong>{paymentInfo.sellerId ? `Người bán #${paymentInfo.sellerId}` : 'O.G Shop Verified Seller'}</strong>
+              <strong>{paymentInfo.sellerName || 'Người bán trên Old but Gold'}</strong>
             </div>
           </div>
 
@@ -870,6 +870,19 @@ export const PaymentView: React.FC<PaymentViewProps> = ({ orderId }) => {
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, color: '#059669' }}>
                 <span>Giảm giá Voucher:</span>
                 <span style={{ fontWeight: 600 }}>-{formatVnd(paymentInfo.voucherDiscount)}</span>
+              </div>
+            ) : null}
+            {/* Every discount the order carries is listed, so the lines add up to the total below. */}
+            {paymentInfo.shippingDiscount && paymentInfo.shippingDiscount > 0 ? (
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, color: 'var(--og-color-success)' }}>
+                <span>Giảm phí vận chuyển:</span>
+                <span style={{ fontWeight: 600 }}>-{formatVnd(paymentInfo.shippingDiscount)}</span>
+              </div>
+            ) : null}
+            {paymentInfo.pointsDiscount && paymentInfo.pointsDiscount > 0 ? (
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, color: 'var(--og-color-success)' }}>
+                <span>Giảm từ O.G Xu:</span>
+                <span style={{ fontWeight: 600 }}>-{formatVnd(paymentInfo.pointsDiscount)}</span>
               </div>
             ) : null}
 

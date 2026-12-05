@@ -1,5 +1,10 @@
 # Project Status
 
+## Sửa 5 lỗi giao diện nhỏ từ E2E lượt 1 — TASK-0137 / 2026-12-05
+
+- Phiếu thanh toán có dòng "Giảm từ O.G Xu"/"Giảm phí vận chuyển" và tên cửa hàng (API thông tin thanh toán thêm 3 trường); chi tiết đơn hiện nhãn trạng thái tiếng Việt; Seller xác nhận đơn qua hộp thoại trong app; giỏ tính tin LEGACY là 1 món theo trạng thái. Không thêm migration.
+- Kiểm chứng: `mvnw -o clean verify` 1729 run / 0 fail / 545 skip; PostgreSQL UC23 6/6, PR1 12/12, UC36 10/10, UC37 12/12; frontend 413 pass / 5 skip, lint/typecheck/build đạt; UI thật đạt cả 5 điểm. Chưa commit.
+
 ## Mua ngay không còn gửi UC36 cho chính Người mua — TASK-0136 / 2026-12-05
 
 - Lỗi E2E lượt 1: Người mua có món trong giỏ rồi Mua ngay nhận thông báo "đang được giữ cho lượt thanh toán khác" rồi "đã bán hết", món vẫn ở trong giỏ.

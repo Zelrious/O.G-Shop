@@ -153,7 +153,10 @@ public class CartRepository {
                     ci.added_at,
                     COALESCE(p.title, 'Sản phẩm #' || ci.product_id) AS title,
                     COALESCE(p.listed_price, 0) AS listed_price,
-                    COALESCE(p.quantity_available, 0) AS quantity_available,
+                    -- TASK-0137: LEGACY_V14 is one item; its stock is its status (see CartService.sellableQuantity).
+                    CASE WHEN p.workflow_model = 'LEGACY_V14'
+                         THEN CASE WHEN p.status = 'ACTIVE' THEN 1 ELSE 0 END
+                         ELSE COALESCE(p.quantity_available, 0) END AS quantity_available,
                     p.return_allowed,
                     (
                         SELECT COALESCE(NULLIF(pm.thumbnail_url, ''), pm.media_url)

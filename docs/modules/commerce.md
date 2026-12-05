@@ -1,5 +1,10 @@
 # Commerce Module
 
+## Tồn kho tin LEGACY trong giỏ theo trạng thái — TASK-0137 / 2026-12-05
+
+- Giữ hàng/bán LEGACY_V14 chỉ đổi `status`, không đổi `quantity_*`; một số dòng có `quantity_total > 1`. Giỏ (`CartRepository.findCartItemsWithLiveProduct`) và `CartService.sellableQuantity` (thêm giỏ, đổi số lượng, nhập giỏ) tính LEGACY = 1 khi `ACTIVE`, 0 khi khác. UC83 vẫn dùng bộ đếm thật.
+- Frontend `features/orders/orderStatus.ts` là nguồn nhãn trạng thái đơn cho UI; không hiện mã trạng thái thô.
+
 ## Mua ngay gỡ món khỏi giỏ của Người mua trước UC36 — TASK-0136 / 2026-12-05
 
 - `CheckoutService.buyNow` gọi `CartService.deductPurchasedItems(buyerId, {productId: qty}, "BUY_NOW:{orderId}")` **trước** bước giữ hàng (giống `GroupCheckoutService`). Thứ tự bắt buộc: `DefaultCatalogCommerceFacade.reserveProduct` (LEGACY) tự gửi UC36 cho mọi người có món trong giỏ, nên Người mua phải rời danh sách trước khi giữ hàng.

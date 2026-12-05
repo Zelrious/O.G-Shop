@@ -1,5 +1,14 @@
 # Project Backlog
 
+## TASK-0137 — 5 lỗi giao diện nhỏ từ E2E lượt 1 / VERIFIED, chờ commit
+
+- [x] Phiếu thanh toán: dòng xu, giảm ship, tên cửa hàng.
+- [x] Nhãn trạng thái đơn (`orderStatus.ts` + `Badge`) ở chi tiết đơn Người mua/Seller.
+- [x] Seller xác nhận đơn qua `ConfirmDialog` + `Alert` (chi tiết và danh sách).
+- [x] Tin LEGACY trong giỏ = 1 món khi đang bán, 0 khi không.
+- [ ] Commit + PR (chờ owner).
+- [ ] Tách riêng: còn ~20 chỗ `alert`/`confirm` gốc (bàn giao GHN, mô phỏng giao, hoàn tiền, phía Người mua, giỏ, KTV); tiêu đề Seller còn mã "(SL-09)"/"(SL-10)"; test backend nạp `../.env` nên gọi GHN sandbox thật (`Pr1MultiItemCartCheckoutPostgresTest` lệch phí ship nếu có `.env`).
+
 ## TASK-0136 — Mua ngay gỡ món khỏi giỏ, không gửi UC36 cho chính Người mua / VERIFIED, chờ commit
 
 - [x] `CheckoutService.buyNow` gọi `CartService.deductPurchasedItems` trước khi giữ hàng.

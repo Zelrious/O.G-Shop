@@ -476,6 +476,34 @@ class Uc23PersistentCartSyncPostgresTest {
         });
     }
 
+    @Test
+    @DisplayName("TASK-0137: cart shows a LEGACY_V14 listing as 1 item while active and 0 once no longer active, ignoring stale counters")
+    void legacyListingStockFollowsStatusInCart() {
+        long pid = new TransactionTemplate(txManager).execute(status -> {
+            Long cat = jdbc.queryForObject("SELECT min(category_id) FROM og_compat.categories", Long.class);
+            long id = jdbc.queryForObject("""
+                INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, status,
+                                               workflow_model, quantity_total)
+                VALUES (?, ?, 'UC23 Legacy Lamp', 'TASK-0137 fixture', 250000, 'GOOD', 'ACTIVE', 'LEGACY_V14', 10)
+                RETURNING product_id
+                """, Long.class, sellerId, cat);
+            jdbc.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", id, cat);
+            return id;
+        });
+        Long cartId = jdbc.queryForObject("INSERT INTO og_compat.carts(user_id) VALUES (?) RETURNING cart_id", Long.class, buyerA);
+        jdbc.update("INSERT INTO og_compat.cart_items(cart_id, product_id, quantity) VALUES (?, ?, 1)", cartId, pid);
+
+        CartItemResponse active = cartService.getCart(buyerA).items().stream()
+                .filter(i -> i.productId() == pid).findFirst().orElseThrow();
+        assertThat(active.quantityAvailable()).isEqualTo(1);
+
+        // Any non-active status (here hidden by the Seller) leaves nothing to sell, whatever the counters say.
+        jdbc.update("UPDATE og_compat.products SET status = 'HIDDEN' WHERE product_id = ?", pid);
+        CartItemResponse hidden = cartService.getCart(buyerA).items().stream()
+                .filter(i -> i.productId() == pid).findFirst().orElseThrow();
+        assertThat(hidden.quantityAvailable()).isZero();
+    }
+
     private long createPublicUc83Product(long ownerSellerId, String title, BigDecimal price, int qtyAvailable, boolean returnAllowed) {
         ensureSellerApproved(ownerSellerId);
         int qtyTotal = Math.max(1, qtyAvailable);

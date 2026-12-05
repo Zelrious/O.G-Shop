@@ -33,7 +33,13 @@ public class PaymentService {
     public void setOrderNotifications(com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade orderNotifications) {
         this.orderNotifications = orderNotifications;
     }
-    public static final String BANK_NAME = "Ngân hàng Quân Đội (MB Bank)";
+    private com.oldbutgold.shop.modules.identity.application.IdentityCommerceFacade identityCommerceFacade;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setIdentityCommerceFacade(com.oldbutgold.shop.modules.identity.application.IdentityCommerceFacade identityCommerceFacade) {
+        this.identityCommerceFacade = identityCommerceFacade;
+    }
+    public static final String BANK_NAME ="Ngân hàng Quân Đội (MB Bank)";
     public static final String ACCOUNT_NUMBER = "0388654321";
     public static final String ACCOUNT_NAME = "CONG TY CP OLD BUT GOLD";
 
@@ -183,7 +189,13 @@ public class PaymentService {
                 order.getSubtotal(),
                 order.getShippingFee(),
                 order.getVoucherDiscountAmount(),
-                order.getSellerId()
+                order.getSellerId(),
+                order.getShippingDiscountAmount() != null ? order.getShippingDiscountAmount() : BigDecimal.ZERO,
+                // Coins used on goods and on shipping are one "O.G Xu" line for the Buyer.
+                order.getTotalPointsDiscountAmount(),
+                identityCommerceFacade == null ? null : identityCommerceFacade.getUserSummary(order.getSellerId())
+                        .map(com.oldbutgold.shop.modules.identity.application.IdentityCommerceFacade.UserSummary::fullName)
+                        .orElse(null)
         );
     }
 

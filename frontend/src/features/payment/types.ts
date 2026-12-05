@@ -23,6 +23,10 @@ export interface PaymentInfo {
   shippingFee?: number;
   voucherDiscount?: number;
   sellerId?: number;
+  shippingDiscount?: number;
+  /** Coins used on goods and on shipping, in VND. */
+  pointsDiscount?: number;
+  sellerName?: string | null;
 }
 
 export interface ProcessMockPaymentPayload {

@@ -32,7 +32,11 @@ public class PaymentDtos {
             BigDecimal subtotal,
             BigDecimal shippingFee,
             BigDecimal voucherDiscount,
-            Long sellerId
+            Long sellerId,
+            // TASK-0137 (additive): lets the bill add up to totalAmount and name the shop.
+            BigDecimal shippingDiscount,
+            BigDecimal pointsDiscount,
+            String sellerName
     ) {}
 
     public record ProcessMockPaymentRequest(
