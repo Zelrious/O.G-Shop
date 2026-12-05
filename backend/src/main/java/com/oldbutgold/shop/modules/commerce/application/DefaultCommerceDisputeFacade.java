@@ -18,6 +18,13 @@ import java.util.NoSuchElementException;
 @Transactional
 public class DefaultCommerceDisputeFacade implements CommerceDisputeFacade {
 
+    private OrderNotificationFacade orderNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
+
     private final OrderRepository orderRepository;
     private final ShipmentRepository shipmentRepository;
     private final PaymentRepository paymentRepository;
@@ -42,6 +49,7 @@ public class DefaultCommerceDisputeFacade implements CommerceDisputeFacade {
                 .orElseThrow(() -> new NoSuchElementException("Không tìm thấy đơn hàng #" + orderId));
         order.markDisputed(now);
         orderRepository.save(order);
+        if (orderNotifications != null) orderNotifications.statusChanged(orderId, OrderEntity.STATUS_DISPUTED); // K3 UC39
     }
 
     @Override
@@ -55,6 +63,7 @@ public class DefaultCommerceDisputeFacade implements CommerceDisputeFacade {
 
         order.markCompleted(now);
         orderRepository.save(order);
+        if (orderNotifications != null) orderNotifications.statusChanged(orderId, OrderEntity.STATUS_COMPLETED); // K3 UC39
 
         if (payment != null && !PaymentEntity.STATUS_RELEASED.equals(payment.getStatus())) {
             payment.markReleased(now);
@@ -78,6 +87,8 @@ public class DefaultCommerceDisputeFacade implements CommerceDisputeFacade {
             BigDecimal actualRefund = refundAmount != null ? refundAmount : order.getTotalAmount();
             payment.markRefunded(actualRefund, reason, now);
             paymentRepository.save(payment);
+            // K3 UC40: the refund is confirmed here (payment REFUNDED); coins are reported by the UC83 settlement path.
+            if (orderNotifications != null) orderNotifications.refundConfirmed(orderId, "dispute-refund", actualRefund, 0L);
         }
     }
 
@@ -88,5 +99,9 @@ public class DefaultCommerceDisputeFacade implements CommerceDisputeFacade {
                 .orElseThrow(() -> new NoSuchElementException("Không tìm thấy đơn hàng #" + orderId));
         order.markDisputed(now);
         orderRepository.save(order);
+        if (orderNotifications != null) {
+            // K3 UC40: return approved means refund is under review, not refunded yet (BR-UC40-01).
+            orderNotifications.refundUnderReview(orderId, "dispute-return-approved", "Khiếu nại được chấp thuận trả hàng");
+        }
     }
 }

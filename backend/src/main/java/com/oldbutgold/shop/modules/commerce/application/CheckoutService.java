@@ -52,6 +52,12 @@ public class CheckoutService {
     public void setCartAvailabilityNotifications(CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
         this.cartAvailabilityNotifications = cartAvailabilityNotifications;
     }
+    private OrderNotificationFacade orderNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
     @org.springframework.beans.factory.annotation.Value("${app.reward.canonical-policy-code:}")
     private String configuredCanonicalPolicyCode;
     // DEC-10.7A: no default — must be explicitly approved by PO and configured by DevOps
@@ -693,6 +699,11 @@ public class CheckoutService {
                     "SINGLE_CHECKOUT",
                     String.valueOf(savedOrder.getId())
             );
+        }
+
+        // K3 — UC45 (seller: new order) + UC41 (buyer: payment request), same transaction as the order.
+        if (orderNotifications != null) {
+            orderNotifications.orderCreated(savedOrder.getId());
         }
 
         String fullAddress = String.format("%s, %s, %s, %s",

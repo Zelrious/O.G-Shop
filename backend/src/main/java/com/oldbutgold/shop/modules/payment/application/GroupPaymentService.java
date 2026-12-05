@@ -30,6 +30,13 @@ import java.util.*;
 @Transactional
 public class GroupPaymentService {
 
+    private com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade orderNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrderNotifications(com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
+
     private static final Logger log = LoggerFactory.getLogger(GroupPaymentService.class);
 
     private final CheckoutGroupRepository checkoutGroupRepository;
@@ -889,6 +896,7 @@ public class GroupPaymentService {
                 """, confirmation.getConfirmationId(), confirmation.getConfirmationId(), order.getId());
 
             entityManager.refresh(order);
+            if (orderNotifications != null) orderNotifications.orderPaid(order.getId()); // K3 UC42
 
             // 6. Update inventory reservations
             List<OrderItemEntity> items = orderItemRepository.findByOrderId(order.getId());

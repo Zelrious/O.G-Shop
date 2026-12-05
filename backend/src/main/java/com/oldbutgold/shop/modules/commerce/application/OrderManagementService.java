@@ -49,6 +49,13 @@ import java.util.UUID;
 
 @Service
 public class OrderManagementService {
+
+    private OrderNotificationFacade orderNotifications;
+
+    @Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
     private static final Logger log = LoggerFactory.getLogger(OrderManagementService.class);
     public static final String EARLY_COMPLETION_WARNING_VERSION = "v1.0";
 
@@ -247,6 +254,7 @@ public class OrderManagementService {
 
         String cancelReason = reason != null && !reason.isBlank() ? reason.trim() : "Người mua chủ động hủy đơn";
         order.cancel(cancelReason, now);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), OrderEntity.STATUS_CANCELLED, cancelReason); // K3 UC39
         orderRepository.save(order);
 
         // Cancel associated payment record if exists
@@ -290,6 +298,7 @@ public class OrderManagementService {
         }
 
         order.confirmBySeller(now);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         if ("UC83".equals(order.getWorkflowModel()) && jdbcTemplate != null) {
             orderRepository.saveAndFlush(order);
             jdbcTemplate.update("""
@@ -368,6 +377,7 @@ public class OrderManagementService {
 
             if (OrderEntity.STATUS_SELLER_CONFIRMED.equals(order.getStatus())) {
                 order.markShipped(now);
+                if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
                 orderRepository.save(order);
                 log.info("Đơn hàng #{} đã chuyển trạng thái sang SHIPPED với vận đơn {}", orderId, shipmentResponse.trackingNumber());
             } else {
@@ -486,6 +496,7 @@ public class OrderManagementService {
 
         // Bước 5: Cập nhật nguyên tử Order và Payment trong cùng một transaction
         order.markCompleted(now);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.save(order);
 
         payment.markReleased(now);
@@ -871,6 +882,7 @@ public class OrderManagementService {
         }
 
         order.markCompleted(now);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.save(order);
 
         if (entityManager != null) {
@@ -1063,6 +1075,7 @@ public class OrderManagementService {
         }
 
         order.markCompleted(now);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.save(order);
 
         if (entityManager != null) {
@@ -1156,6 +1169,7 @@ public class OrderManagementService {
                 OrderEntity order = lockedOpt.get();
                 if (OrderEntity.STATUS_PAYMENT_PENDING.equals(order.getStatus())) {
                     order.cancel("Hết hạn thời gian thanh toán (1 giờ)", now);
+                    if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), OrderEntity.STATUS_CANCELLED, "Hết hạn thời gian thanh toán (1 giờ)"); // K3 UC39
                     orderRepository.save(order);
 
                     List<OrderItemEntity> items = orderItemRepository.findByOrderId(order.getId());

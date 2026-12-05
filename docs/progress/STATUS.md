@@ -1,5 +1,12 @@
 # Project Status
 
+## Gói K3 — Thông báo đơn hàng UC39/UC40/UC41/UC42/UC45 — TASK-0134 / 2026-12-05
+
+- Thêm `OrderNotificationService` ghi thông báo vào outbox ngay trong giao dịch đổi trạng thái đơn; khóa sự kiện cố định theo (UC, đơn, sự kiện) nên retry/replay không lặp, rollback không gửi.
+- Nối tại các điểm đổi trạng thái: tạo đơn (UC45 cho Seller, UC41 cho Buyer khi còn phải trả), đủ điều kiện thanh toán (UC42), xác nhận/giao/hoàn tất/hủy/khiếu nại/rà soát (UC39), hoàn tiền UC83 đang xem xét và đã xác nhận (UC40, tách tiền và xu), nhắc thanh toán 15 phút trước hạn 1 giờ (UC41, không gia hạn).
+- Đơn 0 đ không nhận yêu cầu thanh toán; hủy đơn không được báo là đã hoàn tiền; Seller được nhắc tiền chưa giải ngân. Không thêm migration.
+- Kiểm chứng local: `mvnw -o test` 1708 run / 0 fail / 531 skip. `K3OrderNotificationsPostgresTest` (10 ca) chạy trên CI PostgreSQL.
+
 ## UC37 — B3.3: thông báo khi thêm giỏ không thành công / 2026-12-05
 
 - Lưu kết quả lệnh thêm giỏ và thông báo trước khi trả lỗi nghiệp vụ, không ghi món thất bại. Ranh giới lệnh dùng Propagation.NEVER để từ chối giao dịch ngoài đang giữ khóa; giao dịch xử lý kết quả không tạm dừng giao dịch khác. Kết quả gắn Buyer + productId + quantity + commandKey; retry không lặp thao tác.

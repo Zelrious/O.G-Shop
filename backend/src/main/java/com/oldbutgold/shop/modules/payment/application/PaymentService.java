@@ -26,6 +26,13 @@ import java.util.UUID;
 
 @Service
 public class PaymentService {
+
+    private com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade orderNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrderNotifications(com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
     public static final String BANK_NAME = "Ngân hàng Quân Đội (MB Bank)";
     public static final String ACCOUNT_NUMBER = "0388654321";
     public static final String ACCOUNT_NAME = "CONG TY CP OLD BUT GOLD";
@@ -228,6 +235,7 @@ public class PaymentService {
 
             paymentRepository.save(payment);
             orderRepository.saveAndFlush(order);
+            if (orderNotifications != null) orderNotifications.orderPaid(order.getId()); // K3 UC42
 
             if ("UC83".equals(order.getWorkflowModel()) && jdbcTemplate != null && order.getGroupId() != null) {
                 jdbcTemplate.update("""
@@ -832,6 +840,7 @@ public class PaymentService {
 
                 order.markPaidHeld(now);
                 orderRepository.save(order);
+                if (orderNotifications != null) orderNotifications.orderPaid(order.getId()); // K3 UC42
 
                 payment.markHeld(vnpTransactionNo, now);
                 paymentRepository.save(payment);
@@ -919,6 +928,7 @@ public class PaymentService {
 
                 order.markUnderReview(now);
                 orderRepository.save(order);
+                if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), OrderEntity.STATUS_UNDER_REVIEW); // K3 UC39
 
                 payment.markUnderReview(vnpTransactionNo, now);
                 paymentRepository.save(payment);
@@ -1097,6 +1107,7 @@ public class PaymentService {
 
             orderRepository.save(order);
             paymentRepository.save(payment);
+            if (orderNotifications != null) orderNotifications.orderPaid(order.getId()); // K3 UC42
 
             PaymentReviewAuditEntity audit = new PaymentReviewAuditEntity(
                     order.getId(),
@@ -1124,6 +1135,11 @@ public class PaymentService {
 
             orderRepository.save(order);
             paymentRepository.save(payment);
+            if (orderNotifications != null) {
+                // K3 UC39 (cancelled) + UC40 (refund pending — not refunded yet, BR-UC40-01)
+                orderNotifications.statusChanged(order.getId(), OrderEntity.STATUS_CANCELLED, order.getCancellationReason());
+                orderNotifications.refundUnderReview(order.getId(), "payment-review", "Thanh toán không được chấp thuận sau rà soát");
+            }
 
             PaymentReviewAuditEntity audit = new PaymentReviewAuditEntity(
                     order.getId(),

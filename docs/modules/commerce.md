@@ -1,5 +1,13 @@
 # Commerce Module
 
+## Gói K3: Thông báo đơn hàng (`UC39`, `UC40`, `UC41`, `UC42`, `UC45`) — TASK-0134 / 2026-12-05
+
+- `OrderNotificationFacade` (commerce/application) là cổng duy nhất để module khác báo sự kiện đơn; `OrderNotificationService` đọc snapshot đơn bằng SQL và ghi `PlatformNotificationFacade.enqueue` trong cùng giao dịch (`REQUIRED`).
+- Khóa sự kiện: `uc45:order:{id}`, `uc41:order:{id}:initial|reminder-15m`, `uc42:order:{id}`, `uc39:order:{id}:{STATUS}`, `uc40:order:{id}:review:{key}|refund:{key}`.
+- Trạng thái và lý do hủy được truyền tường minh vì caller JPA có thể chưa flush. `points_*_discount_amount` là giá trị đ, hiển thị bằng đ.
+- `OrderExpiryScheduler` gọi thêm `remindDuePayments(now)` (UC41, cửa sổ 15 phút, không gia hạn hạn 1 giờ).
+- Payment (`RefundSettlementService`, `RoundDecisionSettlementAdapter`, `PaymentService`, `GroupPaymentService`) gọi facade qua setter tùy chọn.
+
 ## Gói K2: Mở Tiêu Xu Runtime 100% (`UC22` Q1), Thưởng +3.000 Xu Đơn Mua Đầu (`BR-UC22-07`), `CheckoutView` Tiêu Xu & UX Đồng Kiểm (`UC28`) — TASK-0132 / 2026-12-02
 
 - **Mở cấu hình tiêu xu runtime (PO Q1 = 100%, không cần migration Flyway mới)**:
