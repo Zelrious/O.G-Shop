@@ -1,26 +1,26 @@
 # Project Backlog
 
-## TASK-0137 — 5 lỗi giao diện nhỏ từ E2E lượt 1 / VERIFIED, chờ commit
+## TASK-0137 — 5 lỗi giao diện nhỏ từ E2E lượt 1 / PR #51, chờ CI + merge
 
 - [x] Phiếu thanh toán: dòng xu, giảm ship, tên cửa hàng.
 - [x] Nhãn trạng thái đơn (`orderStatus.ts` + `Badge`) ở chi tiết đơn Người mua/Seller.
 - [x] Seller xác nhận đơn qua `ConfirmDialog` + `Alert` (chi tiết và danh sách).
 - [x] Tin LEGACY trong giỏ = 1 món khi đang bán, 0 khi không.
-- [ ] Commit + PR (chờ owner).
+- [x] Commit + PR #51 (chờ CI + owner merge).
 - [ ] Tách riêng: còn ~20 chỗ `alert`/`confirm` gốc (bàn giao GHN, mô phỏng giao, hoàn tiền, phía Người mua, giỏ, KTV); tiêu đề Seller còn mã "(SL-09)"/"(SL-10)"; test backend nạp `../.env` nên gọi GHN sandbox thật (`Pr1MultiItemCartCheckoutPostgresTest` lệch phí ship nếu có `.env`).
 
-## TASK-0136 — Mua ngay gỡ món khỏi giỏ, không gửi UC36 cho chính Người mua / VERIFIED, chờ commit
+## TASK-0136 — Mua ngay gỡ món khỏi giỏ, không gửi UC36 cho chính Người mua / PR #51, chờ CI + merge
 
 - [x] `CheckoutService.buyNow` gọi `CartService.deductPurchasedItems` trước khi giữ hàng.
 - [x] Test unit (thứ tự gỡ giỏ → giữ hàng → UC36) + PostgreSQL (A Mua ngay: A không nhận, B nhận giữ hàng rồi bán hết); test PostgreSQL fail khi tắt bước gỡ giỏ.
 - [x] Full verify backend 1724 run / 0 fail; UI thật đơn #1275: Người mua không nhận UC36, món rời giỏ.
-- [ ] Commit + PR (chờ owner).
+- [x] Commit + PR #51 (chờ CI + owner merge).
 
-## TASK-0135 — Sửa Mua ngay + voucher đơn hàng bị 409 / VERIFIED, chờ commit
+## TASK-0135 — Sửa Mua ngay + voucher đơn hàng bị 409 / PR #51, chờ CI + merge
 
 - [x] `CheckoutService.buyNow`: phân bổ voucher đúng `ck_order_items_prices` cho LEGACY và UC83.
 - [x] Test unit (2) + PostgreSQL (2) + frontend (1); full verify backend/frontend đạt; UI thật tạo đơn #1274.
-- [ ] Commit + PR (chờ owner).
+- [x] Commit + PR #51 (chờ CI + owner merge).
 - [x] Việc tách riêng từ E2E lượt 1: UC36 → TASK-0136; lỗi giao diện → TASK-0137.
 
 ## TASK-0134 — Gói K3: Thông báo đơn hàng (UC39/UC40/UC41/UC42/UC45) / chờ CI + merge
