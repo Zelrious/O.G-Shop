@@ -1,5 +1,11 @@
 # Project Backlog
 
+## TASK-0134 — Gói K3: Thông báo đơn hàng (UC39/UC40/UC41/UC42/UC45) / chờ CI + merge
+
+- [x] `OrderNotificationFacade`/`OrderNotificationService` + hook tại checkout, payment, fulfillment, order management, dispute, UC83 settlement và scheduler nhắc thanh toán.
+- [x] `K3OrderNotificationsPostgresTest` (10 ca, gồm 0 đ, hủy ≠ hoàn tiền, dedupe, rollback).
+- [ ] Ngoài phạm vi: UC41 khi thoát/lỗi QR, mốc GHN `OUT_FOR_DELIVERY`.
+
 ## UC37 — B3.3 / chờ nghiệm thu PR
 
 - Đã triển khai lưu thông báo cho yêu cầu thêm giỏ bị từ chối, replay theo chủ tài khoản/nội dung, lỗi riêng tư và điều hướng tìm hàng.

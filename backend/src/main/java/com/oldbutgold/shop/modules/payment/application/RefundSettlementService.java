@@ -2,6 +2,7 @@ package com.oldbutgold.shop.modules.payment.application;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,6 +49,7 @@ public class RefundSettlementService {
     private final JdbcTemplate jdbcTemplate;
     private final Clock clock;
     private final ObjectMapper objectMapper;
+    private OrderNotificationFacade orderNotifications;
 
     @Autowired
     public RefundSettlementService(JdbcTemplate jdbcTemplate, Clock clock, ObjectMapper objectMapper) {
@@ -62,6 +64,12 @@ public class RefundSettlementService {
 
     public RefundSettlementService(JdbcTemplate jdbcTemplate) {
         this(jdbcTemplate, Clock.systemUTC(), new ObjectMapper());
+    }
+
+    /** K3 (UC39/UC40): optional so existing constructor-based tests keep working. */
+    @Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
     }
 
     /**
@@ -659,7 +667,7 @@ public class RefundSettlementService {
 
         if (pendingOps != null && pendingOps == 0) {
             if ("FULL_GOODS_REFUND".equals(outcome)) {
-                jdbcTemplate.update("""
+                int refunded = jdbcTemplate.update("""
                         UPDATE og_compat.orders
                         SET status = 'REFUNDED',
                             updated_at = ?
@@ -668,8 +676,12 @@ public class RefundSettlementService {
                         nowTs, orderId
                 );
                 log.info("Updated order {} status to REFUNDED after all settlement operations confirmed", orderId);
+                if (refunded > 0 && orderNotifications != null) {
+                    orderNotifications.refundConfirmed(
+                            orderId, "uc83-settlement", confirmedRefundMoney(orderId), confirmedRefundCoins(orderId));
+                }
             } else if ("EXEMPT_GOODS_REFUND".equals(outcome)) {
-                jdbcTemplate.update("""
+                int completed = jdbcTemplate.update("""
                         UPDATE og_compat.orders
                         SET status = 'COMPLETED',
                             updated_at = ?,
@@ -679,8 +691,32 @@ public class RefundSettlementService {
                         nowTs, nowTs, orderId
                 );
                 log.info("Updated order {} status to COMPLETED after all exemption settlement operations confirmed", orderId);
+                if (completed > 0 && orderNotifications != null) {
+                    orderNotifications.statusChanged(orderId, "COMPLETED");
+                }
             }
         }
+    }
+
+    private BigDecimal confirmedRefundMoney(Long orderId) {
+        BigDecimal amount = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(so.amount), 0)
+                FROM og_compat.settlement_operations so
+                JOIN og_compat.case_decisions d ON so.case_decision_id = d.decision_id
+                JOIN og_compat.case_rounds r ON d.round_id = r.round_id
+                JOIN og_compat.cases c ON r.case_id = c.case_id
+                WHERE c.order_id = ? AND so.operation_type = 'REFUND_BUYER' AND so.state = 'CONFIRMED'
+                """, BigDecimal.class, orderId);
+        return amount == null ? BigDecimal.ZERO : amount;
+    }
+
+    private long confirmedRefundCoins(Long orderId) {
+        Long coins = jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(points_delta), 0)
+                FROM og_compat.reward_ledger
+                WHERE order_id = ? AND entry_type = 'CREDIT_REFUND'
+                """, Long.class, orderId);
+        return coins == null ? 0L : Math.max(0L, coins);
     }
 
     /**

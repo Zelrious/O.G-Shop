@@ -1,5 +1,10 @@
 # Platform Module
 
+## Thông báo đơn hàng K3 dùng outbox `ORDER_NOTIFICATION` — TASK-0134 / 2026-12-05
+
+- Không đổi platform: commerce gửi notice qua `Destination.ORDER_DETAIL` (reference `ORDER`, outbox `ORDER_NOTIFICATION`); điều hướng Buyer `/orders/{id}`, Seller `/seller/orders/{id}`.
+- Kiểu notice mới: `ORDER_NEW_FOR_SELLER`, `ORDER_PAYMENT_REQUEST`, `ORDER_PAID`, `ORDER_STATUS_CHANGED`, `ORDER_REFUND`.
+
 ## Gói 1 Đợt 1B: Audit Logs (`UC77`), Broadcasts (`UC57`/`UC58`), Cảnh Báo Admin (`UC52`) & `AdminLayoutShell` — TASK-0130 / 2026-12-02
 
 - **Lịch sử thao tác hệ thống (`UC77`)**: `AdminAuditLogController` / `AdminAuditLogService` / `AdminAuditLogRepository` / `AdminAuditDtos` (`GET /api/v1/admin/audit-logs`, `GET /api/v1/admin/audit-logs/export`), đọc trực tiếp `public.audit_logs` (chỉ đọc), lọc đa chiều (từ khóa, vai trò, loại đối tượng, hành động, khoảng thời gian), che khóa nhạy cảm (`password`, `token`, `secret`, `otp`, `hash`, `cccd`, `bank`, v.v. theo `BR-UC77-03`) và chống CSV Formula Injection.

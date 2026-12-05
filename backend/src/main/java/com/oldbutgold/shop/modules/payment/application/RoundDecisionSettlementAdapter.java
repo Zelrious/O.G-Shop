@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.payment.application;
 
+import com.oldbutgold.shop.modules.commerce.application.OrderNotificationFacade;
 import com.oldbutgold.shop.modules.trustsafety.application.RoundDecisionSettlementPort;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -36,6 +37,7 @@ public class RoundDecisionSettlementAdapter implements RoundDecisionSettlementPo
 
     private final JdbcTemplate jdbcTemplate;
     private final Clock clock;
+    private OrderNotificationFacade orderNotifications;
 
     @Autowired
     public RoundDecisionSettlementAdapter(JdbcTemplate jdbcTemplate, Clock clock) {
@@ -45,6 +47,12 @@ public class RoundDecisionSettlementAdapter implements RoundDecisionSettlementPo
 
     public RoundDecisionSettlementAdapter(JdbcTemplate jdbcTemplate) {
         this(jdbcTemplate, Clock.systemUTC());
+    }
+
+    /** K3 (UC40): optional so existing constructor-based tests keep working. */
+    @Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
     }
 
     @Override
@@ -221,6 +229,12 @@ public class RoundDecisionSettlementAdapter implements RoundDecisionSettlementPo
 
             log.info("Recorded settlement operation {} (type={}, amount={}, cause={}, state=REQUESTED, commandKey={})",
                     opId, operationType, amount, causeType, opCommandKey);
+        }
+
+        // UC40: refund is requested, not refunded yet. Deterministic key per decision => retries never duplicate.
+        if (orderNotifications != null) {
+            orderNotifications.refundUnderReview(orderId, "uc83-decision:" + decisionId,
+                    "Quyết định khiếu nại yêu cầu hoàn tiền cho người mua");
         }
     }
 

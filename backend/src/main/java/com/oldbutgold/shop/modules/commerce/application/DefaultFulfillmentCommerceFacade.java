@@ -19,6 +19,13 @@ import java.util.Optional;
 @Transactional(propagation = Propagation.MANDATORY)
 public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFacade {
 
+    private OrderNotificationFacade orderNotifications;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
+
     private final OrderRepository orderRepository;
     private final AddressRepository addressRepository;
     private final JdbcTemplate jdbcTemplate;
@@ -100,6 +107,7 @@ public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFaca
         OrderEntity order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
         order.markShipped(shippedAt);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.save(order);
     }
 
@@ -108,6 +116,7 @@ public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFaca
         OrderEntity order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
         order.markDelivered(deliveredAt);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.saveAndFlush(order);
         syncUc83DeliveryTimestamps(order, deliveredAt);
     }
@@ -117,6 +126,7 @@ public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFaca
         OrderEntity order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
         order.markDeliveredDirectFromCarrier(deliveredAt);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.saveAndFlush(order);
         syncUc83DeliveryTimestamps(order, deliveredAt);
     }
@@ -141,6 +151,7 @@ public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFaca
         OrderEntity order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy đơn hàng #" + orderId));
         order.markCompleted(completedAt);
+        if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.save(order);
     }
 }

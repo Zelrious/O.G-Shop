@@ -61,6 +61,12 @@ public class GroupCheckoutService {
     public void setCartAvailabilityNotifications(CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
         this.cartAvailabilityNotifications = cartAvailabilityNotifications;
     }
+    private OrderNotificationFacade orderNotifications;
+
+    @Autowired(required = false)
+    public void setOrderNotifications(OrderNotificationFacade orderNotifications) {
+        this.orderNotifications = orderNotifications;
+    }
     private CartService cartService;
 
     @jakarta.persistence.PersistenceContext
@@ -1256,6 +1262,17 @@ public class GroupCheckoutService {
                     rewardPolicyId,
                     now
             );
+        }
+
+        // K3 — UC45/UC41 per created order; 0 đ groups are already funded, so UC42 as well.
+        if (orderNotifications != null) {
+            boolean zeroGroup = expectedTotal.compareTo(BigDecimal.ZERO) == 0;
+            for (OrderEntity created : savedOrders) {
+                orderNotifications.orderCreated(created.getId());
+                if (zeroGroup) {
+                    orderNotifications.orderPaid(created.getId());
+                }
+            }
         }
 
         // DEC-10.4: For expectedTotal > 0, T1 READY only pins rewardPolicyId and snapshots points discounts.
