@@ -159,6 +159,22 @@ class Uc37AddUnavailablePostgresTest {
     }
 
     @Test
+    void repeatedClicksWithFreshCommandKeysInSameStockStateCreateOneNotice() throws Exception {
+        buy(500, key());
+        // Each UI click issues a new commandKey; nothing about the listing changes between clicks.
+        add(b, pid, 1, key(), 409);
+        add(b, pid, 1, key(), 409);
+        add(b, pid, 1, key(), 409);
+        assertThat(notices(b)).isEqualTo(1);
+        assertThat(cart.getCart(b).items()).isEmpty();
+
+        // Repeated clicks on a missing/private listing are deduplicated the same way.
+        add(b, Long.MAX_VALUE, 1, key(), 409);
+        add(b, Long.MAX_VALUE, 1, key(), 409);
+        assertThat(notices(b)).isEqualTo(2);
+    }
+
+    @Test
     void commandsAreBoundToPayloadAndBuyerIncludingSuccessfulAdds() throws Exception {
         String successKey = key();
         add(a, pid, 1, successKey, 200);

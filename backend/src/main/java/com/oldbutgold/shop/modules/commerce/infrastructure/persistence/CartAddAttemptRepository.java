@@ -58,8 +58,24 @@ public class CartAddAttemptRepository {
                 """, Boolean.class, buyerId, productId, reason, episode));
     }
 
-    public void notifyRejected(long buyerId, String key, Long publicProductId, String content, Instant now) {
-        UUID event = UUID.nameUUIDFromBytes(("og-uc37:" + buyerId + ":" + key).getBytes(StandardCharsets.UTF_8));
+    /**
+     * Dedupe key for a rejected add: one notice per (buyer, requested product, reason, stock state).
+     * Repeated clicks (each with a fresh commandKey) while nothing changed reuse the same notice;
+     * any later sale, release, status/visibility change or UC36 episode yields a new state and a new notice.
+     */
+    public String rejectionNoticeKey(long buyerId, long requestedProductId, String reason, long uc36Episode) {
+        String state = jdbc.query("""
+                SELECT p.status || '|' || (p.deleted_at IS NULL) || '|' || COALESCE(p.public_revision_id::text, '-')
+                       || '|' || COALESCE(p.quantity_available, 0)
+                       || '|' || COALESCE((SELECT max(oi.order_item_id) FROM og_compat.order_items oi
+                                           WHERE oi.product_id = p.product_id), 0)
+                FROM og_compat.products p WHERE p.product_id = ?
+                """, (rs, n) -> rs.getString(1), requestedProductId).stream().findFirst().orElse("missing");
+        return buyerId + ":" + requestedProductId + ":" + reason + ":" + uc36Episode + ":" + state;
+    }
+
+    public void notifyRejected(long buyerId, String dedupeKey, Long publicProductId, String content, Instant now) {
+        UUID event = UUID.nameUUIDFromBytes(("og-uc37:" + dedupeKey).getBytes(StandardCharsets.UTF_8));
         String referenceType = publicProductId == null ? null : "PRODUCT";
         String target = publicProductId == null
                 ? encode(Map.of("destination", "MARKETPLACE", "referenceType", "NONE"))

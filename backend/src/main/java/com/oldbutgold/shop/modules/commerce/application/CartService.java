@@ -150,7 +150,9 @@ public class CartService {
                 || (!ProductEntity.STATUS_ACTIVE.equals(product.getStatus()) && !ProductEntity.STATUS_RESERVED.equals(product.getStatus())
                     && !ProductEntity.STATUS_SOLD.equals(product.getStatus())) || product.getPublicRevisionId() == null) {
             var outcome = unavailableResult(productId, deltaQty);
-            addAttempts.notifyRejected(buyerId, cmdKey, null, outcome.rejection().message().replaceFirst("^[A-Z_]+: ", ""), clock.instant());
+            // Same requested id + same listing state => one notice, whatever commandKey the click used.
+            String noticeKey = addAttempts.rejectionNoticeKey(buyerId, productId, "PRODUCT_UNAVAILABLE", 0L);
+            addAttempts.notifyRejected(buyerId, noticeKey, null, outcome.rejection().message().replaceFirst("^[A-Z_]+: ", ""), clock.instant());
             addAttempts.record(buyerId, cmdKey, outcome.rejection());
             return outcome;
         }
@@ -176,12 +178,16 @@ public class CartService {
                 message = "Chỉ còn " + available + " sản phẩm khả dụng; giỏ hiện có " + existingQty + ". Chưa thể thêm số lượng yêu cầu.";
             }
             var rejected = new CartAddAttemptRepository.Result(productId, deltaQty, 409, reason + ": " + message);
+            long episode = availabilityRepository.currentProductEpisode(productId);
             boolean reuseUc36 = existingQty > 0 && classified.isPresent()
-                    && addAttempts.alreadyNotifiedByUc36(buyerId, productId, classified.get().name(), availabilityRepository.currentProductEpisode(productId));
+                    && addAttempts.alreadyNotifiedByUc36(buyerId, productId, classified.get().name(), episode);
             if (!reuseUc36) {
                 String notice = ProductEntity.STATUS_ACTIVE.equals(product.getStatus())
                         ? "Sản phẩm \"" + product.getTitle() + "\": " + message : message;
-                addAttempts.notifyRejected(buyerId, cmdKey, productId, notice, clock.instant());
+                // Dedupe per (buyer, product, reason, cart qty, stock state) instead of per commandKey,
+                // so repeated clicks on a sold-out item do not flood the buyer's notifications.
+                String noticeKey = addAttempts.rejectionNoticeKey(buyerId, productId, reason + ":cart" + existingQty, episode);
+                addAttempts.notifyRejected(buyerId, noticeKey, productId, notice, clock.instant());
             }
             addAttempts.record(buyerId, cmdKey, rejected);
             return new AddOutcome(null, rejected);
