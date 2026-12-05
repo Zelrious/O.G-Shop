@@ -68,6 +68,9 @@ class LegacyCheckoutPersistencePostgresTest {
     @Autowired
     private PlatformTransactionManager transactionManager;
 
+    @Autowired
+    private com.oldbutgold.shop.modules.commerce.infrastructure.persistence.VoucherWalletRepository voucherWalletRepository;
+
     private long queryForId(String sql, Object... args) {
         Long result = jdbcTemplate.queryForObject(sql, Long.class, args);
         assertThat(result).isNotNull();
@@ -327,5 +330,101 @@ class LegacyCheckoutPersistencePostgresTest {
         } finally {
             System.clearProperty("app.reward.canonical-policy-code");
         }
+    }
+
+    /** Admin creates the campaign, a KTV gifts it to the buyer (og_guard_voucher_grant requires a KTV issuer). */
+    private String grantOrderVoucher(long adminId, long buyerId, long amount) {
+        long ktvId = createUser("KTV");
+        String code = "QA" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase();
+        java.time.Instant now = java.time.Instant.now();
+        var save = new com.oldbutgold.shop.modules.commerce.api.VoucherDtos.Save(
+                UUID.randomUUID(), 0L, code, "QA order voucher", "TASK-0135 fixture",
+                "ORDER_DISCOUNT", "FIXED_AMOUNT", java.math.BigDecimal.valueOf(amount), null,
+                java.math.BigDecimal.ZERO, "CHECKOUT", java.util.List.of(), 10,
+                now.minus(java.time.Duration.ofDays(1)), now.plus(java.time.Duration.ofDays(1)), true, false
+        );
+        long campaignId = voucherWalletRepository.save(adminId, null, save);
+        var campaign = voucherWalletRepository.campaign(campaignId, false).orElseThrow();
+        voucherWalletRepository.grant(ktvId, buyerId, campaign, "KTV_GIFT", "TASK-0135 QA",
+                "TASK-0135:" + UUID.randomUUID(), now);
+        return code;
+    }
+
+    private Map<String, Object> savedItem(long orderId) {
+        return jdbcTemplate.queryForMap(
+                "SELECT voucher_allocation, points_allocation, buyer_line_total, agreed_price FROM og_compat.order_items WHERE order_id = ?",
+                orderId
+        );
+    }
+
+    @Test
+    @DisplayName("TASK-0135: Legacy buy-now with an order voucher is persisted (no ck_order_items_prices conflict)")
+    void legacyBuyNowWithOrderVoucherSucceeds() {
+        long adminId = createUser("ADMIN");
+        long buyerId = createUser("BUYER");
+        long sellerId = createUser("SELLER");
+        long productId = createProduct(sellerId);
+        long buyerAddressId = createAddress(buyerId, "Buyer QA", "0900000001");
+        createAddress(sellerId, "Seller QA", "0900000002");
+        String code = grantOrderVoucher(adminId, buyerId, 20000);
+
+        var response = checkoutService.buyNow(buyerId,
+                new BuyNowRequest(productId, buyerAddressId, null, code, "LEGACY-VOUCHER-" + UUID.randomUUID()));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(response.voucherDiscount()).isEqualByComparingTo("20000");
+        OrderEntity order = orderRepository.findById(response.orderId()).orElseThrow();
+        assertThat(order.getWorkflowModel()).isEqualTo("LEGACY_V14");
+        assertThat(order.getVoucherDiscountAmount()).isEqualByComparingTo("20000");
+        assertThat(order.getTotalAmount()).isEqualByComparingTo(
+                order.getSubtotal().add(order.getShippingFee()).subtract(new java.math.BigDecimal("20000")));
+
+        Map<String, Object> item = savedItem(response.orderId());
+        assertThat((java.math.BigDecimal) item.get("voucher_allocation")).isEqualByComparingTo("0");
+        assertThat((java.math.BigDecimal) item.get("buyer_line_total")).isEqualByComparingTo("100000");
+    }
+
+    @Test
+    @DisplayName("TASK-0135: Legacy buy-now with an order voucher and coins applies voucher first, then coins")
+    void legacyBuyNowWithOrderVoucherAndCoinsSucceeds() {
+        long adminId = createUser("ADMIN");
+        Long policyId = jdbcTemplate.queryForObject("SELECT public.og_provision_canonical_reward_policy(?)", Long.class, adminId);
+        long buyerId = createUser("BUYER");
+        long sellerId = createUser("SELLER");
+        long productId = createProduct(sellerId);
+        long buyerAddressId = createAddress(buyerId, "Buyer QA", "0900000001");
+        createAddress(sellerId, "Seller QA", "0900000002");
+        String code = grantOrderVoucher(adminId, buyerId, 20000);
+        jdbcTemplate.update("INSERT INTO og_compat.reward_accounts(user_id) VALUES(?)", buyerId);
+        jdbcTemplate.update(
+                "INSERT INTO og_compat.reward_ledger(entry_id, user_id, policy_id, entry_type, points_delta, actor_id, reason, command_key, created_at) " +
+                "VALUES (?, ?, ?, 'CORRECTION', 50000, ?, 'Initial QA grant', ?, CURRENT_TIMESTAMP)",
+                UUID.randomUUID(), buyerId, policyId, adminId, "GRANT-" + UUID.randomUUID()
+        );
+
+        System.setProperty("app.reward.canonical-policy-code", "REWARD_CHECKOUT_STANDARD");
+        checkoutService.setMaxRedemptionPercentage("100");
+        CheckoutDtos.OrderCreatedResponse response;
+        try (var poApprovalScope = SimulatedPoApprovalTestFixture.openScope(checkoutService)) {
+            // 100.000 goods - 20.000 voucher = 80.000 redeemable; the buyer spends the whole 50.000 balance.
+            response = checkoutService.buyNow(buyerId, new BuyNowRequest(
+                    productId, buyerAddressId, null, code, null, 50000L, "LEGACY-VOUCHER-COIN-" + UUID.randomUUID()));
+        } finally {
+            System.clearProperty("app.reward.canonical-policy-code");
+            checkoutService.setMaxRedemptionPercentage(null);
+        }
+        entityManager.flush();
+        entityManager.clear();
+
+        OrderEntity order = orderRepository.findById(response.orderId()).orElseThrow();
+        assertThat(order.getVoucherDiscountAmount()).isEqualByComparingTo("20000");
+        assertThat(order.getPointsDiscountAmount()).isEqualByComparingTo("50000");
+        assertThat(order.getTotalAmount()).isEqualByComparingTo(
+                order.getShippingFee().add(new java.math.BigDecimal("30000"))); // 100.000 - 20.000 - 50.000 + ship
+
+        Map<String, Object> item = savedItem(response.orderId());
+        assertThat((java.math.BigDecimal) item.get("voucher_allocation")).isEqualByComparingTo("0");
+        assertThat((java.math.BigDecimal) item.get("points_allocation")).isEqualByComparingTo("50000");
     }
 }

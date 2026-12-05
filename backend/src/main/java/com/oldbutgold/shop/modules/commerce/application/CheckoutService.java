@@ -578,7 +578,10 @@ public class CheckoutService {
         }
         OrderEntity savedOrder = orderRepository.save(order);
 
-        // 7. Save OrderItem with PO-DEC-04B item allocation
+        // 7. Save OrderItem with PO-DEC-04B item allocation.
+        // ck_order_items_prices (V22): UC83 lines carry the voucher in buyer_line_total
+        // (agreed - voucher - points); LEGACY_V14 lines must keep voucher_allocation = 0
+        // because the order-level voucher_discount_amount already holds the discount.
         OrderItemEntity orderItem = isUc83Product
                 ? new OrderItemEntity(
                         savedOrder.getId(),
@@ -589,7 +592,7 @@ public class CheckoutService {
                         subtotal,
                         buyerFee,
                         sellerFee,
-                        subtotal.add(buyerFee).subtract(coinDiscount),
+                        subtotal.add(buyerFee).subtract(voucherDiscount).subtract(coinDiscount),
                         sellerProceeds,
                         null,
                         request.offerId(),
@@ -614,7 +617,7 @@ public class CheckoutService {
                         agreement == null ? feePolicy.getId() : agreement.feePolicyId(),
                         request.offerId(),
                         agreement == null ? "LIST_PRICE" : "OFFER",
-                        voucherDiscount,
+                        BigDecimal.ZERO,
                         coinDiscount
                 );
         orderItemRepository.saveAndFlush(orderItem);

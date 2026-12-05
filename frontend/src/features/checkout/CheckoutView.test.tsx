@@ -165,6 +165,40 @@ describe('CheckoutView Component - ADDR-03 GHN Blocking & Cascading Select', () 
   });
 });
 
+describe('CheckoutView Component - lỗi đặt hàng hiển thị cạnh nút xác nhận (TASK-0135)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('Hiển thị lỗi máy chủ ngay dưới nút xác nhận và xóa lỗi khi đặt lại thành công', async () => {
+    vi.spyOn(checkoutApi, 'getCheckoutPreview').mockResolvedValue(createMockPreview(mockValidGhnAddress));
+    const conflict = Object.assign(new Error('Dữ liệu xung đột với trạng thái hiện tại.'), { code: 'DATA_CONFLICT', status: 409 });
+    const buyNowSpy = vi.spyOn(checkoutApi, 'buyNow')
+      .mockRejectedValueOnce(conflict)
+      .mockImplementationOnce(() => new Promise(() => {}));
+
+    render(
+      <AuthContext.Provider value={mockVerifiedAuth}>
+        <BrowserRouter>
+          <CheckoutView productId={1} />
+        </BrowserRouter>
+      </AuthContext.Provider>
+    );
+
+    const confirmButton = await screen.findByRole('button', { name: /Xác nhận Mua ngay/i });
+    fireEvent.click(confirmButton);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Dữ liệu xung đột với trạng thái hiện tại.');
+    // The alert sits in the same block as the confirm button, not in the page header.
+    expect(confirmButton.parentElement).toContainElement(alert);
+
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(buyNowSpy).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText('Dữ liệu xung đột với trạng thái hiện tại.')).not.toBeInTheDocument();
+  });
+});
+
 describe('CheckoutView Component - UC08 Quick Face Auth for High Value Checkout', () => {
   beforeEach(() => {
     vi.clearAllMocks();

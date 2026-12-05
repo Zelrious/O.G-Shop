@@ -35,6 +35,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
   const [highValueQuickAuthResultId, setHighValueQuickAuthResultId] = useState<string | null>(null);
   const [preview, setPreview] = useState<CheckoutPreview | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  // Order placement failures are shown next to the confirm button, where the Buyer is looking.
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isConflict, setIsConflict] = useState(false);
 
   // Pricing Mode: 'LISTED' or 'OFFER'
@@ -328,6 +330,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
     try {
       setSubmitting(true);
       setErrorMsg(null);
+      setSubmitError(null);
 
       const finalOfferId = pricingMode === 'OFFER' ? (offerId ?? activeOfferId ?? preview?.eligibleOfferId ?? undefined) : undefined;
       const targetAddressId = !isAddingNewAddress ? selectedAddressId! : undefined;
@@ -369,7 +372,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
         setIsConflict(true);
         setErrorMsg('Rất tiếc! Món đồ này vừa được người mua khác giữ chỗ thanh toán.');
       } else {
-        setErrorMsg(error.message || 'Đặt hàng không thành công. Vui lòng thử lại.');
+        setSubmitError(error.message || 'Đặt hàng không thành công. Vui lòng thử lại.');
       }
     } finally {
       setSubmitting(false);
@@ -378,14 +381,15 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
 
   const handleConfirmOrder = async () => {
     if (!preview) return;
+    setSubmitError(null);
 
     if (preview.requiresBuyerEkyc && !isUserVerified) {
-      setErrorMsg('Món đồ này yêu cầu người mua phải hoàn tất định danh eKYC trước khi đặt hàng.');
+      setSubmitError('Món đồ này yêu cầu người mua phải hoàn tất định danh eKYC trước khi đặt hàng.');
       return;
     }
 
     if (!isAddingNewAddress && !selectedAddressId) {
-      setErrorMsg('Vui lòng chọn hoặc thêm địa chỉ nhận hàng.');
+      setSubmitError('Vui lòng chọn hoặc thêm địa chỉ nhận hàng.');
       return;
     }
 
@@ -398,21 +402,21 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
         !newAddress.district.trim() ||
         !newAddress.ward.trim()
       ) {
-        setErrorMsg('Vui lòng điền đầy đủ họ tên, số điện thoại và địa chỉ nhận hàng.');
+        setSubmitError('Vui lòng điền đầy đủ họ tên, số điện thoại và địa chỉ nhận hàng.');
         return;
       }
 
       if (!newAddress.ghnDistrictId || !newAddress.ghnWardCode) {
-        setErrorMsg('Vui lòng chọn đầy đủ Tỉnh/Thành, Quận/Huyện, Phường/Xã theo chuẩn GHN.');
+        setSubmitError('Vui lòng chọn đầy đủ Tỉnh/Thành, Quận/Huyện, Phường/Xã theo chuẩn GHN.');
         return;
       }
     } else {
       if (!selectedAddress) {
-        setErrorMsg('Vui lòng chọn hoặc thêm địa chỉ nhận hàng.');
+        setSubmitError('Vui lòng chọn hoặc thêm địa chỉ nhận hàng.');
         return;
       }
       if (!isSelectedAddressGhnValid) {
-        setErrorMsg('Địa chỉ đang chọn chưa chuẩn hóa theo mã bưu chính GHN. Vui lòng thêm địa chỉ mới hoặc cập nhật tại Sổ địa chỉ.');
+        setSubmitError('Địa chỉ đang chọn chưa chuẩn hóa theo mã bưu chính GHN. Vui lòng thêm địa chỉ mới hoặc cập nhật tại Sổ địa chỉ.');
         return;
       }
     }
@@ -1434,6 +1438,23 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
                 ? '⚠️ Cần chọn địa chỉ chuẩn hóa GHN'
                 : '⚡ Xác nhận Mua ngay & Giữ hàng'}
             </button>
+            {submitError && (
+              <p
+                role="alert"
+                style={{
+                  color: 'var(--og-color-danger)',
+                  background: 'var(--og-color-danger-bg)',
+                  border: '1px solid var(--og-color-danger-border)',
+                  borderRadius: 8,
+                  fontSize: 13,
+                  lineHeight: 1.45,
+                  padding: '10px 12px',
+                  margin: '10px 0 0',
+                }}
+              >
+                {submitError}
+              </p>
+            )}
             {!isCheckoutAddressValid && (
               <p style={{ color: '#b91c1c', fontSize: 12, textAlign: 'center', margin: '8px 0 0', lineHeight: 1.4 }}>
                 Địa chỉ nhận hàng chưa chuẩn hóa GHN. Vui lòng chọn địa chỉ hợp lệ hoặc thêm địa chỉ mới để tiếp tục.

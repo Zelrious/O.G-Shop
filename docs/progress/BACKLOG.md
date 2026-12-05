@@ -1,5 +1,12 @@
 # Project Backlog
 
+## TASK-0135 — Sửa Mua ngay + voucher đơn hàng bị 409 / VERIFIED, chờ commit
+
+- [x] `CheckoutService.buyNow`: phân bổ voucher đúng `ck_order_items_prices` cho LEGACY và UC83.
+- [x] Test unit (2) + PostgreSQL (2) + frontend (1); full verify backend/frontend đạt; UI thật tạo đơn #1274.
+- [ ] Commit + PR (chờ owner).
+- [x] Việc tách riêng từ E2E lượt 1: UC36 → TASK-0136; lỗi giao diện → TASK-0137.
+
 ## TASK-0134 — Gói K3: Thông báo đơn hàng (UC39/UC40/UC41/UC42/UC45) / chờ CI + merge
 
 - [x] `OrderNotificationFacade`/`OrderNotificationService` + hook tại checkout, payment, fulfillment, order management, dispute, UC83 settlement và scheduler nhắc thanh toán.

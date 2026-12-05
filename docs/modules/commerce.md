@@ -1,5 +1,10 @@
 # Commerce Module
 
+## Sửa Mua ngay + voucher đơn hàng (409 `ck_order_items_prices`) — TASK-0135 / 2026-12-05
+
+- `CheckoutService.buyNow` phải tuân `ck_order_items_prices` (V22): dòng `LEGACY_V14` luôn `voucher_allocation = 0` (voucher chỉ nằm ở `orders.voucher_discount_amount`); dòng `UC83` có `buyer_line_total = agreed*qty − voucher_allocation − points_allocation` (khớp `GroupCheckoutService`).
+- `CheckoutView` hiển thị lỗi đặt hàng ngay dưới nút xác nhận (`role="alert"`).
+
 ## Gói K3: Thông báo đơn hàng (`UC39`, `UC40`, `UC41`, `UC42`, `UC45`) — TASK-0134 / 2026-12-05
 
 - `OrderNotificationFacade` (commerce/application) là cổng duy nhất để module khác báo sự kiện đơn; `OrderNotificationService` đọc snapshot đơn bằng SQL và ghi `PlatformNotificationFacade.enqueue` trong cùng giao dịch (`REQUIRED`).
