@@ -170,6 +170,30 @@ class PaymentServiceTest {
         assertThat(response.remainingSeconds()).isEqualTo(3600);
         assertThat(response.recipientName()).isEqualTo("Nguyễn Văn A");
         assertThat(response.fullAddress()).contains("123 Lê Lợi");
+        // No identity facade wired: no shop name, the UI falls back to a generic label.
+        assertThat(response.sellerName()).isNull();
+        assertThat(response.pointsDiscount()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    @DisplayName("TASK-0137: getPaymentInfo returns coin and shipping discounts plus the shop name so the bill adds up")
+    void getPaymentInfo_returnsCoinDiscountAndShopName() {
+        var identity = mock(com.oldbutgold.shop.modules.identity.application.IdentityCommerceFacade.class);
+        paymentService.setIdentityCommerceFacade(identity);
+        when(identity.getUserSummary(200L)).thenReturn(Optional.of(
+                new com.oldbutgold.shop.modules.identity.application.IdentityCommerceFacade.UserSummary(
+                        200L, "Cửa hàng Đồ Xưa", "shop@example.test", "0900000000")));
+        order.setPointsDiscountAmount(new BigDecimal("40000"));
+        order.setPointsShippingDiscountAmount(new BigDecimal("10000"));
+        when(orderRepository.findById(1L)).thenReturn(Optional.of(order));
+        when(paymentRepository.findByOrderId(1L)).thenReturn(Optional.empty());
+        when(orderItemRepository.findByOrderId(1L)).thenReturn(List.of());
+
+        PaymentInfoResponse response = paymentService.getPaymentInfo(100L, 1L);
+
+        assertThat(response.pointsDiscount()).isEqualByComparingTo("50000"); // goods + shipping coins
+        assertThat(response.shippingDiscount()).isEqualByComparingTo("0");
+        assertThat(response.sellerName()).isEqualTo("Cửa hàng Đồ Xưa");
     }
 
     @Test

@@ -1,5 +1,11 @@
 # Payment Module
 
+## Phiếu thanh toán đủ dòng giảm giá và tên cửa hàng — TASK-0137 / 2026-12-05
+
+- `PaymentDtos.PaymentInfoResponse` thêm (chỉ thêm, tương thích ngược) `shippingDiscount`, `pointsDiscount` (= `points_discount_amount + points_shipping_discount_amount`), `sellerName`.
+- `PaymentService.getPaymentInfo` lấy tên cửa hàng qua `IdentityCommerceFacade.getUserSummary` (setter tùy chọn; không có facade → `null`, UI hiện chữ chung).
+- Công thức phiếu khớp tổng: tiền hàng + phí ship + phí Người mua − voucher − giảm ship − xu = `total_amount`.
+
 ## Khắc phục review PR #24: Đồng bộ hạch toán V58 & T2 xu trong `PaymentService.recordUc83MockPaymentProof` — 2026-11-27
 
 - `PaymentService.recordUc83MockPaymentProof`: tính `SHIPPING_CASH = shippingFee - shippingDiscountAmount - pointsShippingDiscountAmount` và `PLATFORM_SHIPPING_SUBSIDY = shippingDiscountAmount + pointsShippingDiscountAmount` theo chuẩn `V58`; sửa `allocation_id = NULL` cho hai bút toán `PLATFORM_GOODS_SUBSIDY` và `PLATFORM_SHIPPING_SUBSIDY`; ghi đầy đủ T2 `DEBIT_CHECKOUT` vào `reward_ledger` và `discount_allocations` (`GOODS` + `SHIPPING`) khi nhóm đơn mock payment có sử dụng xu.

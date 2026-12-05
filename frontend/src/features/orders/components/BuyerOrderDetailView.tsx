@@ -13,6 +13,8 @@ import { Uc83BuyerOrderPanel } from '../../disputes/Uc83BuyerOrderPanel';
 import { disputeApi } from '../../disputes/disputeApi';
 import { reviewApi } from '../../disputes/reviewApi';
 import { buildOrderTimelineSteps } from '../orderTimeline';
+import { Badge } from '../../../shared/components/Badge/Badge';
+import { orderStatusLabel, orderStatusVariant } from '../orderStatus';
 import type { DisputeDetail, OrderReviewsResponse } from '../../disputes/types';
 
 interface BuyerOrderDetailViewProps {
@@ -175,16 +177,8 @@ export const BuyerOrderDetailView: React.FC<BuyerOrderDetailViewProps> = ({ orde
           </div>
 
           <div style={{ textAlign: 'right' }}>
-            <span style={{
-              background: order.status === 'PAID_HELD' ? '#e0e7ff' : order.status === 'CANCELLED' ? '#fee2e2' : '#fef3c7',
-              color: order.status === 'PAID_HELD' ? '#3730a3' : order.status === 'CANCELLED' ? '#b91c1c' : '#b45309',
-              padding: '6px 14px',
-              borderRadius: 16,
-              fontWeight: 700,
-              fontSize: '0.88rem',
-            }}>
-              {order.status}
-            </span>
+            <Badge variant={orderStatusVariant(order.status)}>{orderStatusLabel(order.status)}</Badge>
+
           </div>
         </div>
 

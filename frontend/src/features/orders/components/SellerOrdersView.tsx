@@ -3,6 +3,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ordersApi } from '../ordersApi';
 import { OrderSummary } from '../types';
+import { Alert } from '../../../shared/components/Alert/Alert';
+import { ConfirmDialog } from '../../../shared/components/Dialog/ConfirmDialog';
 
 export const SellerOrdersView: React.FC = () => {
   const navigate = useNavigate();
@@ -15,6 +17,8 @@ export const SellerOrdersView: React.FC = () => {
   const [hasLoaded, setHasLoaded] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<number | null>(null);
+  const [pendingConfirmId, setPendingConfirmId] = useState<number | null>(null);
+  const [confirmNotice, setConfirmNotice] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
   const [reloadVersion, setReloadVersion] = useState(0);
   const reqSeqRef = useRef<number>(0);
 
@@ -73,21 +77,20 @@ export const SellerOrdersView: React.FC = () => {
     setPage(0);
   };
 
+  // Confirming an order is asked in the shared dialog and answered on the page, not with browser pop-ups.
   const handleConfirmOrder = async (orderId: number) => {
-    if (!window.confirm(`Xác nhận tiếp nhận và chuẩn bị đơn hàng #${orderId}? Sản phẩm sẽ được đánh dấu là ĐÃ BÁN.`)) {
-      return;
-    }
-
     setConfirmingId(orderId);
+    setConfirmNotice(null);
     try {
       const res = await ordersApi.confirmSellerOrder(orderId);
-      alert(res.message || 'Đã xác nhận đơn hàng thành công.');
+      setConfirmNotice({ type: 'success', text: res.message || `Đã xác nhận đơn hàng #${orderId}.` });
       setReloadVersion(version => version + 1);
     } catch (err: unknown) {
       const error = err as Error;
-      alert(error.message || 'Không thể xác nhận đơn hàng.');
+      setConfirmNotice({ type: 'danger', text: error.message || 'Không thể xác nhận đơn hàng.' });
     } finally {
       setConfirmingId(null);
+      setPendingConfirmId(null);
     }
   };
 
@@ -170,6 +173,21 @@ export const SellerOrdersView: React.FC = () => {
           Xem các đơn hàng đã được giữ tiền qua Escrow, xác nhận chuẩn bị đơn và in vận đơn giao hàng.
         </p>
       </div>
+
+      <ConfirmDialog
+        isOpen={pendingConfirmId !== null}
+        title={`Xác nhận đơn hàng #${pendingConfirmId ?? ''}?`}
+        message="Bạn tiếp nhận và chuẩn bị giao đơn này. Sản phẩm sẽ chuyển sang trạng thái đã bán."
+        confirmText="Xác nhận đơn hàng"
+        cancelText="Để sau"
+        isLoading={confirmingId !== null}
+        onConfirm={() => { if (pendingConfirmId !== null) void handleConfirmOrder(pendingConfirmId); }}
+        onCancel={() => setPendingConfirmId(null)}
+      />
+
+      {confirmNotice && (
+        <Alert type={confirmNotice.type} style={{ marginBottom: 16 }}>{confirmNotice.text}</Alert>
+      )}
 
       {/* Tabs */}
       <div className="og-seller-tabs-bar" aria-label="Bộ lọc trạng thái đơn bán">
@@ -343,7 +361,7 @@ export const SellerOrdersView: React.FC = () => {
                     className="og-button og-button--primary"
                     style={{ padding: '8px 18px', fontSize: '0.88rem', fontWeight: 700 }}
                     disabled={confirmingId === order.orderId}
-                    onClick={() => handleConfirmOrder(order.orderId)}
+                    onClick={() => setPendingConfirmId(order.orderId)}
                   >
                     {confirmingId === order.orderId ? 'Đang xác nhận...' : ' Xác nhận đơn hàng'}
                   </button>

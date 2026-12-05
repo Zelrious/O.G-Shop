@@ -162,7 +162,7 @@ public class CartService {
         if (targetQty > MAX_ITEM_QUANTITY) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng sản phẩm trong giỏ vượt giới hạn cho phép.");
         }
-        int available = product.getQuantityAvailable();
+        int available = sellableQuantity(product);
         if (available <= 0 || targetQty > available || !ProductEntity.STATUS_ACTIVE.equals(product.getStatus())) {
             String reason = available > 0 ? "INSUFFICIENT_STOCK" : "OUT_OF_STOCK";
             var availability = availabilityRepository.findProductAvailability(productId).orElseThrow();
@@ -211,6 +211,18 @@ public class CartService {
         return new AddOutcome(buildCartResponse(cart, false), null);
     }
 
+    /**
+     * TASK-0137: LEGACY_V14 listings are a single item whose reserve/sale only changes status,
+     * never the quantity counters (some rows carry quantity_total > 1), so their stock comes from status.
+     * Keep in sync with CartRepository.findCartItemsWithLiveProduct.
+     */
+    static int sellableQuantity(ProductEntity product) {
+        if ("LEGACY_V14".equals(product.getWorkflowModel())) {
+            return ProductEntity.STATUS_ACTIVE.equals(product.getStatus()) ? 1 : 0;
+        }
+        Integer available = product.getQuantityAvailable();
+        return available != null ? available : 0;
+    }
     private AddOutcome unavailableResult(long productId, int quantity) {
         return new AddOutcome(null, new CartAddAttemptRepository.Result(productId, quantity, 409,
                 "PRODUCT_UNAVAILABLE: Không tìm thấy tin đang mở bán. Tin có thể chưa mở bán, đã bị ẩn hoặc không còn công khai. Vui lòng tìm mặt hàng khác."));
@@ -257,7 +269,7 @@ public class CartService {
         }
 
         ProductEntity product = requireBuyableProduct(buyerId, productId);
-        int available = product.getQuantityAvailable();
+        int available = sellableQuantity(product);
         if (available <= 0) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "OUT_OF_STOCK: Sản phẩm \"" + product.getTitle() + "\" đã hết hàng.");
         }
@@ -411,7 +423,7 @@ public class CartService {
                 outcomes.add(new ImportItemOutcome(productId, requestedQty, 0, "REJECTED", "SELLER_BLOCKED", "Không thể mua sản phẩm do có quan hệ chặn giữa hai tài khoản."));
                 continue;
             }
-            int available = product.getQuantityAvailable();
+            int available = sellableQuantity(product);
             if (available <= 0) {
                 rejectedCount++;
                 outcomes.add(new ImportItemOutcome(productId, requestedQty, 0, "REJECTED", "OUT_OF_STOCK", "Sản phẩm đã hết hàng."));
@@ -478,7 +490,7 @@ public class CartService {
     }
 
     /**
-     * Called inside GroupCheckoutService's transaction after orders are successfully created.
+     * Called inside the GroupCheckoutService / CheckoutService.buyNow transaction after orders are successfully created.
      * Deducts only the purchased quantities (removing items whose remaining quantity <= 0)
      * while preserving any other items or extra quantity added concurrently from another device.
      */

@@ -12,6 +12,10 @@ import { OrderReviewModal } from '../../disputes/OrderReviewModal';
 import { disputeApi } from '../../disputes/disputeApi';
 import { reviewApi } from '../../disputes/reviewApi';
 import { buildOrderTimelineSteps } from '../orderTimeline';
+import { Badge } from '../../../shared/components/Badge/Badge';
+import { orderStatusLabel, orderStatusVariant } from '../orderStatus';
+import { Alert } from '../../../shared/components/Alert/Alert';
+import { ConfirmDialog } from '../../../shared/components/Dialog/ConfirmDialog';
 import type { DisputeDetail, OrderReviewsResponse } from '../../disputes/types';
 
 interface SellerOrderDetailViewProps {
@@ -24,6 +28,8 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [confirmNotice, setConfirmNotice] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
   const [shipping, setShipping] = useState(false);
   const [delivering, setDelivering] = useState(false);
   const [printing, setPrinting] = useState(false);
@@ -99,21 +105,20 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
     }
   }, [location.hash, loading, order, reviews]);
 
+  // Confirming an order is asked in the shared dialog and answered on the page, not with browser pop-ups.
   const handleConfirmOrder = async () => {
-    if (!window.confirm(`Xác nhận tiếp nhận và chuẩn bị đơn hàng #${orderId}? Sản phẩm sẽ được chuyển sang trạng thái ĐÃ BÁN.`)) {
-      return;
-    }
-
     setConfirming(true);
+    setConfirmNotice(null);
     try {
       const res = await ordersApi.confirmSellerOrder(orderId);
-      alert(res.message || 'Đã xác nhận đơn hàng thành công.');
+      setConfirmNotice({ type: 'success', text: res.message || 'Đã xác nhận đơn hàng thành công.' });
       loadOrder();
     } catch (err: unknown) {
       const error = err as Error;
-      alert(error.message || 'Không thể xác nhận đơn hàng.');
+      setConfirmNotice({ type: 'danger', text: error.message || 'Không thể xác nhận đơn hàng.' });
     } finally {
       setConfirming(false);
+      setShowConfirmDialog(false);
     }
   };
 
@@ -245,6 +250,21 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
         </div>
       </div>
 
+      <ConfirmDialog
+        isOpen={showConfirmDialog}
+        title={`Xác nhận đơn hàng #${orderId}?`}
+        message="Bạn tiếp nhận và chuẩn bị giao đơn này. Sản phẩm sẽ chuyển sang trạng thái đã bán."
+        confirmText="Xác nhận đơn hàng"
+        cancelText="Để sau"
+        isLoading={confirming}
+        onConfirm={handleConfirmOrder}
+        onCancel={() => setShowConfirmDialog(false)}
+      />
+
+      {confirmNotice && (
+        <Alert type={confirmNotice.type} style={{ marginBottom: 16 }}>{confirmNotice.text}</Alert>
+      )}
+
       {/* Header status */}
       <div style={{
         background: 'var(--og-color-surface)',
@@ -264,16 +284,8 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
           </div>
 
           <div style={{ textAlign: 'right' }}>
-            <span style={{
-              background: order.status === 'PAID_HELD' ? '#dcfce7' : order.status === 'SELLER_CONFIRMED' ? '#f3e8ff' : '#fef3c7',
-              color: order.status === 'PAID_HELD' ? '#15803d' : order.status === 'SELLER_CONFIRMED' ? '#6b21a8' : '#b45309',
-              padding: '6px 14px',
-              borderRadius: 16,
-              fontWeight: 700,
-              fontSize: '0.88rem',
-            }}>
-              {order.status}
-            </span>
+            <Badge variant={orderStatusVariant(order.status)}>{orderStatusLabel(order.status)}</Badge>
+
           </div>
         </div>
         {order.status !== 'CANCELLED' && (
@@ -509,7 +521,7 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
                   className="og-button og-button--primary"
                   style={{ width: '100%', padding: '12px 16px', fontWeight: 700, fontSize: '0.95rem' }}
                   disabled={confirming}
-                  onClick={handleConfirmOrder}
+                  onClick={() => setShowConfirmDialog(true)}
                 >
                   {confirming ? 'Đang xác nhận...' : 'Xác nhận Đơn hàng'}
                 </button>

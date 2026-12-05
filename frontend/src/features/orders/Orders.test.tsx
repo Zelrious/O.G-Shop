@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { BuyerOrdersView } from './components/BuyerOrdersView';
@@ -278,9 +278,9 @@ describe('SellerOrdersView Component', () => {
     });
   });
 
-  it('confirms order and reloads current page', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    vi.spyOn(window, 'alert').mockImplementation(() => {});
+  it('confirms order through the in-app dialog, shows the result on the page and reloads (TASK-0137)', async () => {
+    const nativeConfirm = vi.spyOn(window, 'confirm');
+    const nativeAlert = vi.spyOn(window, 'alert').mockImplementation(() => {});
 
     vi.mocked(ordersApi.getSellerOrders).mockResolvedValue({
       content: [mockOrder1],
@@ -308,11 +308,37 @@ describe('SellerOrdersView Component', () => {
     const confirmBtn = screen.getByRole('button', { name: /Xác nhận đơn hàng/i });
     fireEvent.click(confirmBtn);
 
+    // Nothing is sent until the Seller confirms inside the dialog.
+    const dialog = await screen.findByRole('dialog');
+    expect(ordersApi.confirmSellerOrder).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận đơn hàng' }));
+
     await waitFor(() => {
       expect(ordersApi.confirmSellerOrder).toHaveBeenCalledWith(201);
       // Reloaded
       expect(ordersApi.getSellerOrders).toHaveBeenCalledTimes(2);
     });
+    expect(await screen.findByText('Xác nhận đơn thành công')).toBeInTheDocument();
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    expect(nativeAlert).not.toHaveBeenCalled();
+  });
+
+  it('cancelling the dialog does not confirm the order (TASK-0137)', async () => {
+    vi.mocked(ordersApi.getSellerOrders).mockResolvedValue({
+      content: [mockOrder1], totalElements: 1, totalPages: 1, size: 10, number: 0,
+    });
+
+    render(
+      <MemoryRouter>
+        <SellerOrdersView />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận đơn hàng/i }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Để sau' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(ordersApi.confirmSellerOrder).not.toHaveBeenCalled();
   });
 });
 
@@ -379,6 +405,38 @@ describe('SellerOrderDetailView Component with GHN', () => {
       expect(screen.getByText('Đơn bán #201 (SL-10)')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Tạo vận đơn GHN/i })).toBeInTheDocument();
     });
+    // TASK-0137: the header shows a readable status, never the raw code.
+    expect(screen.getByText('Người bán đang chuẩn bị')).toBeInTheDocument();
+    expect(screen.queryByText('SELLER_CONFIRMED')).not.toBeInTheDocument();
+  });
+
+  it('confirms a paid order through the dialog and shows a failure on the page (TASK-0137)', async () => {
+    const nativeConfirm = vi.spyOn(window, 'confirm');
+    const nativeAlert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    vi.mocked(ordersApi.getSellerOrderDetail).mockResolvedValue({ ...mockDetail, status: 'PAID_HELD' });
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'CHƯA_TẠO_VẬN_ĐƠN',
+      trackingNumber: null,
+    });
+    vi.mocked(ordersApi.confirmSellerOrder).mockRejectedValue(new Error('Đơn đã được xử lý ở thiết bị khác.'));
+
+    render(
+      <MemoryRouter>
+        <SellerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận Đơn hàng' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận đơn hàng' }));
+
+    expect(await screen.findByText('Đơn đã được xử lý ở thiết bị khác.')).toBeInTheDocument();
+    expect(ordersApi.confirmSellerOrder).toHaveBeenCalledWith(201);
+    expect(screen.getByText('Đã ký quỹ')).toBeInTheDocument();
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    expect(nativeAlert).not.toHaveBeenCalled();
   });
 
   it('opens modal and submits shipment creation successfully', async () => {

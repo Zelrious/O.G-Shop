@@ -216,6 +216,82 @@ class CheckoutServiceTest {
     }
 
     @Test
+    @DisplayName("TASK-0136: buy-now removes the purchased item from the Buyer's own cart before reserving and notifying cart owners")
+    void buyNow_deductsBuyerCartBeforeUc36Notification() {
+        CartService cartService = mock(CartService.class);
+        CartAvailabilityNotificationFacade cartNotifications = mock(CartAvailabilityNotificationFacade.class);
+        checkoutService.setCartService(cartService);
+        checkoutService.setCartAvailabilityNotifications(cartNotifications);
+        when(catalogCommerceFacade.getProductForCheckoutLock(1001L)).thenReturn(productDetail);
+        when(identityCommerceFacade.getAddressById(300L, 501L)).thenReturn(Optional.of(addressDto));
+        when(identityCommerceFacade.getDefaultAddress(200L)).thenReturn(Optional.of(sellerAddressDto));
+        when(systemFeePolicyRepository.findFirstByStatusOrderByEffectiveFromDesc("ACTIVE")).thenReturn(Optional.of(feePolicy));
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(invocation -> {
+            OrderEntity o = invocation.getArgument(0);
+            setField(o, "id", 9903L);
+            return o;
+        });
+        when(orderItemRepository.saveAndFlush(any(OrderItemEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        checkoutService.buyNow(300L, new CheckoutDtos.BuyNowRequest(1001L, 501L, null, null, "CMD-CART-DEDUCT"));
+
+        // reserveProduct itself fires UC36 for LEGACY listings, so the cart must be cleared before it.
+        var order = inOrder(cartService, catalogCommerceFacade, cartNotifications);
+        order.verify(cartService).deductPurchasedItems(300L, Map.of(1001L, 1), "BUY_NOW:9903");
+        order.verify(catalogCommerceFacade).reserveProduct(1001L, 9903L, now.plusSeconds(3600), now);
+        order.verify(cartNotifications).onProductAvailabilityChanged(1001L, "SINGLE_CHECKOUT", "9903");
+    }
+
+    private OrderItemEntity buyNowWithOrderVoucher(CatalogCommerceFacade.CommerceProductDetail product) {
+        var campaign = new com.oldbutgold.shop.modules.commerce.api.VoucherDtos.Campaign(10,11,0,"WELCOMEOG","Giảm 50.000đ","","ORDER_DISCOUNT","FIXED_AMOUNT",new BigDecimal("50000"),null,new BigDecimal("100000"),"CHECKOUT",List.of(),100,now.minusSeconds(3600),now.plusSeconds(86400),true,true,1,0);
+        var grant = new com.oldbutgold.shop.modules.commerce.api.VoucherDtos.Grant(UUID.randomUUID(),300,"Buyer","AVAILABLE",now,now.plusSeconds(86400),campaign);
+        when(wallet.resolve(300L,"WELCOMEOG",1001L,new BigDecimal("4500000"),true)).thenReturn(grant);
+        when(catalogCommerceFacade.getProductForCheckoutLock(1001L)).thenReturn(product);
+        when(identityCommerceFacade.getAddressById(300L, 501L)).thenReturn(Optional.of(addressDto));
+        when(identityCommerceFacade.getDefaultAddress(200L)).thenReturn(Optional.of(sellerAddressDto));
+        when(systemFeePolicyRepository.findFirstByStatusOrderByEffectiveFromDesc("ACTIVE")).thenReturn(Optional.of(feePolicy));
+        when(orderRepository.save(any(OrderEntity.class))).thenAnswer(invocation -> {
+            OrderEntity o = invocation.getArgument(0);
+            setField(o, "id", 9902L);
+            return o;
+        });
+        when(orderItemRepository.saveAndFlush(any(OrderItemEntity.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = checkoutService.buyNow(300L,
+                new CheckoutDtos.BuyNowRequest(1001L, 501L, null, "WELCOMEOG", "CMD-VOUCHER-" + product.workflowModel()));
+        assertThat(response.voucherDiscount()).isEqualByComparingTo("50000");
+        assertThat(response.totalAmount()).isEqualByComparingTo("4480000"); // 4.500.000 + 30.000 - 50.000
+
+        var itemCaptor = org.mockito.ArgumentCaptor.forClass(OrderItemEntity.class);
+        verify(orderItemRepository).saveAndFlush(itemCaptor.capture());
+        return itemCaptor.getValue();
+    }
+
+    @Test
+    @DisplayName("TASK-0135: LEGACY_V14 buy-now keeps the order voucher at order level (item voucher_allocation = 0)")
+    void buyNow_legacyOrderVoucherIsNotAllocatedToItem() {
+        OrderItemEntity item = buyNowWithOrderVoucher(productDetail);
+
+        assertThat(item.getVoucherAllocation()).isEqualByComparingTo("0");
+        assertThat(item.getBuyerLineTotal()).isEqualByComparingTo("4500000"); // agreed + buyer fee (0)
+    }
+
+    @Test
+    @DisplayName("TASK-0135: UC83 buy-now subtracts the order voucher from buyer_line_total")
+    void buyNow_uc83OrderVoucherIsDeductedFromBuyerLineTotal() {
+        var uc83Product = new CatalogCommerceFacade.CommerceProductDetail(
+                1001L, 200L, "Sony WH-1000XM4 Tai nghe chống ồn",
+                new BigDecimal("4500000"), "LIKE_NEW", "ACTIVE",
+                "/api/v1/media/sony.jpg", false, 1L, "UC83", 77L, true
+        );
+
+        OrderItemEntity item = buyNowWithOrderVoucher(uc83Product);
+
+        assertThat(item.getVoucherAllocation()).isEqualByComparingTo("50000");
+        assertThat(item.getBuyerLineTotal()).isEqualByComparingTo("4450000"); // agreed - voucher - points
+    }
+
+    @Test
     void buyNow_failsWhenBuyerAddressMissingGhnCodes() {
         IdentityCommerceFacade.AddressDto invalidBuyerAddress = new IdentityCommerceFacade.AddressDto(
                 501L, 300L, "Trần Người Mua", "0918123456",

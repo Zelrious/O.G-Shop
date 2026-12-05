@@ -52,6 +52,12 @@ public class CheckoutService {
     public void setCartAvailabilityNotifications(CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
         this.cartAvailabilityNotifications = cartAvailabilityNotifications;
     }
+    private CartService cartService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCartService(CartService cartService) {
+        this.cartService = cartService;
+    }
     private OrderNotificationFacade orderNotifications;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -578,7 +584,10 @@ public class CheckoutService {
         }
         OrderEntity savedOrder = orderRepository.save(order);
 
-        // 7. Save OrderItem with PO-DEC-04B item allocation
+        // 7. Save OrderItem with PO-DEC-04B item allocation.
+        // ck_order_items_prices (V22): UC83 lines carry the voucher in buyer_line_total
+        // (agreed - voucher - points); LEGACY_V14 lines must keep voucher_allocation = 0
+        // because the order-level voucher_discount_amount already holds the discount.
         OrderItemEntity orderItem = isUc83Product
                 ? new OrderItemEntity(
                         savedOrder.getId(),
@@ -589,7 +598,7 @@ public class CheckoutService {
                         subtotal,
                         buyerFee,
                         sellerFee,
-                        subtotal.add(buyerFee).subtract(coinDiscount),
+                        subtotal.add(buyerFee).subtract(voucherDiscount).subtract(coinDiscount),
                         sellerProceeds,
                         null,
                         request.offerId(),
@@ -614,7 +623,7 @@ public class CheckoutService {
                         agreement == null ? feePolicy.getId() : agreement.feePolicyId(),
                         request.offerId(),
                         agreement == null ? "LIST_PRICE" : "OFFER",
-                        voucherDiscount,
+                        BigDecimal.ZERO,
                         coinDiscount
                 );
         orderItemRepository.saveAndFlush(orderItem);
@@ -670,6 +679,18 @@ public class CheckoutService {
             );
             orderVoucherRepository.saveAndFlush(orderVoucher);
             wallet.bindOrder(savedOrder.getId(),ownedGrant);
+        }
+
+        // 8b. UC23/UC36: like cart checkout, take the purchased quantity out of the Buyer's own cart.
+        // Must run BEFORE the reservation: LEGACY reserveProduct already fires UC36 to cart owners,
+        // and the Buyer must never be told their own order made the item unavailable.
+        // A later failure rolls this back together with the order.
+        if (cartService != null && jdbcTemplate != null) {
+            cartService.deductPurchasedItems(
+                    buyerId,
+                    Map.of(product.productId(), orderItem.getQuantity()),
+                    "BUY_NOW:" + savedOrder.getId()
+            );
         }
 
         // 9. Reserve Product (UC83 uses inventory_reservations trigger; LEGACY_V14 uses facade reserveProduct)

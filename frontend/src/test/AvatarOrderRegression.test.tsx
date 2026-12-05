@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AppHeader } from '../shared/layout/AppHeader';
@@ -86,6 +86,8 @@ describe('Avatar and order regressions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sau' }));
     await screen.findByText('INITIAL_PAID_1');
     fireEvent.click(screen.getByRole('button', { name: /Xác nhận đơn hàng/ }));
+    // TASK-0137: the Seller confirms inside the in-app dialog, not a browser pop-up.
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Xác nhận đơn hàng' }));
     expect(ordersApi.confirmSellerOrder).toHaveBeenCalledWith(71);
     fireEvent.click(screen.getByRole('button', { name: 'Tất cả' }));
     await screen.findByText('LATEST_ALL_RESULTS');

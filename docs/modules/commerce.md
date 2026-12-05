@@ -1,5 +1,20 @@
 # Commerce Module
 
+## Tồn kho tin LEGACY trong giỏ theo trạng thái — TASK-0137 / 2026-12-05
+
+- Giữ hàng/bán LEGACY_V14 chỉ đổi `status`, không đổi `quantity_*`; một số dòng có `quantity_total > 1`. Giỏ (`CartRepository.findCartItemsWithLiveProduct`) và `CartService.sellableQuantity` (thêm giỏ, đổi số lượng, nhập giỏ) tính LEGACY = 1 khi `ACTIVE`, 0 khi khác. UC83 vẫn dùng bộ đếm thật.
+- Frontend `features/orders/orderStatus.ts` là nguồn nhãn trạng thái đơn cho UI; không hiện mã trạng thái thô.
+
+## Mua ngay gỡ món khỏi giỏ của Người mua trước UC36 — TASK-0136 / 2026-12-05
+
+- `CheckoutService.buyNow` gọi `CartService.deductPurchasedItems(buyerId, {productId: qty}, "BUY_NOW:{orderId}")` **trước** bước giữ hàng (giống `GroupCheckoutService`). Thứ tự bắt buộc: `DefaultCatalogCommerceFacade.reserveProduct` (LEGACY) tự gửi UC36 cho mọi người có món trong giỏ, nên Người mua phải rời danh sách trước khi giữ hàng.
+- Hệ quả: Người mua không nhận UC36 "đang được giữ"/"đã bán hết" cho đơn của chính mình; người khác có cùng món trong giỏ vẫn nhận. Nếu bước sau lỗi, giao dịch rollback và giỏ được khôi phục. Đơn hết hạn/hủy không tự trả món về giỏ (giống đặt từ giỏ).
+
+## Sửa Mua ngay + voucher đơn hàng (409 `ck_order_items_prices`) — TASK-0135 / 2026-12-05
+
+- `CheckoutService.buyNow` phải tuân `ck_order_items_prices` (V22): dòng `LEGACY_V14` luôn `voucher_allocation = 0` (voucher chỉ nằm ở `orders.voucher_discount_amount`); dòng `UC83` có `buyer_line_total = agreed*qty − voucher_allocation − points_allocation` (khớp `GroupCheckoutService`).
+- `CheckoutView` hiển thị lỗi đặt hàng ngay dưới nút xác nhận (`role="alert"`).
+
 ## Gói K3: Thông báo đơn hàng (`UC39`, `UC40`, `UC41`, `UC42`, `UC45`) — TASK-0134 / 2026-12-05
 
 - `OrderNotificationFacade` (commerce/application) là cổng duy nhất để module khác báo sự kiện đơn; `OrderNotificationService` đọc snapshot đơn bằng SQL và ghi `PlatformNotificationFacade.enqueue` trong cùng giao dịch (`REQUIRED`).
