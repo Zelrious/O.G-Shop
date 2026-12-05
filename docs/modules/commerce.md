@@ -1,5 +1,10 @@
 # Commerce Module
 
+## Mua ngay gỡ món khỏi giỏ của Người mua trước UC36 — TASK-0136 / 2026-12-05
+
+- `CheckoutService.buyNow` gọi `CartService.deductPurchasedItems(buyerId, {productId: qty}, "BUY_NOW:{orderId}")` **trước** bước giữ hàng (giống `GroupCheckoutService`). Thứ tự bắt buộc: `DefaultCatalogCommerceFacade.reserveProduct` (LEGACY) tự gửi UC36 cho mọi người có món trong giỏ, nên Người mua phải rời danh sách trước khi giữ hàng.
+- Hệ quả: Người mua không nhận UC36 "đang được giữ"/"đã bán hết" cho đơn của chính mình; người khác có cùng món trong giỏ vẫn nhận. Nếu bước sau lỗi, giao dịch rollback và giỏ được khôi phục. Đơn hết hạn/hủy không tự trả món về giỏ (giống đặt từ giỏ).
+
 ## Sửa Mua ngay + voucher đơn hàng (409 `ck_order_items_prices`) — TASK-0135 / 2026-12-05
 
 - `CheckoutService.buyNow` phải tuân `ck_order_items_prices` (V22): dòng `LEGACY_V14` luôn `voucher_allocation = 0` (voucher chỉ nằm ở `orders.voucher_discount_amount`); dòng `UC83` có `buyer_line_total = agreed*qty − voucher_allocation − points_allocation` (khớp `GroupCheckoutService`).

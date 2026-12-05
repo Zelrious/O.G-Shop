@@ -52,6 +52,12 @@ public class CheckoutService {
     public void setCartAvailabilityNotifications(CartAvailabilityNotificationFacade cartAvailabilityNotifications) {
         this.cartAvailabilityNotifications = cartAvailabilityNotifications;
     }
+    private CartService cartService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setCartService(CartService cartService) {
+        this.cartService = cartService;
+    }
     private OrderNotificationFacade orderNotifications;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -673,6 +679,18 @@ public class CheckoutService {
             );
             orderVoucherRepository.saveAndFlush(orderVoucher);
             wallet.bindOrder(savedOrder.getId(),ownedGrant);
+        }
+
+        // 8b. UC23/UC36: like cart checkout, take the purchased quantity out of the Buyer's own cart.
+        // Must run BEFORE the reservation: LEGACY reserveProduct already fires UC36 to cart owners,
+        // and the Buyer must never be told their own order made the item unavailable.
+        // A later failure rolls this back together with the order.
+        if (cartService != null && jdbcTemplate != null) {
+            cartService.deductPurchasedItems(
+                    buyerId,
+                    Map.of(product.productId(), orderItem.getQuantity()),
+                    "BUY_NOW:" + savedOrder.getId()
+            );
         }
 
         // 9. Reserve Product (UC83 uses inventory_reservations trigger; LEGACY_V14 uses facade reserveProduct)

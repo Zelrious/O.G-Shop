@@ -478,7 +478,7 @@ public class CartService {
     }
 
     /**
-     * Called inside GroupCheckoutService's transaction after orders are successfully created.
+     * Called inside the GroupCheckoutService / CheckoutService.buyNow transaction after orders are successfully created.
      * Deducts only the purchased quantities (removing items whose remaining quantity <= 0)
      * while preserving any other items or extra quantity added concurrently from another device.
      */

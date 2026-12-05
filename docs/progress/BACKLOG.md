@@ -1,5 +1,12 @@
 # Project Backlog
 
+## TASK-0136 — Mua ngay gỡ món khỏi giỏ, không gửi UC36 cho chính Người mua / VERIFIED, chờ commit
+
+- [x] `CheckoutService.buyNow` gọi `CartService.deductPurchasedItems` trước khi giữ hàng.
+- [x] Test unit (thứ tự gỡ giỏ → giữ hàng → UC36) + PostgreSQL (A Mua ngay: A không nhận, B nhận giữ hàng rồi bán hết); test PostgreSQL fail khi tắt bước gỡ giỏ.
+- [x] Full verify backend 1724 run / 0 fail; UI thật đơn #1275: Người mua không nhận UC36, món rời giỏ.
+- [ ] Commit + PR (chờ owner).
+
 ## TASK-0135 — Sửa Mua ngay + voucher đơn hàng bị 409 / VERIFIED, chờ commit
 
 - [x] `CheckoutService.buyNow`: phân bổ voucher đúng `ck_order_items_prices` cho LEGACY và UC83.

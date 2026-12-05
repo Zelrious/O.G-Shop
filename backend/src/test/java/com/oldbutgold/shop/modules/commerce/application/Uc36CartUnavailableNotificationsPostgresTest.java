@@ -71,6 +71,7 @@ class Uc36CartUnavailableNotificationsPostgresTest {
     @Autowired private ObjectMapper json;
     @Autowired private CartService cartService;
     @Autowired private GroupCheckoutService groupCheckoutService;
+    @Autowired private CheckoutService checkoutService;
     @Autowired private OrderManagementService orderManagementService;
     @MockitoSpyBean private Clock clock;
     @Autowired private CatalogCommerceFacade catalogCommerceFacade;
@@ -440,7 +441,66 @@ class Uc36CartUnavailableNotificationsPostgresTest {
         assertThat(findUc36NotificationIds(buyerA, pidConc)).hasSize(1);
     }
 
+    @Test
+    @DisplayName("TASK-0136: Buy-now removes the item from the Buyer's own cart; only other cart owners get UC36 (held, then sold)")
+    void buyNowDoesNotNotifyThePurchasingBuyer() {
+        long pid = createActiveLegacyProduct(sellerId, "UC36 Legacy Jacket");
+        long buyerAddress = createDefaultAddress(buyerA, "UC36 Buyer A");
+        createDefaultAddress(sellerId, "UC36 Seller");
+        putInCart(buyerA, pid);
+        putInCart(buyerB, pid);
+
+        long orderId = checkoutService.buyNow(buyerA,
+                new CheckoutDtos.BuyNowRequest(pid, buyerAddress, null, null, "uc36-bn-" + UUID.randomUUID())).orderId();
+
+        // Reserved for Buyer A's order: Buyer A is not told, and the item has left Buyer A's cart.
+        assertThat(findUc36NotificationIds(buyerA, pid)).isEmpty();
+        assertThat(cartService.getCart(buyerA).items()).extracting(i -> i.productId()).doesNotContain(pid);
+        List<Long> heldForB = findUc36NotificationIds(buyerB, pid);
+        assertThat(heldForB).hasSize(1);
+        assertThat(getNotificationReason(heldForB.get(0))).isEqualTo("RESERVED_HELD");
+        assertThat(cartService.getCart(buyerB).items()).extracting(i -> i.productId()).containsExactly(pid);
+
+        // Seller confirms -> product sold: still nothing for Buyer A, Buyer B is told it sold.
+        new TransactionTemplate(txManager).executeWithoutResult(status ->
+                catalogCommerceFacade.markProductSold(pid, orderId, Instant.now()));
+        assertThat(findUc36NotificationIds(buyerA, pid)).isEmpty();
+        List<Long> afterSoldForB = findUc36NotificationIds(buyerB, pid);
+        assertThat(afterSoldForB).hasSize(2);
+        assertThat(getNotificationReason(afterSoldForB.get(1))).isEqualTo("SOLD");
+    }
+
     // --- Helpers ---
+
+    private long createActiveLegacyProduct(long seller, String title) {
+        // Product and its category link must commit together (deferred FK).
+        return new TransactionTemplate(txManager).execute(status -> {
+            long pid = jdbc.queryForObject("""
+                INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, status, workflow_model)
+                VALUES (?, ?, ?, 'UC36 buy-now fixture', 300000, 'GOOD', 'ACTIVE', 'LEGACY_V14')
+                RETURNING product_id
+                """, Long.class, seller, catId, title + " " + UUID.randomUUID().toString().substring(0, 6));
+            jdbc.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES(?, ?)", pid, catId);
+            return pid;
+        });
+    }
+
+    /** Seeds a cart row directly: this fixture has no published revision, which the add-to-cart flow requires. */
+    private void putInCart(long userId, long productId) {
+        Long cartId = jdbc.queryForObject("""
+            INSERT INTO og_compat.carts(user_id) VALUES (?) RETURNING cart_id
+            """, Long.class, userId);
+        jdbc.update("INSERT INTO og_compat.cart_items(cart_id, product_id, quantity) VALUES (?, ?, 1)", cartId, productId);
+    }
+
+    private long createDefaultAddress(long userId, String recipient) {
+        return jdbc.queryForObject("""
+            INSERT INTO og_compat.addresses(user_id, recipient_name, phone_number, province, district, ward, detail_address,
+                                            is_default, ghn_province_id, ghn_district_id, ghn_ward_code)
+            VALUES (?, ?, '0901234567', 'TP Ho Chi Minh', 'Quan 1', 'Phuong Ben Nghe', '123 Nguyen Hue', true, 202, 1442, '20101')
+            RETURNING address_id
+            """, Long.class, userId, recipient);
+    }
 
     private List<Long> findUc36NotificationIds(long userId, long productId) {
         return jdbc.queryForList("""

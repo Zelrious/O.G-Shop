@@ -1,5 +1,11 @@
 # Project Status
 
+## Mua ngay không còn gửi UC36 cho chính Người mua — TASK-0136 / 2026-12-05
+
+- Lỗi E2E lượt 1: Người mua có món trong giỏ rồi Mua ngay nhận thông báo "đang được giữ cho lượt thanh toán khác" rồi "đã bán hết", món vẫn ở trong giỏ.
+- `CheckoutService.buyNow` nay trừ món đã mua khỏi giỏ của Người mua trước khi giữ hàng (giữ hàng LEGACY tự gửi UC36), giống đặt từ giỏ. Không thêm migration.
+- Kiểm chứng: test PostgreSQL mới fail khi tắt bước gỡ giỏ; UC36 10/10, UC23 5/5, UC37 12/12; `mvnw -o clean verify` 1724 run / 0 fail / 544 skip; UI thật đơn #1275 đạt. Chưa commit.
+
 ## Sửa lỗi Mua ngay kèm voucher đơn hàng bị 409 — TASK-0135 / 2026-12-05
 
 - Lỗi phát hiện khi chạy E2E lượt 1 trên DB local: Mua ngay + voucher giảm tiền hàng luôn trả 409 do dòng đơn vi phạm `ck_order_items_prices`.
