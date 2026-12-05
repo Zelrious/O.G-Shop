@@ -102,6 +102,7 @@ public class NotificationService implements PlatformNotificationFacade {
             case "KTV_CHAT_MODERATION" -> resolveKtvChatModeration(item, roles, fallbackPath);
             case "KTV_ESCROW" -> resolveKtvEscrow(item, roles, fallbackPath);
             case "PRODUCT_DETAIL" -> resolveProductDetail(item, userId, roles, fallbackPath);
+            case "MARKETPLACE" -> allowed(item, "MARKETPLACE", "NONE", null, "/marketplace", fallbackPath);
             case "CART_ITEM" -> resolveCartItem(item, userId, roles, fallbackPath);
             case "ADMIN_BROADCAST" -> allowed(
                     item,
@@ -259,6 +260,24 @@ public class NotificationService implements PlatformNotificationFacade {
             long userId,
             Set<String> roles,
             String fallbackPath
+    ) {
+        if ("CART_ADD_UNAVAILABLE".equals(item.type())) {
+            var resolved = resolveProductDetailAccess(item, userId, roles, "/marketplace");
+            if (!STATUS_ALLOWED.equals(resolved.status())) {
+                return blocked(item, resolved.status(), "PRODUCT_DETAIL", "PRODUCT", item.productId(),
+                        "/marketplace", "/marketplace", "Mặt hàng hiện không còn công khai hoặc bạn không còn quyền xem. Bạn có thể tìm mặt hàng khác.");
+            }
+            if (!repository.isPublicProduct(item.productId())) {
+                return blocked(item, STATUS_NOT_FOUND, "PRODUCT_DETAIL", "PRODUCT", item.productId(),
+                        "/marketplace", "/marketplace", "Mặt hàng hiện chưa mở bán. Bạn có thể tìm mặt hàng khác.");
+            }
+            return resolved;
+        }
+        return resolveProductDetailAccess(item, userId, roles, fallbackPath);
+    }
+
+    private NotificationDtos.TargetResolution resolveProductDetailAccess(
+            NotificationDtos.Item item, long userId, Set<String> roles, String fallbackPath
     ) {
         if (item.productId() == null || item.productId() <= 0) {
             return blocked(item, STATUS_MISSING_REFERENCE, "PRODUCT_DETAIL", "PRODUCT", null,

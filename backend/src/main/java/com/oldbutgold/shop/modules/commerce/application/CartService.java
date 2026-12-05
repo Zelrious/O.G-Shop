@@ -6,15 +6,21 @@ import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductEnt
 import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductRepository;
 import com.oldbutgold.shop.modules.commerce.api.CartDtos.*;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.CartRepository;
+import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.CartAddAttemptRepository;
+import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.CartAvailabilityNotificationRepository;
 import com.oldbutgold.shop.modules.communication.application.NegotiatedCheckoutFacade;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.Clock;
 import java.util.*;
 
 @Service
@@ -26,15 +32,27 @@ public class CartService {
     private final ProductRepository productRepository;
     private final ObjectMapper objectMapper;
     private NegotiatedCheckoutFacade negotiatedCheckoutFacade;
+    private final CartAddAttemptRepository addAttempts;
+    private final CartAvailabilityNotificationRepository availabilityRepository;
+    private final TransactionTemplate addTransaction;
+    private final Clock clock;
 
     public CartService(
             CartRepository cartRepository,
             ProductRepository productRepository,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            CartAddAttemptRepository addAttempts,
+            CartAvailabilityNotificationRepository availabilityRepository,
+            PlatformTransactionManager transactions,
+            Clock clock
     ) {
         this.cartRepository = cartRepository;
         this.productRepository = productRepository;
         this.objectMapper = objectMapper;
+        this.addAttempts = addAttempts;
+        this.availabilityRepository = availabilityRepository;
+        this.addTransaction = new TransactionTemplate(transactions);
+        this.clock = clock;
     }
 
     @Autowired(required = false)
@@ -58,39 +76,124 @@ public class CartService {
      * Accumulates quantity if the item is already present; validates live product visibility,
      * ownership, two-way block, and available stock without reserving inventory or fixing price.
      */
+    @Transactional(propagation = Propagation.NEVER)
     public CartResponse addItem(long buyerId, AddCartItemRequest request) {
+        // NEVER rejects ambient transactions instead of suspending their retained locks.
+        // Expected rejection is DATA inside the transaction. Commit only its durable
+        // notice/result, release all locks, then expose the HTTP error outside the tx.
+        AddOutcome outcome;
+        try {
+            outcome = Objects.requireNonNull(addTransaction.execute(tx -> executeAdd(buyerId, request)));
+        } catch (ResponseStatusException ex) {
+            throw ex;
+        } catch (RuntimeException ex) {
+            org.slf4j.LoggerFactory.getLogger(CartService.class).warn("Cannot confirm cart addition", ex);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "Chưa thể xác nhận kết quả thêm giỏ lúc này. Vui lòng thử lại.");
+        }
+        if (outcome.rejection() != null) {
+            throw new ResponseStatusException(HttpStatus.valueOf(outcome.rejection().status()), outcome.rejection().message());
+        }
+        return outcome.cart();
+    }
+
+    private record AddOutcome(CartResponse cart, CartAddAttemptRepository.Result rejection) {}
+
+    private AddOutcome executeAdd(long buyerId, AddCartItemRequest request) {
         requireActiveBuyer(buyerId);
-        if (request == null || request.productId() == null || request.quantity() == null || request.quantity() < 1) {
+        if (negotiatedCheckoutFacade == null) throw new IllegalStateException("Purchase permissions are unavailable");
+        if (request == null || request.productId() == null || request.productId() <= 0
+                || request.quantity() == null || request.quantity() < 1 || request.quantity() > MAX_ITEM_QUANTITY) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng phải là số nguyên dương.");
         }
         int deltaQty = request.quantity();
         long productId = request.productId();
         String cmdKey = normalizeKey(request.commandKey());
+        if (cmdKey == null) cmdKey = "UC37-" + UUID.randomUUID();
+        if (cmdKey.length() > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mã lệnh quá dài.");
 
         cartRepository.lockCart(buyerId);
-        CartRepository.CartHeader cart = cartRepository.ensureCart(buyerId);
-
-        if (cmdKey != null && cartRepository.hasExecutedCommand(buyerId, cmdKey)) {
-            return buildCartResponse(cart, true);
+        Optional<CartAddAttemptRepository.Result> prior = addAttempts.find(buyerId, cmdKey);
+        if (prior.isPresent()) {
+            var saved = prior.get();
+            if (saved.productId() != productId || saved.quantity() != deltaQty) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "COMMAND_KEY_CONFLICT: Mã lệnh đã dùng cho nội dung khác.");
+            }
+            if (saved.status() != 200) {
+                // Never replay a historical title/count after visibility or block permissions changed.
+                ProductEntity current = productRepository.findById(productId).orElse(null);
+                if (current == null || current.getDeletedAt() != null || !ProductEntity.STATUS_ACTIVE.equals(current.getStatus())
+                        || current.getPublicRevisionId() == null) return unavailableResult(productId, deltaQty);
+                if (isBlocked(buyerId, current.getSellerId())) return blockedResult(productId, deltaQty);
+                return new AddOutcome(null, saved);
+            }
+            return new AddOutcome(buildCartResponse(cartRepository.ensureCart(buyerId), true), null);
         }
 
-        ProductEntity product = requireBuyableProduct(buyerId, productId);
-        int existingQty = cartRepository.findItemQuantity(cart.cartId(), productId).orElse(0);
+        if (cartRepository.hasExecutedCommand(buyerId, cmdKey)) {
+            if (!addAttempts.matchesLegacyAdd(buyerId, cmdKey, productId, deltaQty)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "COMMAND_KEY_CONFLICT: Mã lệnh đã dùng cho thao tác khác.");
+            }
+            return new AddOutcome(buildCartResponse(cartRepository.ensureCart(buyerId), true), null);
+        }
+
+        ProductEntity product = productRepository.findById(productId).orElse(null);
+        if (product != null && Objects.equals(product.getSellerId(), buyerId)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "OWN_PRODUCT: Bạn không thể thêm sản phẩm của chính mình vào giỏ hàng.");
+        }
+        if (product != null && isBlocked(buyerId, product.getSellerId())) {
+            var outcome = blockedResult(productId, deltaQty);
+            addAttempts.record(buyerId, cmdKey, outcome.rejection());
+            return outcome;
+        }
+        if (product == null || product.getDeletedAt() != null
+                || (!ProductEntity.STATUS_ACTIVE.equals(product.getStatus()) && !ProductEntity.STATUS_RESERVED.equals(product.getStatus())
+                    && !ProductEntity.STATUS_SOLD.equals(product.getStatus())) || product.getPublicRevisionId() == null) {
+            var outcome = unavailableResult(productId, deltaQty);
+            // Same requested id + same listing state => one notice, whatever commandKey the click used.
+            String noticeKey = addAttempts.rejectionNoticeKey(buyerId, productId, "PRODUCT_UNAVAILABLE", 0L);
+            addAttempts.notifyRejected(buyerId, noticeKey, null, outcome.rejection().message().replaceFirst("^[A-Z_]+: ", ""), clock.instant());
+            addAttempts.record(buyerId, cmdKey, outcome.rejection());
+            return outcome;
+        }
+        Optional<CartRepository.CartHeader> header = cartRepository.findCartByUserId(buyerId);
+        int existingQty = header.map(c -> cartRepository.findItemQuantity(c.cartId(), productId).orElse(0)).orElse(0);
         int targetQty = existingQty + deltaQty;
         if (targetQty > MAX_ITEM_QUANTITY) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Số lượng sản phẩm trong giỏ vượt giới hạn cho phép.");
         }
         int available = product.getQuantityAvailable();
-        if (available <= 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "OUT_OF_STOCK: Sản phẩm \"" + product.getTitle() + "\" đã hết hàng.");
-        }
-        if (targetQty > available) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "INSUFFICIENT_STOCK: Sản phẩm \"" + product.getTitle() + "\" chỉ còn " + available + " sản phẩm khả dụng (trong giỏ hiện có " + existingQty + ")."
-            );
+        if (available <= 0 || targetQty > available || !ProductEntity.STATUS_ACTIVE.equals(product.getStatus())) {
+            String reason = available > 0 ? "INSUFFICIENT_STOCK" : "OUT_OF_STOCK";
+            var availability = availabilityRepository.findProductAvailability(productId).orElseThrow();
+            var classified = CartAvailabilityNotificationService.classifyProductUnavailability(availability);
+            String message;
+            if (classified.orElse(null) == CartAvailabilityNotificationFacade.UnavailableReason.RESERVED_HELD) {
+                reason = "RESERVED_HELD";
+                message = "Mặt hàng đang được giữ cho một lượt thanh toán khác. Vui lòng tìm mặt hàng khác hoặc thử lại sau.";
+            } else if (available <= 0 || ProductEntity.STATUS_SOLD.equals(product.getStatus())) {
+                reason = "OUT_OF_STOCK";
+                message = "Mặt hàng đã hết số lượng khả dụng. Vui lòng tìm mặt hàng khác.";
+            } else {
+                message = "Chỉ còn " + available + " sản phẩm khả dụng; giỏ hiện có " + existingQty + ". Chưa thể thêm số lượng yêu cầu.";
+            }
+            var rejected = new CartAddAttemptRepository.Result(productId, deltaQty, 409, reason + ": " + message);
+            long episode = availabilityRepository.currentProductEpisode(productId);
+            boolean reuseUc36 = existingQty > 0 && classified.isPresent()
+                    && addAttempts.alreadyNotifiedByUc36(buyerId, productId, classified.get().name(), episode);
+            if (!reuseUc36) {
+                String notice = ProductEntity.STATUS_ACTIVE.equals(product.getStatus())
+                        ? "Sản phẩm \"" + product.getTitle() + "\": " + message : message;
+                // Dedupe per (buyer, product, reason, cart qty, stock state) instead of per commandKey,
+                // so repeated clicks on a sold-out item do not flood the buyer's notifications.
+                String noticeKey = addAttempts.rejectionNoticeKey(buyerId, productId, reason + ":cart" + existingQty, episode);
+                addAttempts.notifyRejected(buyerId, noticeKey, productId, notice, clock.instant());
+            }
+            addAttempts.record(buyerId, cmdKey, rejected);
+            return new AddOutcome(null, rejected);
         }
 
+        CartRepository.CartHeader cart = cartRepository.ensureCart(buyerId);
         if (existingQty > 0) {
             cartRepository.updateCartItemQuantity(cart.cartId(), productId, targetQty);
         } else {
@@ -104,7 +207,18 @@ public class CartService {
                 cmdKey,
                 toJson(Map.of("productId", productId, "delta", deltaQty, "quantity", targetQty))
         );
-        return buildCartResponse(cart, false);
+        addAttempts.record(buyerId, cmdKey, new CartAddAttemptRepository.Result(productId, deltaQty, 200, "OK"));
+        return new AddOutcome(buildCartResponse(cart, false), null);
+    }
+
+    private AddOutcome unavailableResult(long productId, int quantity) {
+        return new AddOutcome(null, new CartAddAttemptRepository.Result(productId, quantity, 409,
+                "PRODUCT_UNAVAILABLE: Không tìm thấy tin đang mở bán. Tin có thể chưa mở bán, đã bị ẩn hoặc không còn công khai. Vui lòng tìm mặt hàng khác."));
+    }
+
+    private AddOutcome blockedResult(long productId, int quantity) {
+        return new AddOutcome(null, new CartAddAttemptRepository.Result(productId, quantity, 403,
+                "SELLER_BLOCKED: Không thể thêm mặt hàng do có hạn chế giao dịch giữa hai tài khoản."));
     }
 
     /**

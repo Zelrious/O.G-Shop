@@ -164,6 +164,14 @@ public class NotificationRepository {
     private final ObjectMapper json;
     private final Clock clock;
 
+    public boolean isPublicProduct(Long productId) {
+        if (productId == null) return false;
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM og_compat.products
+                  WHERE product_id=? AND deleted_at IS NULL AND status='ACTIVE' AND public_revision_id IS NOT NULL)
+                """, Boolean.class, productId));
+    }
+
     public NotificationRepository(JdbcTemplate jdbc, ObjectMapper json) {
         this(jdbc, json, Clock.systemUTC());
     }

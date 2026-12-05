@@ -55,6 +55,29 @@ beforeEach(() => {
 });
 
 describe('Private notifications & UC60 routing', () => {
+  it.each(['MARKETPLACE', 'PRODUCT_DETAIL'] as const)('UC37 routes %s notices to search without an incorrect eKYC action', async destination => {
+    vi.mocked(notificationApi.list).mockResolvedValue({ page: 0, size: 20, totalElements: 1, unreadCount: 1,
+      items: [{ ...item, id: 371, type: 'CART_ADD_UNAVAILABLE', title: 'Chưa thể thêm mặt hàng vào giỏ', destination,
+        productId: destination === 'PRODUCT_DETAIL' ? 10 : null }] });
+    vi.mocked(notificationApi.resolveTarget).mockResolvedValue({ notificationId: 371,
+      status: destination === 'MARKETPLACE' ? 'ALLOWED' : 'NOT_FOUND', destination,
+      referenceType: destination === 'MARKETPLACE' ? 'NONE' : 'PRODUCT', referenceId: destination === 'MARKETPLACE' ? null : 10,
+      targetPath: destination === 'MARKETPLACE' ? '/marketplace' : null,
+      fallbackPath: '/marketplace', nextStepPath: destination === 'PRODUCT_DETAIL' ? '/marketplace' : null,
+      reason: destination === 'PRODUCT_DETAIL' ? 'Mặt hàng không còn công khai.' : null });
+    function Destination() { return <output data-testid="destination-path">{useLocation().pathname}</output>; }
+    render(<MemoryRouter initialEntries={['/notifications']}><Routes>
+      <Route path="/notifications" element={<NotificationsPage />} /><Route path="*" element={<Destination />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: /Mở thông báo/ }));
+    if (destination === 'PRODUCT_DETAIL') {
+      const search = await screen.findByRole('link', { name: 'Tìm mặt hàng khác' });
+      expect(search).toHaveAttribute('href', '/marketplace');
+      expect(screen.queryByText('Hoàn tất xác minh eKYC')).not.toBeInTheDocument();
+      fireEvent.click(search);
+    }
+    expect(await screen.findByTestId('destination-path')).toHaveTextContent('/marketplace');
+  });
   it('maps standardized destinations with explicit typed IDs', () => {
     expect(notificationTarget(item, ['SELLER'])).toBe('/seller/listings/10/review');
     expect(notificationTarget(item, ['BUYER'])).toBeNull();

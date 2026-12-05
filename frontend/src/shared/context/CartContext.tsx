@@ -724,7 +724,9 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return { success: false, message: 'Phiên đăng nhập đã thay đổi.' };
         }
         const apiErr = err as CartApiError;
-        const msg = apiErr?.message || 'Không thể thêm sản phẩm vào giỏ hàng. Vui lòng thử lại.';
+        const msg = !apiErr?.status
+          ? 'Chưa thể xác nhận kết quả thêm giỏ do mất kết nối. Vui lòng thử lại.'
+          : apiErr.message || 'Không thể thêm sản phẩm vào giỏ hàng. Vui lòng thử lại.';
         setCartState((prev) =>
           prev.ownerKey === startedOwner
             ? {

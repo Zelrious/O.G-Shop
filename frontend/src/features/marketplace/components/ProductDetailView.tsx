@@ -18,7 +18,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
   const isAuthenticated = Boolean(authContext?.isAuthenticated);
   const navigate = useNavigate();
   const chat = useContext(ChatContext);
-  const { addToCart } = useCart();
+  const { addToCart, mutationError, canRetryMutation, retryLastMutation } = useCart();
   const productCategories = product.categories?.length ? product.categories : [product.category];
 
   const [activeMediaIndex, setActiveMediaIndex] = useState(0);
@@ -122,6 +122,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
   const handleAddToCart = () => {
     requireAuth('Thêm sản phẩm vào giỏ hàng', () => {
       if (isAddingToCart) return;
+      setCartSuccessMsg(null);
       setIsAddingToCart(true);
       void addToCart({
         productId: product.productId,
@@ -136,8 +137,8 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
         maxQuantity: product.quantityAvailable ?? undefined,
       })
         .then((result) => {
-          setCartSuccessMsg(result.message);
-          setTimeout(() => setCartSuccessMsg(null), 4000);
+          setCartSuccessMsg(result.success ? result.message : null);
+          if (result.success) setTimeout(() => setCartSuccessMsg(null), 4000);
         })
         .finally(() => {
           setIsAddingToCart(false);
@@ -175,8 +176,22 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
       </nav>
 
       {/* Notifications / Feedback Toasts */}
+      {mutationError && (
+        <div role="alert" data-testid="add-to-cart-error" className="og-alert og-alert--danger" style={{ marginBottom: 16 }}>
+          <p>{mutationError}</p>
+          {canRetryMutation && (
+            <button type="button" className="og-button og-button--outline og-button--sm" disabled={isAddingToCart} onClick={() => {
+              setIsAddingToCart(true);
+              void retryLastMutation().then(result => setCartSuccessMsg(result.success ? result.message : null))
+                .finally(() => setIsAddingToCart(false));
+            }}>Thử lại thao tác thêm giỏ</button>
+          )}
+          <Link to="/marketplace" className="og-button og-button--outline og-button--sm">Tìm mặt hàng khác</Link>
+        </div>
+      )}
       {cartSuccessMsg && (
         <div
+          data-testid="add-to-cart-success"
           style={{
             padding: '12px 20px',
             background: 'var(--og-color-success-bg, #ecfdf5)',
@@ -424,7 +439,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
           <div className="og-product-detail__guarantee-box">
             <span style={{ fontSize: '1.3rem', flexShrink: 0 }}><Icon name="shield" /></span>
             <div>
-              <strong>Old but Gold cam kết:</strong> Nhận sản phẩm chuẩn như mô tả hoặc nhận hoàn tiền 100%. Tiền mua của bạn được bảo mật và tạm giữ an toàn trong suốt 48h kiểm tra hàng.
+              <strong>Old but Gold cam kết:</strong> Nhận sản phẩm chuẩn như mô tả hoặc nhận hoàn tiền 100%. Tiền mua của bạn được bảo mật và tạm giữ an toàn trong suốt 72 giờ kiểm tra hàng.
             </div>
           </div>
 
