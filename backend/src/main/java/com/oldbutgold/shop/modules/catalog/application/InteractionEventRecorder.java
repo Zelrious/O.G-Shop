@@ -2,12 +2,16 @@ package com.oldbutgold.shop.modules.catalog.application;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HexFormat;
 import java.util.List;
@@ -21,10 +25,19 @@ import java.util.UUID;
 public class InteractionEventRecorder {
 
     private static final Logger log = LoggerFactory.getLogger(InteractionEventRecorder.class);
+    /** TASK-0142: lượt xem lặp lại của cùng người (hoặc khách) với cùng món trong khoảng này chỉ ghi một lần. */
+    static final Duration VIEW_DEDUP_WINDOW = Duration.ofMinutes(10);
+
     private final JdbcTemplate jdbcTemplate;
+    private TransactionTemplate transactionTemplate;
 
     public InteractionEventRecorder(JdbcTemplate jdbcTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+    }
+
+    @Autowired(required = false)
+    void setTransactionManager(PlatformTransactionManager transactionManager) {
+        this.transactionTemplate = transactionManager != null ? new TransactionTemplate(transactionManager) : null;
     }
 
     public void recordProductView(Long userId, String guestFingerprint, long productId) {
@@ -33,20 +46,37 @@ public class InteractionEventRecorder {
         }
         try {
             String guestDigest = userId == null ? sha256Hex(guestFingerprint) : null;
-            UUID eventId = UUID.randomUUID();
-            jdbcTemplate.update(
-                    """
-                    INSERT INTO og_compat.interaction_events(
-                        event_id, user_id, guest_session_digest, event_type, product_id, query_text, occurred_at, source_key
-                    ) VALUES (?, ?, ?, 'VIEW', ?, NULL, ?, ?)
-                    """,
-                    eventId,
-                    userId,
-                    guestDigest,
-                    productId,
-                    Timestamp.from(Instant.now()),
-                    "VIEW:" + productId + ":" + eventId
-            );
+            String viewerKey = userId != null ? "U" + userId : "G" + guestDigest;
+            Runnable insert = () -> {
+                // Khóa theo (người xem, món) trong transaction để 2 request song song (StrictMode,
+                // kiểm tra tình trạng rồi mở trang) không cùng lọt qua bước kiểm tra trùng.
+                jdbcTemplate.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))",
+                        rs -> { }, "VIEW:" + viewerKey + ":" + productId);
+                Instant now = Instant.now();
+                UUID eventId = UUID.randomUUID();
+                jdbcTemplate.update(
+                        """
+                        INSERT INTO og_compat.interaction_events(
+                            event_id, user_id, guest_session_digest, event_type, product_id, query_text, occurred_at, source_key
+                        )
+                        SELECT ?::uuid, ?::bigint, ?::char(64), 'VIEW', ?::bigint, NULL, ?::timestamptz, ?::varchar
+                        WHERE NOT EXISTS (
+                            SELECT 1 FROM og_compat.interaction_events
+                            WHERE event_type = 'VIEW' AND product_id = ?::bigint AND occurred_at >= ?::timestamptz
+                              AND (user_id = ?::bigint
+                                   OR (?::bigint IS NULL AND user_id IS NULL AND guest_session_digest = ?::char(64)))
+                        )
+                        """,
+                        eventId, userId, guestDigest, productId, Timestamp.from(now), "VIEW:" + productId + ":" + eventId,
+                        productId, Timestamp.from(now.minus(VIEW_DEDUP_WINDOW)),
+                        userId, userId, guestDigest
+                );
+            };
+            if (transactionTemplate != null) {
+                transactionTemplate.executeWithoutResult(status -> insert.run());
+            } else {
+                insert.run();
+            }
         } catch (Exception ex) {
             log.debug("Could not record VIEW interaction event for product {}: {}", productId, ex.getMessage());
         }

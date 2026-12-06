@@ -51,10 +51,22 @@ public final class CatalogDtos {
         }
     }
 
+    /**
+     * {@code source}: PERSONALIZED (theo lịch sử của Buyer), POPULAR (Buyer chưa có lịch sử hoặc lịch sử chưa khớp tin nào —
+     * món được nhiều người xem gần đây), SIMILAR (khối sản phẩm tương tự ở trang chi tiết). TASK-0142.
+     */
     public record RecommendationResponse(
             List<ProductSummaryResponse> items,
-            int total
+            int total,
+            String source
     ) {
+        public static final String PERSONALIZED = "PERSONALIZED";
+        public static final String POPULAR = "POPULAR";
+        public static final String SIMILAR = "SIMILAR";
+
+        public RecommendationResponse(List<ProductSummaryResponse> items, int total) {
+            this(items, total, PERSONALIZED);
+        }
     }
 
     public record ProductMediaResponse(

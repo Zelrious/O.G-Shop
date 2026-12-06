@@ -1,5 +1,21 @@
 # Catalog Module
 
+## Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem — TASK-0142 / 2026-12-06
+
+- Tín hiệu mạnh qua facade: `commerce.RecommendationSignalFacade` (giỏ hàng, đơn đã mua không tính hủy/hoàn/hết hạn/chờ thanh toán) và `NegotiatedCheckoutFacade.findOfferedProductsForBuyer` (đề nghị trả giá do Buyer gửi). Trọng số danh mục: trả giá 6, giỏ 5, đã mua 4, xem 3, tìm 3. Các món này cũng bị loại khỏi gợi ý. Lỗi đọc tín hiệu mạnh chỉ ghi log, gợi ý vẫn chạy.
+- `source=POPULAR` khi không có món cá nhân hóa nào: xếp theo số người xem khác nhau trong 30 ngày (UC14 3a + BR-UC14-03 đã sửa đặc tả).
+- `GET /products/{id}/similar`: dùng chung bộ chấm điểm/đa dạng hóa; frontend `SimilarProducts` dưới trang chi tiết (ẩn khi rỗng).
+- `InteractionEventRecorder.recordProductView`: chặn lượt xem lặp 10 phút bằng `pg_advisory_xact_lock` + `NOT EXISTS` trong một transaction; `track=false` không ghi. Frontend `fetchLiveProductStatus` (giỏ, bấm gợi ý) dùng `track=false`.
+- `public.interaction_events` chưa có index theo `user_id`/`product_id`; truy vấn gợi ý quét toàn bảng (chưa đáng kể ở dữ liệu hiện tại) — cần migration riêng khi dữ liệu lớn.
+
+## Gợi ý cá nhân hóa UC14 — TASK-0141 / 2026-12-06
+
+- `BuyerRecommendationService` đọc tín hiệu đã gom từ `og_compat.interaction_events`: mỗi món đã xem là 1 tín hiệu (kèm số lượt), mỗi cụm từ khóa là 1 tín hiệu (số lần tìm = số `occurred_at` khác nhau, vì một lần tìm ghi tới 12 dòng). Cửa sổ: 60 tín hiệu trong 90 ngày. Bên ghi `InteractionEventRecorder` không đổi vì báo cáo UC80 đếm theo dòng.
+- Trọng số: bán rã theo thời gian thật (chu kỳ 7 ngày) × `1 + 0.5·ln(số lượt)`. Điểm danh mục của một lần tìm chia đều cho các món khớp.
+- Món đã xem trong cửa sổ bị loại khỏi gợi ý (quyết định chủ dự án). Lượt xem cũ hơn 90 ngày không còn là tín hiệu và có thể xuất hiện lại.
+- Ứng viên: chấm điểm sơ bộ bằng SQL (danh mục + `strpos` cụm/từ khóa) rồi cắt 200, sau đó tính lại điểm ở Java và áp lại quy tắc công khai/chặn.
+- Đa dạng hóa: tối đa 2 món/người bán, 3 món/danh mục chính; thiếu thì bù theo thứ tự điểm. API không đổi.
+
 ## Ẩn Sản Phẩm 2 Chiều Khi Có Quan Hệ Chặn Mức `PURCHASE`/`ALL` — TASK-0128 / 2026-12-01
 
 - `CatalogService.searchProductsMulti` và `CatalogService.getProductDetail` tự động ẩn sản phẩm 2 chiều thông qua `NegotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(viewerId)` (`V71`): nếu A chặn B ở mức `PURCHASE`/`ALL` thì A không thấy sản phẩm của B và (kể cả khi A sau này đăng bán) B cũng không thấy hoặc truy cập được sản phẩm của A (`404 ProductNotFoundException`).

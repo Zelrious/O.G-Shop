@@ -124,9 +124,10 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 
 ### 1.3. Xem chi tiết sản phẩm công khai
 
-- **Endpoint:** `GET /api/v1/products/{productId}`
+- **Endpoint:** `GET /api/v1/products/{productId}?track=true`
 - **Quyền truy cập:** Công khai (Public).
 - **Mô tả:** Trả về toàn bộ thông tin chi tiết của một sản phẩm công khai.
+- **Ghi lượt xem (TASK-0142):** mặc định ghi một sự kiện `VIEW` cho người xem (hoặc khách). `track=false` dùng cho kiểm tra tình trạng (giỏ hàng, trước khi mở trang từ gợi ý) và không ghi. Cùng người xem với cùng món trong 10 phút chỉ ghi một lần, kể cả khi request đến song song.
 - **Ràng buộc nghiệp vụ:**
   - Chỉ trả về sản phẩm nếu đang ở trạng thái `ACTIVE` và chưa bị xóa mềm.
   - Nếu sản phẩm không tồn tại hoặc ở trạng thái khác (`DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`), trả về HTTP 404 `PRODUCT_NOT_FOUND`.
@@ -173,6 +174,20 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 
 ---
 
+### 1.4. Sản phẩm tương tự — TASK-0142
+
+- **Endpoint:** `GET /api/v1/products/{productId}/similar?limit=8` (`limit` 1–24).
+- **Quyền truy cập:** Công khai. Khi có token: bỏ tin của chính người xem và người bán bị chặn mua (`PURCHASE`/`ALL`, hai chiều); nếu không đọc được danh sách chặn trả 503 `RECOMMENDATION_UNAVAILABLE`.
+- **Cách chọn:** danh mục chung với món đang xem cộng số từ khóa trùng trong tiêu đề (bỏ số và từ phổ biến); bỏ chính món đó và tin không công khai; tối đa 2 món/người bán, 3 món/danh mục chính.
+- Món không tồn tại hoặc không công khai: 200 với danh sách rỗng. Không ghi lượt xem. `Cache-Control: private, no-store`.
+- Phản hồi: `{ "items": [ProductSummary], "total": n, "source": "SIMILAR" }`.
+
+### 1.5. Gợi ý cho Người mua (UC14)
+
+- **Endpoint:** `GET /api/v1/catalog/recommendations?limit=8` — chỉ `BUYER`.
+- Phản hồi: `{ "items": [...], "total": n, "source": "PERSONALIZED" | "POPULAR" }`.
+- `PERSONALIZED`: theo lịch sử 90 ngày của chính Người mua (xem, tìm kiếm, giỏ hàng, đơn đã mua, trả giá). Món đã xem/để trong giỏ/đã mua/đã trả giá không được gợi ý lại.
+- `POPULAR` (UC14 3a): chưa có lịch sử hoặc lịch sử chưa khớp tin nào — món được nhiều người khác nhau xem trong 30 ngày, thiếu thì bù tin mới đăng; vẫn bỏ tin của chính mình và người bán bị chặn.
 ## 2. Seller Endpoints (Quản lý tin đăng Người bán)
 
 Các endpoint này yêu cầu header: `Authorization: Bearer <access_token>`.

@@ -1,5 +1,17 @@
 # Project Status
 
+## Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem — TASK-0142 / 2026-12-06
+
+- Gợi ý dùng thêm giỏ hàng, đơn đã mua, trả giá (qua facade) và không gợi ý lại các món đó. Người mua chưa có lịch sử nhận "Đang được quan tâm" (`source=POPULAR`) — UC14 3a đã sửa theo duyệt của chủ dự án.
+- Trang chi tiết có khối "Sản phẩm tương tự" (API công khai mới). Lượt xem không còn bị đếm dư: giỏ hàng/bấm gợi ý dùng `track=false`, xem lặp trong 10 phút chỉ ghi một lần.
+- Kiểm chứng: Postgres UC14 10/10; backend toàn bộ 1745/0 lỗi; frontend 425 đạt, tsc/eslint sạch; app thật đúng ở 4 điểm kiểm. Không migration. Chưa commit. [Task](archive/TASK-0142-uc14-phase2-similar-and-view-hygiene.md)
+
+## Nâng chất lượng gợi ý sản phẩm cá nhân hóa (UC14) — TASK-0141 / 2026-12-06
+
+- Trước: 5–6/8 món gợi ý là món đã xem, các tài khoản nhận gần như cùng một danh sách; vài lần tìm đẩy hết lịch sử xem; chỉ 200 tin mới nhất được xét.
+- Nay: gom tín hiệu khi đọc, bán rã theo thời gian, loại món đã xem trong 90 ngày, chấm điểm sơ bộ trong SQL trước khi cắt, giới hạn 2 món/người bán và 3 món/danh mục. Không đổi API, không migration, không sửa frontend.
+- Kiểm chứng: Postgres UC14 6/6 (2 ca mới); cùng bộ test trên code cũ trượt 5/6. App thật: món đã xem trong 90 ngày không còn xuất hiện ở 4 tài khoản người mua. Chưa commit. [Task](archive/TASK-0141-uc14-recommendation-quality.md)
+
 ## Sửa 5 lỗi giao diện nhỏ từ E2E lượt 1 — TASK-0137 / 2026-12-05
 
 - Phiếu thanh toán có dòng "Giảm từ O.G Xu"/"Giảm phí vận chuyển" và tên cửa hàng (API thông tin thanh toán thêm 3 trường); chi tiết đơn hiện nhãn trạng thái tiếng Việt; Seller xác nhận đơn qua hộp thoại trong app; giỏ tính tin LEGACY là 1 món theo trạng thái. Không thêm migration.

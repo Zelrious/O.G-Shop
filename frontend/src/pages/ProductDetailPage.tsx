@@ -1,7 +1,7 @@
 import { Icon } from '../shared/components/Icon/Icon';
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { ProductDetail, ProductDetailView, marketplaceApi } from '../features/marketplace';
+import { ProductDetail, ProductDetailView, SimilarProducts, marketplaceApi } from '../features/marketplace';
 import { Alert } from '../shared/components';
 
 export const ProductDetailPage: React.FC = () => {
@@ -107,5 +107,10 @@ export const ProductDetailPage: React.FC = () => {
     return null;
   }
 
-  return <ProductDetailView product={product} />;
+  return (
+    <>
+      <ProductDetailView product={product} />
+      <SimilarProducts productId={product.productId} />
+    </>
+  );
 };

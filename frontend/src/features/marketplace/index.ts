@@ -3,3 +3,4 @@ export * from './marketplaceApi';
 export * from './components/ProductCard';
 export * from './components/MarketplaceFilters';
 export * from './components/ProductDetailView';
+export * from './components/SimilarProducts';

@@ -54,6 +54,17 @@ public class ChatRepository {
           AND unblocked_at IS NULL
           AND COALESCE(block_scope, 'ALL') IN ('PURCHASE', 'ALL')
         """,(r,n)->r.getLong(1),viewerId,viewerId,viewerId));}
+    /** TASK-0142: món Buyer đã chủ động trả giá (đề nghị do Buyer gửi) từ {@code since}. */
+    public Map<Long,Instant> offeredProductsForBuyer(long buyerId,Instant since){
+        Map<Long,Instant> out=new java.util.LinkedHashMap<>();
+        jdbc.query("""
+            SELECT c.product_id, MAX(o.created_at)
+            FROM og_compat.offers o JOIN og_compat.conversations c ON c.conversation_id = o.conversation_id
+            WHERE c.buyer_id = ? AND o.proposer_id = ? AND o.created_at >= ?
+            GROUP BY c.product_id ORDER BY MAX(o.created_at) DESC LIMIT 50
+            """,rs->{out.put(rs.getLong(1),rs.getTimestamp(2).toInstant());},buyerId,buyerId,java.sql.Timestamp.from(since));
+        return out;
+    }
     public long peerRead(long id,long actor){return jdbc.queryForObject("SELECT COALESCE(max(last_read_message_id),0) FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id<>?",Long.class,id,actor);}
     public void read(long id,long actor,long message){
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.messages WHERE conversation_id=? AND message_id=?)",Boolean.class,id,message)))throw new CommunicationException(400,"READ_CURSOR_INVALID","Tin nhắn không thuộc hội thoại.");

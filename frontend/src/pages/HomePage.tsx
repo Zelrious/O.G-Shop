@@ -4,6 +4,7 @@ import { useNavigate, Link, useSearchParams } from 'react-router-dom';
 import {
   Category,
   ProductSummary,
+  RecommendationSource,
   marketplaceApi,
   ProductCard,
 } from '../features/marketplace';
@@ -21,6 +22,7 @@ export const HomePage: React.FC = () => {
     isAuthenticated && user && user.roles.includes('BUYER') ? user.userId : null;
 
   const [recommendations, setRecommendations] = useState<ProductSummary[]>([]);
+  const [recSource, setRecSource] = useState<RecommendationSource>('PERSONALIZED');
   const [recOwnerId, setRecOwnerId] = useState<number | null>(null);
   const [recLoading, setRecLoading] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
@@ -30,6 +32,7 @@ export const HomePage: React.FC = () => {
   const activeBuyerRef = useRef<number | null>(buyerUserId);
 
   const isRecOwnerSynced = buyerUserId !== null && recOwnerId === buyerUserId;
+  const isPopular = isRecOwnerSynced && recSource === 'POPULAR';
   const visibleRecommendations = isRecOwnerSynced ? recommendations : [];
   const visibleRecError = isRecOwnerSynced ? recError : null;
   const visibleStaleNotice = isRecOwnerSynced ? recStaleNotice : null;
@@ -62,6 +65,7 @@ export const HomePage: React.FC = () => {
         }
         setRecOwnerId(targetBuyerId);
         setRecommendations(res.items || []);
+        setRecSource(res.source === 'POPULAR' ? 'POPULAR' : 'PERSONALIZED');
         setRecLoading(false);
       })
       .catch((err: unknown) => {
@@ -363,7 +367,7 @@ export const HomePage: React.FC = () => {
       {/* 1b. Gợi ý cho bạn (UC14 — dành riêng cho Buyer đã đăng nhập) */}
       {buyerUserId !== null && (
         <section
-          aria-label="Gợi ý cho bạn"
+          aria-label={isPopular ? 'Đang được quan tâm' : 'Gợi ý cho bạn'}
           data-testid="buyer-recommendations-section"
           style={{
             background: 'var(--og-color-surface)',
@@ -391,10 +395,15 @@ export const HomePage: React.FC = () => {
                   color: 'var(--og-color-text-primary)',
                 }}
               >
-                Gợi ý cho bạn
+                {isPopular ? 'Đang được quan tâm' : 'Gợi ý cho bạn'}
               </h2>
-              <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--og-color-text-muted)' }}>
-                Đề xuất theo danh mục và từ khóa bạn đã xem hoặc tìm kiếm gần đây
+              <p
+                data-testid="recommendations-subtitle"
+                style={{ margin: 0, fontSize: '0.88rem', color: 'var(--og-color-text-muted)' }}
+              >
+                {isPopular
+                  ? 'Những món được nhiều người xem gần đây. Xem hoặc tìm vài món để nhận gợi ý riêng cho bạn.'
+                  : 'Đề xuất theo những món bạn đã xem, tìm kiếm, thêm vào giỏ hoặc trả giá gần đây'}
               </p>
             </div>
             <Link

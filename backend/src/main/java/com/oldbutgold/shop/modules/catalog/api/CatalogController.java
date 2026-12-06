@@ -107,14 +107,32 @@ public class CatalogController {
     public ResponseEntity<CatalogDtos.ProductDetailResponse> getProductDetail(
             @PathVariable long productId,
             @AuthenticationPrincipal Jwt jwt,
-            HttpServletRequest httpRequest
+            HttpServletRequest httpRequest,
+            @RequestParam(name = "track", defaultValue = "true") boolean track
     ) {
         Long buyerId = jwt != null ? Long.parseLong(jwt.getSubject()) : null;
         CatalogDtos.ProductDetailResponse detail = catalogService.getProductDetail(productId, buyerId);
-        if (interactionEventRecorder != null) {
+        // track=false: giỏ hàng / kiểm tra tình trạng trước khi mở trang không được tính là lượt xem (TASK-0142)
+        if (track && interactionEventRecorder != null) {
             interactionEventRecorder.recordProductView(buyerId, guestFingerprint(httpRequest), productId);
         }
         return ResponseEntity.ok(detail);
+    }
+
+    /** TASK-0142: sản phẩm tương tự ở trang chi tiết; khách xem được, người đã đăng nhập được lọc chặn/tin của mình. */
+    @GetMapping("/products/{productId}/similar")
+    public ResponseEntity<CatalogDtos.RecommendationResponse> getSimilarProducts(
+            @PathVariable long productId,
+            @AuthenticationPrincipal Jwt jwt,
+            @RequestParam(defaultValue = "8") int limit
+    ) {
+        Long viewerId = jwt != null ? Long.parseLong(jwt.getSubject()) : null;
+        CatalogDtos.RecommendationResponse response = buyerRecommendationService != null
+                ? buyerRecommendationService.similarProducts(productId, viewerId, limit)
+                : new CatalogDtos.RecommendationResponse(List.of(), 0, CatalogDtos.RecommendationResponse.SIMILAR);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore().cachePrivate())
+                .body(response);
     }
 
     @GetMapping("/catalog/recommendations")

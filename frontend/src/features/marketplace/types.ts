@@ -70,9 +70,13 @@ export interface PageResponse<T> {
   hasNext: boolean;
 }
 
+/** PERSONALIZED: theo lịch sử của Buyer; POPULAR: Buyer chưa có lịch sử; SIMILAR: sản phẩm tương tự. */
+export type RecommendationSource = 'PERSONALIZED' | 'POPULAR' | 'SIMILAR';
+
 export interface RecommendationResponse {
   items: ProductSummary[];
   total: number;
+  source?: RecommendationSource;
 }
 
 export interface ProductFilterParams {

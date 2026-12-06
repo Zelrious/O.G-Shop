@@ -12,6 +12,8 @@ vi.mock('./marketplaceApi', () => ({
     getCategories: vi.fn(),
     getProducts: vi.fn(),
     getProductDetail: vi.fn(),
+    // TASK-0142: trang chi tiết có thêm khối sản phẩm tương tự
+    getSimilarProducts: vi.fn().mockResolvedValue({ items: [], total: 0, source: 'SIMILAR' }),
   },
 }));
 

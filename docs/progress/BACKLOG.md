@@ -1,5 +1,18 @@
 # Project Backlog
 
+## TASK-0142 — Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem / chưa commit
+
+- [x] Tín hiệu giỏ/đơn/trả giá, POPULAR cho người mới, `/products/{id}/similar` + khối UI, `track=false` + chặn VIEW lặp 10 phút.
+- [ ] Migration index `public.interaction_events(user_id, occurred_at)` và `(product_id, occurred_at)` khi dữ liệu lớn (hiện quét toàn bảng).
+- [ ] Ca test hành vi riêng cho tín hiệu "đã mua" (hiện chỉ chạy SQL).
+- [ ] Cập nhật chương UC14 trong báo cáo Google Docs theo 3a mới (spec local đã sửa).
+- [ ] Số lượt xem UC80 từ 06/12 sẽ thấp hơn trước (đã bỏ đếm dư) — lưu ý khi so sánh báo cáo.
+
+## TASK-0141 — Nâng chất lượng gợi ý UC14 / chưa commit
+
+- [x] Gom tín hiệu, bán rã theo thời gian, loại món đã xem, chấm điểm trong SQL, đa dạng hóa người bán/danh mục.
+- [x] Giai đoạn 2 và ghi trùng lượt xem: xong ở TASK-0142.
+
 ## TASK-0137 — 5 lỗi giao diện nhỏ từ E2E lượt 1 / PR #51, chờ CI + merge
 
 - [x] Phiếu thanh toán: dòng xu, giảm ship, tên cửa hàng.

@@ -281,5 +281,43 @@ describe('HomePage — UC14 Buyer Recommendations', () => {
     expect(screen.getByText('Sách Manga cho Buyer B')).toBeInTheDocument();
     expect(screen.queryByText('Laptop cũ của Buyer A')).not.toBeInTheDocument();
   });
+  it('labels the section "Đang được quan tâm" when the server falls back to POPULAR items (TASK-0142)', async () => {
+    vi.spyOn(marketplaceApi, 'getRecommendations').mockResolvedValue({
+      items: [makeProduct(401, 'Máy ảnh nhiều người xem')],
+      total: 1,
+      source: 'POPULAR',
+    });
+
+    render(
+      <AuthContext.Provider value={makeAuth(41, ['BUYER'])}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    expect(await screen.findByText('Máy ảnh nhiều người xem')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Đang được quan tâm' })).toBeInTheDocument();
+    expect(screen.getByTestId('recommendations-subtitle')).toHaveTextContent('nhiều người xem gần đây');
+  });
+
+  it('keeps the personalized heading for PERSONALIZED responses', async () => {
+    vi.spyOn(marketplaceApi, 'getRecommendations').mockResolvedValue({
+      items: [makeProduct(402, 'Bàn phím theo sở thích')],
+      total: 1,
+      source: 'PERSONALIZED',
+    });
+
+    render(
+      <AuthContext.Provider value={makeAuth(42, ['BUYER'])}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    expect(await screen.findByText('Bàn phím theo sở thích')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gợi ý cho bạn' })).toBeInTheDocument();
+  });
 });
 
