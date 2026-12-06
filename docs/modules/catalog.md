@@ -8,6 +8,7 @@
 - Frontend gửi lượt bấm ở trang chủ (cả khi mở tab mới) và ở khối "Sản phẩm tương tự", không chờ kết quả.
 - V73 cũng tạo lại `ix_interaction_user_recent` và `ix_interaction_product_metric` trên `interaction_events` (có ở V20, mất khi gộp bảng ở V22).
 - Chưa có: dashboard admin, dọn dữ liệu cũ (lượt hiển thị của khách ở trang chi tiết tăng theo lượt xem trang).
+- Đánh giá mức hoàn thiện (khoảng 85%) và lộ trình tiếp theo của UC14: [UC14-RECOMMENDATION-ROADMAP](../plans/UC14-RECOMMENDATION-ROADMAP.md).
 
 Tỉ lệ bấm theo nguồn và nơi hiển thị trong 30 ngày:
 
