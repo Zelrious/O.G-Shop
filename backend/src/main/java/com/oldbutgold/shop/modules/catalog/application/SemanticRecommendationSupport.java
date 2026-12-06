@@ -1,12 +1,12 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
 import com.oldbutgold.shop.shared.config.EmbeddingProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
@@ -26,8 +27,6 @@ import java.util.stream.Collectors;
  */
 @Component
 public class SemanticRecommendationSupport {
-
-    private static final Logger log = LoggerFactory.getLogger(SemanticRecommendationSupport.class);
 
     private final JdbcTemplate jdbcTemplate;
     private final EmbeddingProperties embeddingProperties;
@@ -90,22 +89,19 @@ public class SemanticRecommendationSupport {
 
     /**
      * Tìm tối đa {@code neighbors} tin ACTIVE gần nhất với tin nguồn theo khoảng cách cosine.
-     * Trả về rỗng nếu tính năng tắt, tin nguồn chưa có vector, hoặc truy vấn SQL gặp lỗi.
+     * Trả về rỗng nếu tính năng tắt hoặc tin nguồn chưa có vector.
      */
     public Map<Long, Double> findSimilarNeighbors(long sourceProductId, long viewerId, Set<Long> blockedSellerIds) {
         if (!enabled) {
             return Map.of();
         }
-        try {
+        return withSavepoint(() -> {
             float[] sourceVector = loadProductVector(sourceProductId);
             if (sourceVector == null) {
                 return Map.of();
             }
             return findNearestNeighbors(sourceVector, viewerId, blockedSellerIds, Set.of(sourceProductId));
-        } catch (RuntimeException ex) {
-            log.debug("Bỏ qua ngữ nghĩa cho sản phẩm tương tự {}: {}", sourceProductId, ex.getMessage());
-            return Map.of();
-        }
+        });
     }
 
     /**
@@ -122,26 +118,39 @@ public class SemanticRecommendationSupport {
         if (!enabled || historyItems == null || historyItems.isEmpty()) {
             return Map.of();
         }
-        try {
-            Set<Long> historyIds = new LinkedHashSet<>();
-            for (WeightedItem item : historyItems) {
-                if (item != null && item.weight() > 0.0 && Double.isFinite(item.weight())) {
-                    historyIds.add(item.productId());
-                }
+        Set<Long> historyIds = new LinkedHashSet<>();
+        for (WeightedItem item : historyItems) {
+            if (item != null && item.weight() > 0.0 && Double.isFinite(item.weight())) {
+                historyIds.add(item.productId());
             }
-            if (historyIds.isEmpty()) {
-                return Map.of();
-            }
-            Map<Long, float[]> productVectors = loadProductVectors(historyIds);
-            Optional<float[]> preference = computePreferenceVector(historyItems, productVectors, now);
-            if (preference.isEmpty()) {
-                return Map.of();
-            }
-            return findNearestNeighbors(preference.get(), buyerId, blockedSellerIds, excludedProductIds);
-        } catch (RuntimeException ex) {
-            log.debug("Bỏ qua ngữ nghĩa cho gợi ý cá nhân buyer {}: {}", buyerId, ex.getMessage());
+        }
+        if (historyIds.isEmpty()) {
             return Map.of();
         }
+        return withSavepoint(() -> {
+            Map<Long, float[]> productVectors = loadProductVectors(historyIds);
+            return computePreferenceVector(historyItems, productVectors, now)
+                    .map(vector -> findNearestNeighbors(vector, buyerId, blockedSellerIds, excludedProductIds))
+                    .orElseGet(Map::of);
+        });
+    }
+
+    private Map<Long, Double> withSavepoint(Supplier<Map<Long, Double>> lookup) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            return lookup.get();
+        }
+        // A SQL error aborts the PostgreSQL transaction until this savepoint is rolled back.
+        return jdbcTemplate.execute((ConnectionCallback<Map<Long, Double>>) connection -> {
+            var savepoint = connection.setSavepoint();
+            try {
+                return lookup.get();
+            } catch (RuntimeException ex) {
+                connection.rollback(savepoint);
+                throw ex;
+            } finally {
+                connection.releaseSavepoint(savepoint);
+            }
+        });
     }
 
     private float[] loadProductVector(long productId) {
@@ -203,11 +212,8 @@ public class SemanticRecommendationSupport {
             args.addAll(sortedBlocked);
         }
         if (excludedProductIds != null && !excludedProductIds.isEmpty()) {
-            List<Long> sortedExcluded = excludedProductIds.stream().sorted().toList();
-            where.append(" AND p.product_id NOT IN (")
-                    .append(sortedExcluded.stream().map(id -> "?").collect(Collectors.joining(",")))
-                    .append(")");
-            args.addAll(sortedExcluded);
+            where.append(" AND p.product_id <> ALL (?::bigint[])");
+            args.add(BuyerRecommendationService.excludedIdsArray(excludedProductIds));
         }
         // TASK-0145: bỏ láng giềng dưới ngưỡng ngay trong SQL (sim = 1 - distance >= minSimilarity).
         where.append(" AND (e.embedding <=> ?::vector) <= ?");

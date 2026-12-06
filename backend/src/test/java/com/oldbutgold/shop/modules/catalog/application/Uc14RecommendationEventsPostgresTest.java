@@ -157,6 +157,10 @@ class Uc14RecommendationEventsPostgresTest {
         return objectMapper.readTree(body);
     }
 
+    private MockHttpServletRequestBuilder impressions(String requestId) {
+        return post("/api/v1/catalog/recommendations/" + requestId + "/impressions");
+    }
+
     private MockHttpServletRequestBuilder click(String requestId, Object productId) {
         return post("/api/v1/catalog/recommendations/" + requestId + "/clicks")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -187,7 +191,17 @@ class Uc14RecommendationEventsPostgresTest {
         List<Long> ids = productIds(response);
         assertThat(ids).isNotEmpty();
         assertThat(UUID.fromString(requestId)).isNotNull();
+        assertThat(events(requestId, "SERVED")).hasSize(ids.size());
+        assertThat(events(requestId, "IMPRESSION")).isEmpty();
 
+        long clicked = ids.getLast();
+        mockMvc.perform(click(requestId, clicked)).andExpect(status().isNoContent());
+        assertThat(events(requestId, "IMPRESSION")).hasSize(1);
+        assertThat(events(requestId, "SERVED")).hasSize(ids.size() - 1);
+
+        mockMvc.perform(impressions(requestId)).andExpect(status().isNoContent());
+        mockMvc.perform(impressions(requestId)).andExpect(status().isNoContent());
+        assertThat(events(requestId, "SERVED")).isEmpty();
         List<Map<String, Object>> impressions = events(requestId, "IMPRESSION");
         assertThat(impressions).hasSize(ids.size());
         for (int i = 0; i < ids.size(); i++) {
@@ -200,8 +214,6 @@ class Uc14RecommendationEventsPostgresTest {
             assertThat(row.get("user_id")).isNull();
         }
 
-        long clicked = ids.get(ids.size() - 1);
-        mockMvc.perform(click(requestId, clicked)).andExpect(status().isNoContent());
         mockMvc.perform(click(requestId, clicked)).andExpect(status().isNoContent());
         List<Map<String, Object>> clicks = events(requestId, "CLICK");
         assertThat(clicks).hasSize(1);
@@ -228,6 +240,12 @@ class Uc14RecommendationEventsPostgresTest {
         String requestId = response.get("requestId").asText();
         List<Long> ids = productIds(response);
         assertThat(ids).isNotEmpty();
+        mockMvc.perform(impressions(requestId).header("Authorization", bearerFor(otherBuyer)))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(impressions(requestId)).andExpect(status().isNoContent());
+        assertThat(events(requestId, "IMPRESSION")).isEmpty();
+        mockMvc.perform(impressions(requestId).header("Authorization", bearerFor(buyer)))
+                .andExpect(status().isNoContent());
         List<Map<String, Object>> impressions = events(requestId, "IMPRESSION");
         assertThat(impressions).hasSize(ids.size());
         assertThat(impressions).allSatisfy(row -> {
@@ -261,7 +279,9 @@ class Uc14RecommendationEventsPostgresTest {
         long first = productIds(response).get(0);
         jdbc.update("UPDATE public.recommendation_events SET occurred_at = now() - interval '25 hours' WHERE request_id = ?::uuid",
                 requestId);
+        mockMvc.perform(impressions(requestId)).andExpect(status().isNoContent());
         mockMvc.perform(click(requestId, first)).andExpect(status().isNotFound());
+        assertThat(events(requestId, "IMPRESSION")).isEmpty();
         assertThat(events(requestId, "CLICK")).isEmpty();
     }
 

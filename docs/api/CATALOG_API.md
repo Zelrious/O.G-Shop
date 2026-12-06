@@ -194,8 +194,9 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 
 ### 1.6. Lượt hiển thị và lượt bấm gợi ý — TASK-0146
 
-- Mục 1.4 và 1.5 có thêm trường `requestId` (UUID) trong phản hồi. Server ghi một lượt hiển thị (`IMPRESSION`) cho mỗi món ngay khi trả danh sách, kèm vị trí, nguồn và nơi hiển thị (`HOME` cho 1.5, `PRODUCT_DETAIL` cho 1.4). Danh sách rỗng hoặc ghi lỗi thì `requestId = null`; danh sách vẫn trả bình thường.
-- **Endpoint:** `POST /api/v1/catalog/recommendations/{requestId}/clicks`, body `{ "productId": 123 }`. Công khai (khách bấm được khối "tương tự"); có token thì gửi kèm.
+- Mục 1.4 và 1.5 trả `requestId` (UUID) cho danh sách đã gửi. Các món được lưu với trạng thái `SERVED` để kiểm tra các yêu cầu xác nhận hiển thị và lượt bấm. Danh sách rỗng hoặc lỗi ghi sự kiện thì `requestId = null`. API vẫn trả danh sách bình thường.
+- `POST /api/v1/catalog/recommendations/{requestId}/impressions`. Giao diện gọi sau khi render danh sách. API trả `204` và chuyển các món hợp lệ từ `SERVED` sang `IMPRESSION`. Xác nhận lặp, sai người xem hoặc quá 24 giờ không tạo thêm lượt hiển thị.
+- `POST /api/v1/catalog/recommendations/{requestId}/clicks`, body `{ "productId": 123 }`. Nếu lượt bấm tới trước xác nhận, server ghi nhận hiển thị riêng cho món được bấm. Hai endpoint công khai cho khối tương tự của khách. Client gửi kèm token nếu đã đăng nhập.
 - `204`: đã ghi, hoặc đã ghi trước đó (bấm lặp không tạo dòng mới).
 - `404`: `requestId` không tồn tại/sai định dạng, món không có trong danh sách của request đó, quá 24 giờ, hoặc người bấm khác người đã nhận danh sách (danh sách của người mua thì khách và người khác không bấm thay được).
 - `400`: thiếu hoặc sai `productId`.

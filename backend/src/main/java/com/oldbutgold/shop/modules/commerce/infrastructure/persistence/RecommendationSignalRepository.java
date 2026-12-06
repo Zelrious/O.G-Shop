@@ -10,7 +10,6 @@ import java.util.List;
 
 @Repository
 public class RecommendationSignalRepository {
-    private static final int MAX_ROWS = 50;
     private final JdbcTemplate jdbc;
 
     public RecommendationSignalRepository(JdbcTemplate jdbc) {
@@ -25,8 +24,7 @@ public class RecommendationSignalRepository {
                 WHERE c.user_id = ?
                 GROUP BY ci.product_id
                 ORDER BY MAX(ci.added_at) DESC, ci.product_id DESC
-                LIMIT ?
-                """, (rs, n) -> new ProductTouch(rs.getLong(1), rs.getTimestamp(2).toInstant()), buyerId, MAX_ROWS);
+                """, (rs, n) -> new ProductTouch(rs.getLong(1), rs.getTimestamp(2).toInstant()), buyerId);
     }
 
     public List<ProductTouch> purchasedProducts(long buyerId, Instant since) {
@@ -39,8 +37,7 @@ public class RecommendationSignalRepository {
                   AND o.status NOT IN ('PAYMENT_PENDING', 'CANCELLED', 'REFUNDED', 'EXPIRED')
                 GROUP BY oi.product_id
                 ORDER BY MAX(o.created_at) DESC, oi.product_id DESC
-                LIMIT ?
                 """, (rs, n) -> new ProductTouch(rs.getLong(1), rs.getTimestamp(2).toInstant()),
-                buyerId, Timestamp.from(since), MAX_ROWS);
+                buyerId, Timestamp.from(since));
     }
 }

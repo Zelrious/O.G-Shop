@@ -261,6 +261,17 @@ export const marketplaceApi = {
     return (await res.json()) as RecommendationResponse;
   },
 
+  async reportRecommendationImpressions(requestId: string): Promise<void> {
+    try {
+      await authApi.authorizedFetch(
+        `/catalog/recommendations/${encodeURIComponent(requestId)}/impressions`,
+        { method: 'POST', keepalive: true }
+      );
+    } catch {
+      // Đo lường không ảnh hưởng đến việc hiển thị danh sách.
+    }
+  },
+
   /**
    * TASK-0146 — báo lượt bấm vào một món trong danh sách gợi ý để đo tỉ lệ bấm.
    * Không bao giờ ném lỗi: lỗi mạng hay 404 không được chặn việc mở trang sản phẩm.

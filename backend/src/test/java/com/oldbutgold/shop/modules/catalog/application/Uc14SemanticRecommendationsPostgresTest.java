@@ -480,6 +480,15 @@ class Uc14SemanticRecommendationsPostgresTest {
         List<Long> ids = extractProductIds(recs);
         assertThat(ids).contains(c);
         assertThat(ids).doesNotContain(a, b);
+
+        // Make the real vector SQL fail on the isolated test DB. The heuristic queries must still succeed.
+        jdbc.execute("ALTER TABLE public.product_embeddings RENAME TO uc14_embeddings_unavailable");
+        try {
+            assertThat(similarIds(a, null)).isEqualTo(fallbackSimilar);
+            assertThat(extractProductIds(recommendations(bearer))).isEqualTo(ids);
+        } finally {
+            jdbc.execute("ALTER TABLE public.uc14_embeddings_unavailable RENAME TO product_embeddings");
+        }
     }
 
     private static List<Long> extractProductIds(JsonNode root) {

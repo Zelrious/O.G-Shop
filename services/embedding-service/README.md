@@ -53,7 +53,7 @@ Dịch vụ lắng nghe mặc định tại `http://127.0.0.1:8002`.
 
    Kiểm tra: `GET http://127.0.0.1:8002/api/v1/embeddings/health` trả `"ready": true`.
 
-3. Khởi động lại backend. Flyway chạy V72 (bảng vector) và V73 (lượt hiển thị/bấm). Job nền `ProductEmbeddingIndexer` tạo vector cho tin ACTIVE theo lô 32 tin, mỗi 60 giây (`RECOMMENDATION_EMBEDDING_INDEXER_DELAY_MS`).
+3. Khởi động lại backend. Flyway chạy V72 (bảng vector), V73 (sự kiện gợi ý) và V74 (xác nhận hiển thị). Job nền `ProductEmbeddingIndexer` tạo vector cho tin ACTIVE theo lô 32 tin, mỗi 60 giây (`RECOMMENDATION_EMBEDDING_INDEXER_DELAY_MS`).
 
 Dịch vụ tắt hoặc lỗi thì API gợi ý vẫn trả 200 bằng thuật toán heuristic. Muốn tắt hẳn, đặt `RECOMMENDATION_SEMANTIC_ENABLED=false`.
 

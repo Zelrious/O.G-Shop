@@ -48,6 +48,12 @@ export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, lim
     return () => abortRef.current?.abort();
   }, [load]);
 
+  useEffect(() => {
+    if (!loading && !error && items.length > 0 && requestId) {
+      void marketplaceApi.reportRecommendationImpressions(requestId);
+    }
+  }, [loading, error, items.length, requestId]);
+
   if (!loading && !error && items.length === 0) {
     return null;
   }

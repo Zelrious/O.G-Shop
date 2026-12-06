@@ -74,12 +74,14 @@ describe('SimilarProducts (TASK-0142)', () => {
       source: 'SIMILAR',
       requestId: 'req-similar-1',
     });
+    const impressionSpy = vi.spyOn(marketplaceApi, 'reportRecommendationImpressions').mockResolvedValue();
     const reportSpy = vi.spyOn(marketplaceApi, 'reportRecommendationClick').mockResolvedValue();
 
     renderBlock(20);
 
     const link = (await screen.findAllByRole('link')).find((a) => a.getAttribute('href') === '/products/21');
     expect(link).toBeDefined();
+    expect(impressionSpy).toHaveBeenCalledExactlyOnceWith('req-similar-1');
     fireEvent.click(link!);
     expect(reportSpy).toHaveBeenCalledWith('req-similar-1', 21);
   });

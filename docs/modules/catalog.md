@@ -2,10 +2,9 @@
 
 ## Đo lượt hiển thị và lượt bấm của gợi ý — TASK-0146 / 2026-12-06
 
-- Bảng `public.recommendation_events` (V73): mỗi dòng là một lượt `IMPRESSION` hoặc `CLICK` của một món trong một lần trả danh sách (`request_id`), kèm `surface` (`HOME` / `PRODUCT_DETAIL`), `source` (`PERSONALIZED` / `POPULAR` / `SIMILAR`), `position` (từ 0), `anchor_product_id` (tin gốc của khối "tương tự") và `user_id` (NULL = khách). Khóa duy nhất `(request_id, product_id, event_type)` nên bấm lặp không ghi trùng.
-- `RecommendationEventRecorder` ghi lượt hiển thị ngay trong `CatalogController` khi trả danh sách và gắn `requestId` vào phản hồi; lỗi ghi chỉ log, API gợi ý vẫn trả 200.
-- Lượt bấm (`POST /api/v1/catalog/recommendations/{requestId}/clicks`) chỉ được nhận khi có lượt hiển thị tương ứng trong 24 giờ và người bấm khớp người đã nhận danh sách. Dòng CLICK sao chép nguồn, nơi hiển thị, vị trí từ dòng IMPRESSION nên không thể khai sai.
-- Frontend gửi lượt bấm ở trang chủ (cả khi mở tab mới) và ở khối "Sản phẩm tương tự", không chờ kết quả.
+- Bảng `public.recommendation_events` lưu mỗi món theo `request_id`, nơi hiển thị, nguồn, vị trí và người xem. V74 phân biệt danh sách API đã gửi (`SERVED`) với lượt hiển thị đã được giao diện xác nhận (`IMPRESSION`). Khóa duy nhất `(request_id, product_id, event_type)` ngăn ghi trùng lượt bấm.
+- Frontend gọi `POST /api/v1/catalog/recommendations/{requestId}/impressions` sau khi render kết quả hiện hành. Phản hồi bị giao diện bỏ qua chỉ để lại `SERVED` và không tính vào CTR. Các dòng `IMPRESSION` có từ trước V74 giữ nguyên.
+- Endpoint `POST /api/v1/catalog/recommendations/{requestId}/clicks` kiểm tra món, cửa sổ 24 giờ và người xem. Nếu lượt bấm đến trước xác nhận, nó xác nhận riêng món được bấm. Dòng `CLICK` sao chép nguồn, nơi hiển thị và vị trí từ `IMPRESSION`.
 - V73 cũng tạo lại `ix_interaction_user_recent` và `ix_interaction_product_metric` trên `interaction_events` (có ở V20, mất khi gộp bảng ở V22).
 - Chưa có: dashboard admin, dọn dữ liệu cũ (lượt hiển thị của khách ở trang chi tiết tăng theo lượt xem trang).
 - Đánh giá mức hoàn thiện (khoảng 85%) và lộ trình tiếp theo của UC14: [UC14-RECOMMENDATION-ROADMAP](../plans/UC14-RECOMMENDATION-ROADMAP.md).
@@ -20,6 +19,7 @@ SELECT surface, source,
              / NULLIF(count(*) FILTER (WHERE event_type = 'IMPRESSION'), 0), 2) AS ctr_percent
 FROM public.recommendation_events
 WHERE occurred_at >= now() - interval '30 days'
+  AND event_type IN ('IMPRESSION', 'CLICK')
 GROUP BY surface, source
 ORDER BY surface, source;
 ```

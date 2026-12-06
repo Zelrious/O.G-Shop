@@ -474,6 +474,36 @@ class Uc14BuyerRecommendationsPostgresTest {
     }
 
     @Test
+    void viewedProductRemainsExcludedWhenItFallsOutsideTheRankingSignals() throws Exception {
+        long seller = createUser("uc14_excluded_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_excluded_b_" + UUID.randomUUID() + "@example.test", "BUYER");
+        long category = createCategory("UC14 exclusion " + UUID.randomUUID());
+        String keyword = "excluded" + UUID.randomUUID().toString().substring(0, 6);
+        Instant now = Instant.now();
+        long viewed = createProduct(seller, List.of(category), keyword + " viewed", "Desc", "ACTIVE", now, false);
+        long unseen = createProduct(seller, List.of(category), keyword + " unseen", "Desc", "ACTIVE", now.minusSeconds(1), false);
+
+        jdbc.update("""
+                INSERT INTO og_compat.interaction_events(event_id, user_id, event_type, product_id, occurred_at, source_key)
+                VALUES (?, ?, 'VIEW', ?, now() - interval '1 day', ?)
+                """, UUID.randomUUID(), buyer, viewed, "UC14-EXCLUDED:" + UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO og_compat.interaction_events(event_id, user_id, event_type, query_text, occurred_at, source_key)
+                SELECT gen_random_uuid(), ?, 'SEARCH', ?, now(), 'UC14-EXCLUDED:' || gen_random_uuid()
+                UNION ALL
+                SELECT gen_random_uuid(), ?, 'SEARCH', 'uc14-no-match-' || g, now() - (g || ' seconds')::interval,
+                       'UC14-EXCLUDED:' || gen_random_uuid()
+                FROM generate_series(1, 59) g
+                """, buyer, keyword, buyer);
+
+        String body = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", bearerFor(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("PERSONALIZED"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(extractProductIds(objectMapper.readTree(body))).contains(unseen).doesNotContain(viewed);
+    }
+
+    @Test
     @DisplayName("6. TASK-0141: one seller cannot fill the whole list when other sellers also match")
     void diversityCapsItemsPerSeller() throws Exception {
         long dominant = createUser("uc14_div_d_" + UUID.randomUUID() + "@example.test", "SELLER");

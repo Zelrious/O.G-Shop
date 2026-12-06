@@ -61,7 +61,7 @@ public class ChatRepository {
             SELECT c.product_id, MAX(o.created_at)
             FROM og_compat.offers o JOIN og_compat.conversations c ON c.conversation_id = o.conversation_id
             WHERE c.buyer_id = ? AND o.proposer_id = ? AND o.created_at >= ?
-            GROUP BY c.product_id ORDER BY MAX(o.created_at) DESC LIMIT 50
+            GROUP BY c.product_id ORDER BY MAX(o.created_at) DESC, c.product_id DESC
             """,rs->{out.put(rs.getLong(1),rs.getTimestamp(2).toInstant());},buyerId,buyerId,java.sql.Timestamp.from(since));
         return out;
     }

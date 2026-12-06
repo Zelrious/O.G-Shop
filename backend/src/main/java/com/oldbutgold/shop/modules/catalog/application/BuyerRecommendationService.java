@@ -49,6 +49,7 @@ import java.util.stream.Collectors;
 public class BuyerRecommendationService {
 
     static final int MAX_SIGNALS = 60;
+    private static final int MAX_STRONG_SIGNALS_PER_SOURCE = 50;
     static final Duration SIGNAL_WINDOW = Duration.ofDays(90);
     static final double HALF_LIFE_DAYS = 7.0;
     static final int MAX_KEYWORDS = 10;
@@ -130,10 +131,10 @@ public class BuyerRecommendationService {
         Instant since = now.minus(SIGNAL_WINDOW);
 
         List<Signal> signals = loadSignals(buyerId, since);
-        List<StrongSignal> strong = loadStrongSignals(buyerId, since);
+        Set<Long> excludedProductIds = loadViewedProductIds(buyerId, since);
+        List<StrongSignal> strong = loadStrongSignals(buyerId, since, excludedProductIds);
 
-        // Món Buyer đã xem, đang để trong giỏ, đã mua hoặc đã trả giá: dùng làm tín hiệu nhưng không gợi ý lại.
-        Set<Long> excludedProductIds = new LinkedHashSet<>();
+        // Giới hạn lịch sử dùng để chấm điểm độc lập với tập sản phẩm cần loại.
         Set<Long> historyProductIds = new LinkedHashSet<>();
         for (Signal s : signals) {
             if (s.productId() != null) {
@@ -143,7 +144,6 @@ public class BuyerRecommendationService {
             historyProductIds.addAll(s.matchedIds());
         }
         for (StrongSignal s : strong) {
-            excludedProductIds.add(s.productId());
             historyProductIds.add(s.productId());
         }
         Map<Long, Set<Long>> productCategoriesMap = loadProductCategories(historyProductIds);
@@ -402,10 +402,8 @@ public class BuyerRecommendationService {
             args.addAll(blockedSellerIds);
         }
         if (!excludedProductIds.isEmpty()) {
-            where.append(" AND p.product_id NOT IN (")
-                    .append(excludedProductIds.stream().map(id -> "?").collect(Collectors.joining(",")))
-                    .append(")");
-            args.addAll(excludedProductIds);
+            where.append(" AND p.product_id <> ALL (?::bigint[])");
+            args.add(excludedIdsArray(excludedProductIds));
         }
         args.add(MAX_CANDIDATES);
         String sql = """
@@ -440,31 +438,55 @@ public class BuyerRecommendationService {
         return diversify(ranked, limit);
     }
 
-    /** Tín hiệu mạnh từ giỏ, đơn đã mua và trả giá (qua facade của commerce/communication). */
-    private List<StrongSignal> loadStrongSignals(long buyerId, Instant since) {
+    static String excludedIdsArray(Set<Long> ids) {
+        return ids.stream().map(String::valueOf).collect(Collectors.joining(",", "{", "}"));
+    }
+
+    private Set<Long> loadViewedProductIds(long buyerId, Instant since) {
+        Set<Long> ids = new LinkedHashSet<>();
+        jdbcTemplate.query("""
+                SELECT DISTINCT product_id
+                FROM og_compat.interaction_events
+                WHERE user_id = ? AND event_type = 'VIEW' AND product_id IS NOT NULL AND occurred_at >= ?
+                """, rs -> {
+            ids.add(rs.getLong(1));
+        }, buyerId, Timestamp.from(since));
+        return ids;
+    }
+
+    /** Tín hiệu từ giỏ, đơn đã mua và trả giá được đọc qua facade của commerce và communication. */
+    private List<StrongSignal> loadStrongSignals(long buyerId, Instant since, Set<Long> excludedProductIds) {
         List<StrongSignal> out = new ArrayList<>();
         if (recommendationSignalFacade != null) {
             try {
-                for (RecommendationSignalFacade.ProductTouch t : recommendationSignalFacade.cartProducts(buyerId)) {
-                    out.add(new StrongSignal(t.productId(), t.at(), CART_CATEGORY_WEIGHT));
-                }
-                for (RecommendationSignalFacade.ProductTouch t : recommendationSignalFacade.purchasedProducts(buyerId, since)) {
-                    out.add(new StrongSignal(t.productId(), t.at(), PURCHASE_CATEGORY_WEIGHT));
-                }
+                addStrongSignals(out, excludedProductIds, recommendationSignalFacade.cartProducts(buyerId),
+                        CART_CATEGORY_WEIGHT);
+                addStrongSignals(out, excludedProductIds, recommendationSignalFacade.purchasedProducts(buyerId, since),
+                        PURCHASE_CATEGORY_WEIGHT);
             } catch (RuntimeException ex) {
-                // Tín hiệu bổ sung: lỗi đọc thì gợi ý vẫn chạy bằng lịch sử xem/tìm.
                 log.warn("Could not load cart/order recommendation signals for buyer {}: {}", buyerId, ex.getMessage());
             }
         }
         if (negotiatedCheckoutFacade != null) {
             try {
-                negotiatedCheckoutFacade.findOfferedProductsForBuyer(buyerId, since)
-                        .forEach((pid, at) -> out.add(new StrongSignal(pid, at, OFFER_CATEGORY_WEIGHT)));
+                var offers = negotiatedCheckoutFacade.findOfferedProductsForBuyer(buyerId, since);
+                excludedProductIds.addAll(offers.keySet());
+                offers.entrySet().stream().limit(MAX_STRONG_SIGNALS_PER_SOURCE)
+                        .map(offer -> new StrongSignal(offer.getKey(), offer.getValue(), OFFER_CATEGORY_WEIGHT))
+                        .forEach(out::add);
             } catch (RuntimeException ex) {
                 log.warn("Could not load offer recommendation signals for buyer {}: {}", buyerId, ex.getMessage());
             }
         }
         return out;
+    }
+
+    private static void addStrongSignals(List<StrongSignal> signals, Set<Long> excludedProductIds,
+                                         List<RecommendationSignalFacade.ProductTouch> touches, double weight) {
+        touches.forEach(touch -> excludedProductIds.add(touch.productId()));
+        touches.stream().limit(MAX_STRONG_SIGNALS_PER_SOURCE)
+                .map(touch -> new StrongSignal(touch.productId(), touch.at(), weight))
+                .forEach(signals::add);
     }
 
     /**
@@ -590,9 +612,7 @@ public class BuyerRecommendationService {
                     .append(")");
         }
         if (!excludedProductIds.isEmpty()) {
-            where.append(" AND p.product_id NOT IN (")
-                    .append(excludedProductIds.stream().map(id -> "?").collect(Collectors.joining(",")))
-                    .append(")");
+            where.append(" AND p.product_id <> ALL (?::bigint[])");
         }
 
         String sql = """
@@ -609,7 +629,9 @@ public class BuyerRecommendationService {
         List<Object> allArgs = new ArrayList<>(args);
         allArgs.add(buyerId);
         allArgs.addAll(blockedSellerIds);
-        allArgs.addAll(excludedProductIds);
+        if (!excludedProductIds.isEmpty()) {
+            allArgs.add(excludedIdsArray(excludedProductIds));
+        }
         allArgs.add(MAX_CANDIDATES);
 
         return jdbcTemplate.queryForList(sql, Long.class, allArgs.toArray());

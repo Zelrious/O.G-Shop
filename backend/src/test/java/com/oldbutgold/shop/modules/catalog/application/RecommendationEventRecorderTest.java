@@ -22,13 +22,13 @@ class RecommendationEventRecorderTest {
     }
 
     @Test
-    void impressionFailureKeepsResponseWithoutRequestId() {
+    void deliveryFailureKeepsResponseWithoutRequestId() {
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
         when(jdbc.batchUpdate(anyString(), anyList())).thenThrow(new DataAccessResourceFailureException("db down"));
         RecommendationEventRecorder recorder = new RecommendationEventRecorder(jdbc);
         var response = new CatalogDtos.RecommendationResponse(List.of(item(1), item(2)), 2, "POPULAR");
 
-        var result = recorder.recordImpressions(response, RecommendationEventRecorder.SURFACE_HOME, 7L, null);
+        var result = recorder.recordDelivery(response, RecommendationEventRecorder.SURFACE_HOME, 7L, null);
 
         assertThat(result.items()).hasSize(2);
         assertThat(result.requestId()).isNull();
@@ -40,7 +40,7 @@ class RecommendationEventRecorderTest {
         RecommendationEventRecorder recorder = new RecommendationEventRecorder(jdbc);
         var response = new CatalogDtos.RecommendationResponse(List.of(), 0, "SIMILAR");
 
-        var result = recorder.recordImpressions(response, RecommendationEventRecorder.SURFACE_PRODUCT_DETAIL, null, 5L);
+        var result = recorder.recordDelivery(response, RecommendationEventRecorder.SURFACE_PRODUCT_DETAIL, null, 5L);
 
         assertThat(result.requestId()).isNull();
         verifyNoInteractions(jdbc);
@@ -52,7 +52,7 @@ class RecommendationEventRecorderTest {
         RecommendationEventRecorder recorder = new RecommendationEventRecorder(jdbc);
         var response = new CatalogDtos.RecommendationResponse(List.of(item(3)), 1, "SIMILAR");
 
-        var result = recorder.recordImpressions(response, RecommendationEventRecorder.SURFACE_PRODUCT_DETAIL, null, 5L);
+        var result = recorder.recordDelivery(response, RecommendationEventRecorder.SURFACE_PRODUCT_DETAIL, null, 5L);
 
         assertThat(result.requestId()).hasSize(36);
     }

@@ -96,6 +96,12 @@ export const HomePage: React.FC = () => {
     };
   }, [buyerUserId, fetchRecommendations]);
 
+  useEffect(() => {
+    if (isRecOwnerSynced && !showRecLoading && !recError && recommendations.length > 0 && recRequestId) {
+      void marketplaceApi.reportRecommendationImpressions(recRequestId);
+    }
+  }, [isRecOwnerSynced, showRecLoading, recError, recommendations.length, recRequestId]);
+
   const handleRecommendationClick = useCallback(
     async (product: ProductSummary, event: React.MouseEvent<HTMLAnchorElement>) => {
       // TASK-0146: mở tab mới cũng tính là một lượt bấm.

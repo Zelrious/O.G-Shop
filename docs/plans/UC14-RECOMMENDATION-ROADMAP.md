@@ -25,7 +25,7 @@ Số liệu kiểm tra trên DB dev ngày 06/12.
 
 1. **Chưa chứng minh được chất lượng bằng dữ liệu thật.** Đánh giá offline chỉ có 31 người mua, và ngưỡng 0,65 được chọn trên chính dữ liệu đó (Recall@8: heuristic 0,258, có điểm nghĩa 0,452). Tỉ lệ bấm thật (CTR) mới bắt đầu ghi từ 06/12.
 2. **Chưa có dashboard tỉ lệ bấm cho admin.** Hiện chỉ xem được bằng câu SQL trong `docs/modules/catalog.md`.
-3. **Số liệu trên dev bị lệch.** React StrictMode gọi API 2 lần nên mỗi lần mở trang ghi 2 bộ lượt hiển thị, làm tỉ lệ bấm thấp đi một nửa. Chưa có chính sách dọn dữ liệu cũ (lượt hiển thị của khách tăng theo lượt xem trang chi tiết).
+3. **Chưa có chính sách dọn dữ liệu cũ.** Từ V74, CTR chỉ đếm lượt hiển thị giao diện xác nhận. Dùng dữ liệu sau V74 để đánh giá chất lượng.
 4. **Khả năng mở rộng.** Truy vấn tìm láng giềng sắp xếp thêm theo `created_at` nên không dùng được index HNSW. Chưa ảnh hưởng với 46 tin, nhưng sẽ chậm khi lên hàng nghìn tin.
 5. **Tin mới phải chờ tối đa khoảng 60 giây** mới có vector (`RECOMMENDATION_EMBEDDING_INDEXER_DELAY_MS`). Trong lúc đó tin vẫn được gợi ý theo heuristic.
 6. **Chưa dùng ảnh**, chỉ dùng chữ. Đây là phần mở rộng, không bắt buộc.
@@ -37,7 +37,7 @@ Mỗi bước là một task riêng. Mỗi bước đều phải trình phương
 
 | Thứ tự | Việc | Kết quả mong đợi | Điều kiện bắt đầu |
 |---|---|---|---|
-| 1 | Dashboard tỉ lệ bấm cho admin (UC80): theo nguồn, nơi hiển thị, vị trí, khoảng ngày. Lọc lượt hiển thị trùng: đếm theo (người xem hoặc khách, món, nơi hiển thị) trong một khoảng ngắn, hoặc gộp theo request gần nhau. | Đọc được tỉ lệ bấm trong app; số liệu dev không còn bị nhân đôi. | Không có. Làm được ngay. |
+| 1 | Dashboard tỉ lệ bấm cho admin (UC80): theo nguồn, nơi hiển thị, vị trí, khoảng ngày. Dùng lượt hiển thị xác nhận từ V74. | Đọc được tỉ lệ bấm trong app. | Không có. Làm được ngay. |
 | 2 | Đánh giá lại ngưỡng 0,65 và trọng số 0,6 trên dữ liệu bấm thật (bổ sung đầu vào cho `tools/eval_recommendations.py`); cân nhắc so sánh A/B giữa heuristic và có điểm nghĩa theo nhóm người dùng. | Ngưỡng và trọng số có căn cứ ngoài bộ dữ liệu đã dùng để chọn. | Có vài tuần dữ liệu `recommendation_events`. |
 | 3 | Chính sách dọn `recommendation_events` (ví dụ giữ 180 ngày, hoặc gộp theo ngày). | Bảng không phình vô hạn. | Sau bước 1. |
 | 4 | Truy vấn láng giềng dùng được HNSW: lấy top-K theo `<=>` trước, rồi mới lọc và sắp xếp phụ ở lớp ngoài. | Thời gian truy vấn ổn định khi số tin tăng. | Khi số tin ACTIVE vượt vài nghìn, hoặc đo thấy chậm. |

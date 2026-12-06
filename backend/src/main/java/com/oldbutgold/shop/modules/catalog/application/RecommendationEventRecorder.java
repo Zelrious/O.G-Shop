@@ -5,6 +5,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -38,10 +39,10 @@ public class RecommendationEventRecorder {
     }
 
     /**
-     * Ghi lượt hiển thị cho mọi món trong danh sách và gắn {@code requestId} vào phản hồi.
+     * Lưu danh sách đã trả và gắn {@code requestId} vào phản hồi để xác nhận hiển thị sau đó.
      * Danh sách rỗng thì không ghi gì.
      */
-    public CatalogDtos.RecommendationResponse recordImpressions(CatalogDtos.RecommendationResponse response,
+    public CatalogDtos.RecommendationResponse recordDelivery(CatalogDtos.RecommendationResponse response,
                                                                 String surface,
                                                                 Long viewerId,
                                                                 Long anchorProductId) {
@@ -60,36 +61,57 @@ public class RecommendationEventRecorder {
                     """
                     INSERT INTO public.recommendation_events(
                         request_id, event_type, surface, source, product_id, anchor_product_id, position, user_id
-                    ) VALUES (?::uuid, 'IMPRESSION', ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?::uuid, 'SERVED', ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (request_id, product_id, event_type) DO NOTHING
                     """,
                     rows);
             return response.withRequestId(requestId.toString());
         } catch (Exception ex) {
-            log.warn("Không ghi được lượt hiển thị gợi ý (surface={}, source={}): {}",
+            log.warn("Không lưu được danh sách gợi ý đã trả (surface={}, source={}): {}",
                     surface, response.source(), ex.getMessage());
             return response;
         }
     }
 
+    /** Xác nhận danh sách đã được giao diện hiển thị. Gửi lặp không tăng số lượt hiển thị. */
+    public void confirmImpressions(String requestId, Long viewerId) {
+        UUID id = parseRequestId(requestId);
+        if (id == null) {
+            return;
+        }
+        jdbcTemplate.update("""
+                UPDATE public.recommendation_events
+                SET event_type = 'IMPRESSION', occurred_at = now()
+                WHERE request_id = ?::uuid AND event_type = 'SERVED'
+                  AND occurred_at >= now() - (?::bigint * interval '1 second')
+                  AND (user_id IS NULL OR user_id = ?::bigint)
+                """, id, CLICK_WINDOW.toSeconds(), viewerId);
+    }
+
     /**
-     * Ghi lượt bấm. Chỉ nhận khi món đó nằm trong danh sách đã trả cho {@code requestId}, trong
-     * {@link #CLICK_WINDOW}, và người bấm khớp người đã xem (danh sách của khách thì ai cũng bấm được).
+     * Ghi lượt bấm trong cửa sổ theo dõi của danh sách đã trả cho người xem.
+     * Khi lượt bấm tới trước yêu cầu xác nhận, chỉ xác nhận món đã bấm.
      */
+    @Transactional
     public ClickResult recordClick(String requestId, long productId, Long viewerId) {
-        UUID id;
-        try {
-            id = UUID.fromString(requestId);
-        } catch (IllegalArgumentException | NullPointerException ex) {
+        UUID id = parseRequestId(requestId);
+        if (id == null) {
             return ClickResult.NOT_FOUND;
         }
+        long windowSeconds = CLICK_WINDOW.toSeconds();
+        jdbcTemplate.update("""
+                UPDATE public.recommendation_events
+                SET event_type = 'IMPRESSION', occurred_at = now()
+                WHERE request_id = ?::uuid AND product_id = ? AND event_type = 'SERVED'
+                  AND occurred_at >= now() - (?::bigint * interval '1 second')
+                  AND (user_id IS NULL OR user_id = ?::bigint)
+                """, id, productId, windowSeconds, viewerId);
         String impressionFilter = """
                 FROM public.recommendation_events
                 WHERE request_id = ?::uuid AND product_id = ? AND event_type = 'IMPRESSION'
                   AND occurred_at >= now() - (?::bigint * interval '1 second')
                   AND (user_id IS NULL OR user_id = ?::bigint)
                 """;
-        long windowSeconds = CLICK_WINDOW.toSeconds();
         Integer impressions = jdbcTemplate.queryForObject(
                 "SELECT count(*) " + impressionFilter, Integer.class, id, productId, windowSeconds, viewerId);
         if (impressions == null || impressions == 0) {
@@ -106,5 +128,13 @@ public class RecommendationEventRecorder {
                 """,
                 id, productId, windowSeconds, viewerId);
         return inserted > 0 ? ClickResult.RECORDED : ClickResult.DUPLICATE;
+    }
+
+    private static UUID parseRequestId(String requestId) {
+        try {
+            return requestId == null ? null : UUID.fromString(requestId);
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
     }
 }

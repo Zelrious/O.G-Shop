@@ -140,7 +140,7 @@ public class CatalogController {
         CatalogDtos.RecommendationResponse response = buyerRecommendationService != null
                 ? buyerRecommendationService.similarProducts(productId, viewerId, limit)
                 : new CatalogDtos.RecommendationResponse(List.of(), 0, CatalogDtos.RecommendationResponse.SIMILAR);
-        response = withImpressions(response, RecommendationEventRecorder.SURFACE_PRODUCT_DETAIL, viewerId, productId);
+        response = withRecommendationRequestId(response, RecommendationEventRecorder.SURFACE_PRODUCT_DETAIL, viewerId, productId);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore().cachePrivate())
                 .body(response);
@@ -155,10 +155,22 @@ public class CatalogController {
         CatalogDtos.RecommendationResponse response = buyerRecommendationService != null
                 ? buyerRecommendationService.recommendForBuyer(buyerId, limit)
                 : new CatalogDtos.RecommendationResponse(List.of(), 0);
-        response = withImpressions(response, RecommendationEventRecorder.SURFACE_HOME, buyerId, null);
+        response = withRecommendationRequestId(response, RecommendationEventRecorder.SURFACE_HOME, buyerId, null);
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore().cachePrivate())
                 .body(response);
+    }
+
+    @PostMapping("/catalog/recommendations/{requestId}/impressions")
+    public ResponseEntity<Void> confirmRecommendationImpressions(
+            @PathVariable String requestId,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        if (recommendationEventRecorder != null) {
+            Long viewerId = jwt != null ? Long.parseLong(jwt.getSubject()) : null;
+            recommendationEventRecorder.confirmImpressions(requestId, viewerId);
+        }
+        return ResponseEntity.noContent().build();
     }
 
     /**
@@ -182,10 +194,10 @@ public class CatalogController {
                 : ResponseEntity.noContent().build();
     }
 
-    private CatalogDtos.RecommendationResponse withImpressions(CatalogDtos.RecommendationResponse response,
+    private CatalogDtos.RecommendationResponse withRecommendationRequestId(CatalogDtos.RecommendationResponse response,
                                                                String surface, Long viewerId, Long anchorProductId) {
         return recommendationEventRecorder != null
-                ? recommendationEventRecorder.recordImpressions(response, surface, viewerId, anchorProductId)
+                ? recommendationEventRecorder.recordDelivery(response, surface, viewerId, anchorProductId)
                 : response;
     }
 

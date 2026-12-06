@@ -30,15 +30,17 @@ public class EmbeddingClient {
 
     private final RestClient restClient;
     private final int expectedDimension;
+    private final String expectedModel;
 
     @Autowired
     public EmbeddingClient(EmbeddingProperties properties) {
-        this(buildRestClient(properties), EXPECTED_DIMENSION);
+        this(buildRestClient(properties), EXPECTED_DIMENSION, properties.modelName());
     }
 
-    EmbeddingClient(RestClient restClient, int expectedDimension) {
+    EmbeddingClient(RestClient restClient, int expectedDimension, String expectedModel) {
         this.restClient = restClient;
         this.expectedDimension = expectedDimension;
+        this.expectedModel = expectedModel;
     }
 
     private static RestClient buildRestClient(EmbeddingProperties properties) {
@@ -77,6 +79,9 @@ public class EmbeddingClient {
 
             if (response == null || response.vectors() == null) {
                 throw new EmbeddingUnavailableException("Dịch vụ embedding không trả về dữ liệu vector.");
+            }
+            if (!expectedModel.equals(response.model())) {
+                throw new EmbeddingUnavailableException("Model trả về không khớp với model embedding đã cấu hình.");
             }
             if (response.dim() != expectedDimension) {
                 throw new EmbeddingUnavailableException(

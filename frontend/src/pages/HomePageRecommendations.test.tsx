@@ -326,6 +326,7 @@ describe('HomePage — UC14 Buyer Recommendations', () => {
       source: 'PERSONALIZED',
       requestId: 'req-home-1',
     });
+    const impressionSpy = vi.spyOn(marketplaceApi, 'reportRecommendationImpressions').mockResolvedValue();
     const reportSpy = vi.spyOn(marketplaceApi, 'reportRecommendationClick').mockResolvedValue();
     vi.spyOn(marketplaceApi, 'fetchLiveProductStatus').mockResolvedValue({
       state: 'ACTIVE',
@@ -352,6 +353,7 @@ describe('HomePage — UC14 Buyer Recommendations', () => {
     );
 
     fireEvent.click(await screen.findByRole('link', { name: /Xem chi tiết Máy ảnh được gợi ý/i }));
+    expect(impressionSpy).toHaveBeenCalledExactlyOnceWith('req-home-1');
     expect(reportSpy).toHaveBeenCalledWith('req-home-1', 501);
     expect(await screen.findByTestId('uc13-detail-page')).toBeInTheDocument();
   });
