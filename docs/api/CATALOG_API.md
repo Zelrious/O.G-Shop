@@ -180,17 +180,26 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - **Quyền truy cập:** Công khai. Khi có token: bỏ tin của chính người xem và người bán bị chặn mua (`PURCHASE`/`ALL`, hai chiều); nếu không đọc được danh sách chặn trả 503 `RECOMMENDATION_UNAVAILABLE`.
 - **Cách chọn:** danh mục chung với món đang xem cộng số từ khóa trùng trong tiêu đề (bỏ số và từ phổ biến); bỏ chính món đó và tin không công khai; tối đa 2 món/người bán, 3 món/danh mục chính.
 - Món không tồn tại hoặc không công khai: 200 với danh sách rỗng. Không ghi lượt xem. `Cache-Control: private, no-store`.
-- Phản hồi: `{ "items": [ProductSummary], "total": n, "source": "SIMILAR" }`.
+- Phản hồi: `{ "items": [ProductSummary], "total": n, "source": "SIMILAR", "requestId": "uuid" | null }` (`requestId` từ TASK-0146, xem mục 1.6).
 
 - **TASK-0144:** khi bật `RECOMMENDATION_SEMANTIC_ENABLED`, ứng viên được gộp thêm 50 tin gần nghĩa nhất (vector bge-m3 trong `product_embeddings`) và xếp theo `0,6·độ tương đồng + 0,4·điểm heuristic chuẩn hóa`. Bộ lọc, giới hạn đa dạng hóa và định dạng phản hồi giữ nguyên. Thiếu vector hoặc lỗi thì trả kết quả như cũ. TASK-0145: chỉ tin có độ tương đồng ≥ `min-similarity` (mặc định 0,65) mới được cộng điểm ngữ nghĩa.
 
 ### 1.5. Gợi ý cho Người mua (UC14)
 
 - **Endpoint:** `GET /api/v1/catalog/recommendations?limit=8` — chỉ `BUYER`.
-- Phản hồi: `{ "items": [...], "total": n, "source": "PERSONALIZED" | "POPULAR" }`.
+- Phản hồi: `{ "items": [...], "total": n, "source": "PERSONALIZED" | "POPULAR", "requestId": "uuid" | null }` (`requestId` từ TASK-0146, xem mục 1.6).
 - `PERSONALIZED`: theo lịch sử 90 ngày của chính Người mua (xem, tìm kiếm, giỏ hàng, đơn đã mua, trả giá). Món đã xem/để trong giỏ/đã mua/đã trả giá không được gợi ý lại.
 - `POPULAR` (UC14 3a): chưa có lịch sử hoặc lịch sử chưa khớp tin nào — món được nhiều người khác nhau xem trong 30 ngày, thiếu thì bù tin mới đăng; vẫn bỏ tin của chính mình và người bán bị chặn.
 - **TASK-0144:** khi bật ngữ nghĩa, vector sở thích được tính từ các món trong lịch sử (trọng số tín hiệu × bán rã 7 ngày) và trộn điểm như mục 1.4. Món đã tương tác vẫn bị loại; `POPULAR` giữ nguyên. API không đổi.
+
+### 1.6. Lượt hiển thị và lượt bấm gợi ý — TASK-0146
+
+- Mục 1.4 và 1.5 có thêm trường `requestId` (UUID) trong phản hồi. Server ghi một lượt hiển thị (`IMPRESSION`) cho mỗi món ngay khi trả danh sách, kèm vị trí, nguồn và nơi hiển thị (`HOME` cho 1.5, `PRODUCT_DETAIL` cho 1.4). Danh sách rỗng hoặc ghi lỗi thì `requestId = null`; danh sách vẫn trả bình thường.
+- **Endpoint:** `POST /api/v1/catalog/recommendations/{requestId}/clicks`, body `{ "productId": 123 }`. Công khai (khách bấm được khối "tương tự"); có token thì gửi kèm.
+- `204`: đã ghi, hoặc đã ghi trước đó (bấm lặp không tạo dòng mới).
+- `404`: `requestId` không tồn tại/sai định dạng, món không có trong danh sách của request đó, quá 24 giờ, hoặc người bấm khác người đã nhận danh sách (danh sách của người mua thì khách và người khác không bấm thay được).
+- `400`: thiếu hoặc sai `productId`.
+- Client không chờ API này; lỗi không chặn việc mở trang sản phẩm.
 
 ## 2. Seller Endpoints (Quản lý tin đăng Người bán)
 

@@ -77,6 +77,8 @@ export interface RecommendationResponse {
   items: ProductSummary[];
   total: number;
   source?: RecommendationSource;
+  /** TASK-0146: mã lần trả danh sách; gửi lại khi người dùng bấm vào một món. */
+  requestId?: string | null;
 }
 
 export interface ProductFilterParams {

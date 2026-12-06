@@ -319,5 +319,41 @@ describe('HomePage — UC14 Buyer Recommendations', () => {
     expect(await screen.findByText('Bàn phím theo sở thích')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Gợi ý cho bạn' })).toBeInTheDocument();
   });
+  it('reports the click with the response requestId before navigating (TASK-0146)', async () => {
+    vi.spyOn(marketplaceApi, 'getRecommendations').mockResolvedValue({
+      items: [makeProduct(501, 'Máy ảnh được gợi ý')],
+      total: 1,
+      source: 'PERSONALIZED',
+      requestId: 'req-home-1',
+    });
+    const reportSpy = vi.spyOn(marketplaceApi, 'reportRecommendationClick').mockResolvedValue();
+    vi.spyOn(marketplaceApi, 'fetchLiveProductStatus').mockResolvedValue({
+      state: 'ACTIVE',
+      product: {
+        ...makeProduct(501, 'Máy ảnh được gợi ý'),
+        description: 'Tốt',
+        usageDuration: null,
+        defects: null,
+        repairHistory: null,
+        includedAccessories: null,
+        media: [],
+      },
+    });
+
+    render(
+      <AuthContext.Provider value={makeAuth(50, ['BUYER'])}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/products/:id" element={<div data-testid="uc13-detail-page">UC13 Detail</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    fireEvent.click(await screen.findByRole('link', { name: /Xem chi tiết Máy ảnh được gợi ý/i }));
+    expect(reportSpy).toHaveBeenCalledWith('req-home-1', 501);
+    expect(await screen.findByTestId('uc13-detail-page')).toBeInTheDocument();
+  });
 });
 

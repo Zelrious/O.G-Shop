@@ -1,16 +1,23 @@
 # Project Backlog
 
+## TASK-0146 — Đo lượt hiển thị/bấm gợi ý, bật ngữ nghĩa trên dev / đã commit
+
+- [x] V73 `recommendation_events`, `requestId`, API lượt bấm có kiểm tra, frontend gửi lượt bấm, khôi phục index `interaction_events`, test, SQL tỉ lệ bấm.
+- [x] Khởi động lại backend 8080 với DB local, đổi container DB dev sang image pgvector; V72/V73 đã chạy, thử trên giao diện đạt.
+- [ ] Xóa container `og-shop-postgres-alpine-old` và backup `output/db-backup-2026-12-06/` khi không cần quay lại; sửa nhãn mạng `og-shop_default` để `docker compose` quản lý lại container DB.
+- [ ] Dashboard tỉ lệ bấm cho admin; chính sách dọn dữ liệu lượt hiển thị cũ.
+
 ## TASK-0144 — Gợi ý UC14 giai đoạn 3 (ngữ nghĩa pgvector) / chưa commit
 
 - [x] Dịch vụ embedding bge-m3, V72, job nền, trộn điểm cho tương tự và cá nhân, tự lùi, test unit + Postgres, script đánh giá offline.
 - [x] Ngưỡng độ tương đồng tối thiểu: xong ở TASK-0145 (0,65). Đo lại khi có thêm dữ liệu hoặc đổi model.
-- [ ] Bật trên dev: chạy dịch vụ embedding, đặt `EMBEDDING_INTERNAL_TOKEN` hai phía, `RECOMMENDATION_SEMANTIC_ENABLED=true`; thêm vào docker-compose/script khởi động.
+- [x] Bật trên dev: token hai phía, cờ bật, hướng dẫn trong README dịch vụ (TASK-0146). Không đưa vào docker-compose (image torch nặng).
 - [ ] Truy vấn láng giềng dùng được index HNSW khi số tin lớn.
 
 ## TASK-0142 — Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem / chưa commit
 
 - [x] Tín hiệu giỏ/đơn/trả giá, POPULAR cho người mới, `/products/{id}/similar` + khối UI, `track=false` + chặn VIEW lặp 10 phút.
-- [ ] Migration index `public.interaction_events(user_id, occurred_at)` và `(product_id, occurred_at)` khi dữ liệu lớn (hiện quét toàn bảng).
+- [x] Index `interaction_events` tạo lại ở V73 (TASK-0146).
 - [ ] Ca test hành vi riêng cho tín hiệu "đã mua" (hiện chỉ chạy SQL).
 - [ ] Cập nhật chương UC14 trong báo cáo Google Docs theo 3a mới (spec local đã sửa).
 - [ ] Số lượt xem UC80 từ 06/12 sẽ thấp hơn trước (đã bỏ đếm dư) — lưu ý khi so sánh báo cáo.

@@ -35,6 +35,28 @@ python services/embedding-service/app.py
 
 Dịch vụ lắng nghe mặc định tại `http://127.0.0.1:8002`.
 
+## Bật gợi ý ngữ nghĩa trên môi trường dev (TASK-0146)
+
+1. Tạo token ngẫu nhiên và đặt **cùng một giá trị** ở hai file local (cả hai đều bị `.gitignore`, không commit):
+   - `services/embedding-service/.env`: `EMBEDDING_INTERNAL_TOKEN=<token>`;
+   - `backend/.env` (và `.env` ở gốc nếu bạn chạy backend từ gốc repo): `EMBEDDING_INTERNAL_TOKEN=<token>`, `EMBEDDING_SERVICE_URL=http://127.0.0.1:8002`, `RECOMMENDATION_SEMANTIC_ENABLED=true`.
+
+   ```powershell
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+
+2. Chạy dịch vụ trong một cửa sổ riêng. Lần đầu nạp model mất khoảng 1 phút; model `BAAI/bge-m3` (khoảng 4,3 GB trong cache) được tải về cache của Hugging Face nếu máy chưa có:
+
+   ```powershell
+   python services/embedding-service/app.py
+   ```
+
+   Kiểm tra: `GET http://127.0.0.1:8002/api/v1/embeddings/health` trả `"ready": true`.
+
+3. Khởi động lại backend. Flyway chạy V72 (bảng vector) và V73 (lượt hiển thị/bấm). Job nền `ProductEmbeddingIndexer` tạo vector cho tin ACTIVE theo lô 32 tin, mỗi 60 giây (`RECOMMENDATION_EMBEDDING_INDEXER_DELAY_MS`).
+
+Dịch vụ tắt hoặc lỗi thì API gợi ý vẫn trả 200 bằng thuật toán heuristic. Muốn tắt hẳn, đặt `RECOMMENDATION_SEMANTIC_ENABLED=false`.
+
 ## Cách chạy test
 
 Bộ test dùng `FakeEmbedder` nên chạy nhanh và không cần tải model thật:

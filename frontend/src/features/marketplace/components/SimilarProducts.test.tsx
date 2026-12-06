@@ -67,4 +67,20 @@ describe('SimilarProducts (TASK-0142)', () => {
     expect(await screen.findByText('Chân máy ảnh')).toBeInTheDocument();
     expect(spy).toHaveBeenCalledTimes(2);
   });
+  it('reports a click on a similar product with the response requestId (TASK-0146)', async () => {
+    vi.spyOn(marketplaceApi, 'getSimilarProducts').mockResolvedValue({
+      items: [makeProduct(21, 'Đèn flash Godox')],
+      total: 1,
+      source: 'SIMILAR',
+      requestId: 'req-similar-1',
+    });
+    const reportSpy = vi.spyOn(marketplaceApi, 'reportRecommendationClick').mockResolvedValue();
+
+    renderBlock(20);
+
+    const link = (await screen.findAllByRole('link')).find((a) => a.getAttribute('href') === '/products/21');
+    expect(link).toBeDefined();
+    fireEvent.click(link!);
+    expect(reportSpy).toHaveBeenCalledWith('req-similar-1', 21);
+  });
 });

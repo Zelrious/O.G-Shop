@@ -23,6 +23,7 @@ export const HomePage: React.FC = () => {
 
   const [recommendations, setRecommendations] = useState<ProductSummary[]>([]);
   const [recSource, setRecSource] = useState<RecommendationSource>('PERSONALIZED');
+  const [recRequestId, setRecRequestId] = useState<string | null>(null);
   const [recOwnerId, setRecOwnerId] = useState<number | null>(null);
   const [recLoading, setRecLoading] = useState(false);
   const [recError, setRecError] = useState<string | null>(null);
@@ -65,6 +66,7 @@ export const HomePage: React.FC = () => {
         }
         setRecOwnerId(targetBuyerId);
         setRecommendations(res.items || []);
+        setRecRequestId(res.requestId ?? null);
         setRecSource(res.source === 'POPULAR' ? 'POPULAR' : 'PERSONALIZED');
         setRecLoading(false);
       })
@@ -96,6 +98,8 @@ export const HomePage: React.FC = () => {
 
   const handleRecommendationClick = useCallback(
     async (product: ProductSummary, event: React.MouseEvent<HTMLAnchorElement>) => {
+      // TASK-0146: mở tab mới cũng tính là một lượt bấm.
+      void marketplaceApi.reportRecommendationClick(recRequestId, product.productId);
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
         return;
       }
@@ -127,7 +131,7 @@ export const HomePage: React.FC = () => {
         );
       }
     },
-    [fetchRecommendations, navigate]
+    [fetchRecommendations, navigate, recRequestId]
   );
 
   const [categories, setCategories] = useState<Category[]>([]);

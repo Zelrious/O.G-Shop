@@ -260,4 +260,25 @@ export const marketplaceApi = {
     }
     return (await res.json()) as RecommendationResponse;
   },
+
+  /**
+   * TASK-0146 — báo lượt bấm vào một món trong danh sách gợi ý để đo tỉ lệ bấm.
+   * Không bao giờ ném lỗi: lỗi mạng hay 404 không được chặn việc mở trang sản phẩm.
+   */
+  async reportRecommendationClick(requestId: string | null | undefined, productId: number): Promise<void> {
+    if (!requestId) return;
+    try {
+      await authApi.authorizedFetch(
+        `/catalog/recommendations/${encodeURIComponent(requestId)}/clicks`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ productId }),
+          keepalive: true,
+        }
+      );
+    } catch {
+      // Bỏ qua: đo lường không được ảnh hưởng điều hướng.
+    }
+  },
 };

@@ -15,6 +15,7 @@ interface SimilarProductsProps {
  */
 export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, limit = 6 }) => {
   const [items, setItems] = useState<ProductSummary[]>([]);
+  const [requestId, setRequestId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -30,11 +31,13 @@ export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, lim
       .then((res) => {
         if (controller.signal.aborted) return;
         setItems(res.items || []);
+        setRequestId(res.requestId ?? null);
         setLoading(false);
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
         setItems([]);
+        setRequestId(null);
         setError(err instanceof Error ? err.message : 'Không thể tải sản phẩm tương tự.');
         setLoading(false);
       });
@@ -74,7 +77,13 @@ export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, lim
       ) : (
         <div className="og-marketplace-grid" role="feed" aria-label="Danh sách sản phẩm tương tự">
           {items.map((product) => (
-            <ProductCard key={product.productId} product={product} />
+            <ProductCard
+              key={product.productId}
+              product={product}
+              onCardClick={(clicked) => {
+                void marketplaceApi.reportRecommendationClick(requestId, clicked.productId);
+              }}
+            />
           ))}
         </div>
       )}

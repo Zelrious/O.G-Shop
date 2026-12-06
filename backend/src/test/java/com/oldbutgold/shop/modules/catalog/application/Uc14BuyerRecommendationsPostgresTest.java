@@ -245,8 +245,11 @@ class Uc14BuyerRecommendationsPostgresTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        // Deterministic stable ordering across repeated calls
-        assertThat(resA1).isEqualTo(resA2);
+        // Deterministic stable ordering across repeated calls (requestId mới mỗi lần — TASK-0146)
+        com.fasterxml.jackson.databind.node.ObjectNode stableA1 = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(resA1);
+        com.fasterxml.jackson.databind.node.ObjectNode stableA2 = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(resA2);
+        assertThat(stableA1.remove("requestId").asText()).isNotEqualTo(stableA2.remove("requestId").asText());
+        assertThat(stableA1).isEqualTo(stableA2);
 
         JsonNode jsonA = objectMapper.readTree(resA1);
         List<Long> idsA = extractProductIds(jsonA);

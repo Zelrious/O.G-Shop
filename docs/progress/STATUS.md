@@ -1,5 +1,11 @@
 # Project Status
 
+## Đo lượt hiển thị/bấm của gợi ý, bật ngữ nghĩa trên dev — TASK-0146 / 2026-12-06
+
+- V73 `recommendation_events`: server ghi lượt hiển thị khi trả danh sách gợi ý (trang chủ, "tương tự") và trả `requestId`; `POST /catalog/recommendations/{requestId}/clicks` chỉ nhận món có trong danh sách đó, trong 24 giờ, đúng người xem. Frontend gửi lượt bấm, không chặn điều hướng. V73 tạo lại 2 index `interaction_events` bị mất ở V22.
+- Dev: token embedding đặt ở `services/embedding-service/.env` và `backend/.env` (gitignore), `RECOMMENDATION_SEMANTIC_ENABLED=true`, dịch vụ chạy ở 8002. Container DB dev đổi từ `postgres:17-alpine` (thiếu thư viện pgvector) sang `pgvector/pgvector:pg17`, giữ volume, có backup và REINDEX. Backend 8080 đã chạy V72/V73, 46/46 tin có vector, bấm thử trên giao diện ghi đúng. Backend local phải dùng `LOCAL_DB_*` vì `DB_URL` trong `.env` trỏ DB cloud.
+- Kiểm chứng: backend 1786/0 lỗi; Postgres UC14 23/23 (DB mới bật/tắt, DB dùng lại); frontend 430 đạt, tsc/eslint sạch; app thật trên bản sao DB đạt (404 khi bấm thay người khác, bấm lặp không ghi trùng, SQL tỉ lệ bấm chạy được). Đã commit trên nhánh `feat/uc14-recommendations`. [Task](archive/TASK-0146-recommendation-events-and-dev-enable.md)
+
 ## Ngưỡng độ tương đồng 0,65 cho gợi ý ngữ nghĩa — TASK-0145 / 2026-12-06
 
 - Độ tương đồng dưới `RECOMMENDATION_SEMANTIC_MIN_SIMILARITY` (mặc định 0,65) không được cộng điểm ngữ nghĩa; láng giềng dưới ngưỡng bị lọc trong SQL. Lý do: bge-m3 cho cosine cặp cùng/khác danh mục gần như chồng nhau (trung vị 0,588/0,549).

@@ -1,5 +1,30 @@
 # Catalog Module
 
+## Đo lượt hiển thị và lượt bấm của gợi ý — TASK-0146 / 2026-12-06
+
+- Bảng `public.recommendation_events` (V73): mỗi dòng là một lượt `IMPRESSION` hoặc `CLICK` của một món trong một lần trả danh sách (`request_id`), kèm `surface` (`HOME` / `PRODUCT_DETAIL`), `source` (`PERSONALIZED` / `POPULAR` / `SIMILAR`), `position` (từ 0), `anchor_product_id` (tin gốc của khối "tương tự") và `user_id` (NULL = khách). Khóa duy nhất `(request_id, product_id, event_type)` nên bấm lặp không ghi trùng.
+- `RecommendationEventRecorder` ghi lượt hiển thị ngay trong `CatalogController` khi trả danh sách và gắn `requestId` vào phản hồi; lỗi ghi chỉ log, API gợi ý vẫn trả 200.
+- Lượt bấm (`POST /api/v1/catalog/recommendations/{requestId}/clicks`) chỉ được nhận khi có lượt hiển thị tương ứng trong 24 giờ và người bấm khớp người đã nhận danh sách. Dòng CLICK sao chép nguồn, nơi hiển thị, vị trí từ dòng IMPRESSION nên không thể khai sai.
+- Frontend gửi lượt bấm ở trang chủ (cả khi mở tab mới) và ở khối "Sản phẩm tương tự", không chờ kết quả.
+- V73 cũng tạo lại `ix_interaction_user_recent` và `ix_interaction_product_metric` trên `interaction_events` (có ở V20, mất khi gộp bảng ở V22).
+- Chưa có: dashboard admin, dọn dữ liệu cũ (lượt hiển thị của khách ở trang chi tiết tăng theo lượt xem trang).
+
+Tỉ lệ bấm theo nguồn và nơi hiển thị trong 30 ngày:
+
+```sql
+SELECT surface, source,
+       count(*) FILTER (WHERE event_type = 'IMPRESSION') AS impressions,
+       count(*) FILTER (WHERE event_type = 'CLICK')      AS clicks,
+       round(100.0 * count(*) FILTER (WHERE event_type = 'CLICK')
+             / NULLIF(count(*) FILTER (WHERE event_type = 'IMPRESSION'), 0), 2) AS ctr_percent
+FROM public.recommendation_events
+WHERE occurred_at >= now() - interval '30 days'
+GROUP BY surface, source
+ORDER BY surface, source;
+```
+
+Thay `GROUP BY surface, source` bằng `GROUP BY position` để xem tỉ lệ bấm theo vị trí.
+
 ## Ngưỡng độ tương đồng cho gợi ý ngữ nghĩa — TASK-0145 / 2026-12-06
 
 - `app.recommendation.semantic.min-similarity` (mặc định 0,65, biến `RECOMMENDATION_SEMANTIC_MIN_SIMILARITY`): láng giềng có cosine dưới ngưỡng bị lọc ngay trong SQL (`<=> ≤ 1 − ngưỡng`) và tính `sim = 0` khi trộn điểm. Món không đạt ngưỡng chỉ còn điểm heuristic.

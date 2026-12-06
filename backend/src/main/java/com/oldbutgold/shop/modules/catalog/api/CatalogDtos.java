@@ -58,15 +58,29 @@ public final class CatalogDtos {
     public record RecommendationResponse(
             List<ProductSummaryResponse> items,
             int total,
-            String source
+            String source,
+            /** TASK-0146: mã lần trả danh sách, client gửi lại khi bấm; null nếu không ghi được lượt hiển thị. */
+            String requestId
     ) {
         public static final String PERSONALIZED = "PERSONALIZED";
         public static final String POPULAR = "POPULAR";
         public static final String SIMILAR = "SIMILAR";
 
+        public RecommendationResponse(List<ProductSummaryResponse> items, int total, String source) {
+            this(items, total, source, null);
+        }
+
         public RecommendationResponse(List<ProductSummaryResponse> items, int total) {
             this(items, total, PERSONALIZED);
         }
+
+        public RecommendationResponse withRequestId(String id) {
+            return new RecommendationResponse(items, total, source, id);
+        }
+    }
+
+    /** TASK-0146: lượt bấm vào một món trong danh sách gợi ý. */
+    public record RecommendationClickRequest(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Positive Long productId) {
     }
 
     public record ProductMediaResponse(

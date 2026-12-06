@@ -67,6 +67,8 @@ public class SecurityConfig {
                                 "/api/v1/auth/session",
                                 "/api/v1/auth/logout",
                                 "/api/v1/fulfillment/webhook").permitAll()
+                        // TASK-0146: khách cũng bấm được khối "Sản phẩm tương tự"; server tự kiểm tra lượt bấm khớp lượt hiển thị.
+                        .requestMatchers(HttpMethod.POST, "/api/v1/catalog/recommendations/*/clicks").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/auth/google/config",
                                 "/api/v1/categories",
