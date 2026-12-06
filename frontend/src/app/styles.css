@@ -5041,6 +5041,27 @@ body.og-header-collapsed .og-listing-fixed-header-action {
   padding: 16px 24px 80px;
 }
 
+/* TASK-0142: khối sản phẩm tương tự dưới trang chi tiết */
+.og-similar-products {
+  max-width: 1400px;
+  margin: -48px auto 0;
+  padding: 0 24px 64px;
+}
+
+.og-similar-products__title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  margin: 0 0 14px;
+  color: var(--og-color-text-primary);
+}
+
+.og-similar-products__error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
 .og-product-detail__breadcrumb {
   display: flex;
   align-items: center;

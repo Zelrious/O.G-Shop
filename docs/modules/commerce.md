@@ -1,5 +1,9 @@
 # Commerce Module
 
+## Facade tín hiệu gợi ý cho catalog — TASK-0142 / 2026-12-06
+
+- `RecommendationSignalFacade` (`DefaultRecommendationSignalFacade` + `RecommendationSignalRepository`): `cartProducts(buyerId)` và `purchasedProducts(buyerId, since)` chỉ trả `productId` + thời điểm, tối đa 50 dòng; đơn `PAYMENT_PENDING`/`CANCELLED`/`REFUNDED`/`EXPIRED` không tính. Dùng bởi UC14 ở module catalog.
+
 ## Tồn kho tin LEGACY trong giỏ theo trạng thái — TASK-0137 / 2026-12-05
 
 - Giữ hàng/bán LEGACY_V14 chỉ đổi `status`, không đổi `quantity_*`; một số dòng có `quantity_total > 1`. Giỏ (`CartRepository.findCartItemsWithLiveProduct`) và `CartService.sellableQuantity` (thêm giỏ, đổi số lượng, nhập giỏ) tính LEGACY = 1 khi `ACTIVE`, 0 khi khác. UC83 vẫn dùng bộ đếm thật.

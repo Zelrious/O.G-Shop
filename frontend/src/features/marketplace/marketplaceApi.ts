@@ -212,7 +212,8 @@ export const marketplaceApi = {
   async fetchLiveProductStatus(
     productId: number | string
   ): Promise<{ state: 'ACTIVE'; product: ProductDetail } | { state: 'UNAVAILABLE' }> {
-    const res = await authApi.authorizedFetch(`/products/${productId}`, {
+    // track=false: kiểm tra tình trạng (giỏ hàng, trước khi mở trang) không được tính là lượt xem
+    const res = await authApi.authorizedFetch(`/products/${productId}?track=false`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
@@ -241,5 +242,54 @@ export const marketplaceApi = {
       throw new Error(body.message || `Không thể tải gợi ý sản phẩm (${res.status}).`);
     }
     return (await res.json()) as RecommendationResponse;
+  },
+
+  async getSimilarProducts(
+    productId: number | string,
+    limit = 6,
+    signal?: AbortSignal
+  ): Promise<RecommendationResponse> {
+    const res = await authApi.authorizedFetch(`/products/${productId}/similar?limit=${limit}`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal,
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(body.message || `Không thể tải sản phẩm tương tự (${res.status}).`);
+    }
+    return (await res.json()) as RecommendationResponse;
+  },
+
+  async reportRecommendationImpressions(requestId: string): Promise<void> {
+    try {
+      await authApi.authorizedFetch(
+        `/catalog/recommendations/${encodeURIComponent(requestId)}/impressions`,
+        { method: 'POST', keepalive: true }
+      );
+    } catch {
+      // Đo lường không ảnh hưởng đến việc hiển thị danh sách.
+    }
+  },
+
+  /**
+   * TASK-0146 — báo lượt bấm vào một món trong danh sách gợi ý để đo tỉ lệ bấm.
+   * Không bao giờ ném lỗi: lỗi mạng hay 404 không được chặn việc mở trang sản phẩm.
+   */
+  async reportRecommendationClick(requestId: string | null | undefined, productId: number): Promise<void> {
+    if (!requestId) return;
+    try {
+      await authApi.authorizedFetch(
+        `/catalog/recommendations/${encodeURIComponent(requestId)}/clicks`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ productId }),
+          keepalive: true,
+        }
+      );
+    } catch {
+      // Bỏ qua: đo lường không được ảnh hưởng điều hướng.
+    }
   },
 };

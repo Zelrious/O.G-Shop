@@ -281,5 +281,81 @@ describe('HomePage — UC14 Buyer Recommendations', () => {
     expect(screen.getByText('Sách Manga cho Buyer B')).toBeInTheDocument();
     expect(screen.queryByText('Laptop cũ của Buyer A')).not.toBeInTheDocument();
   });
+  it('labels the section "Đang được quan tâm" when the server falls back to POPULAR items (TASK-0142)', async () => {
+    vi.spyOn(marketplaceApi, 'getRecommendations').mockResolvedValue({
+      items: [makeProduct(401, 'Máy ảnh nhiều người xem')],
+      total: 1,
+      source: 'POPULAR',
+    });
+
+    render(
+      <AuthContext.Provider value={makeAuth(41, ['BUYER'])}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    expect(await screen.findByText('Máy ảnh nhiều người xem')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Đang được quan tâm' })).toBeInTheDocument();
+    expect(screen.getByTestId('recommendations-subtitle')).toHaveTextContent('nhiều người xem gần đây');
+  });
+
+  it('keeps the personalized heading for PERSONALIZED responses', async () => {
+    vi.spyOn(marketplaceApi, 'getRecommendations').mockResolvedValue({
+      items: [makeProduct(402, 'Bàn phím theo sở thích')],
+      total: 1,
+      source: 'PERSONALIZED',
+    });
+
+    render(
+      <AuthContext.Provider value={makeAuth(42, ['BUYER'])}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    expect(await screen.findByText('Bàn phím theo sở thích')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Gợi ý cho bạn' })).toBeInTheDocument();
+  });
+  it('reports the click with the response requestId before navigating (TASK-0146)', async () => {
+    vi.spyOn(marketplaceApi, 'getRecommendations').mockResolvedValue({
+      items: [makeProduct(501, 'Máy ảnh được gợi ý')],
+      total: 1,
+      source: 'PERSONALIZED',
+      requestId: 'req-home-1',
+    });
+    const impressionSpy = vi.spyOn(marketplaceApi, 'reportRecommendationImpressions').mockResolvedValue();
+    const reportSpy = vi.spyOn(marketplaceApi, 'reportRecommendationClick').mockResolvedValue();
+    vi.spyOn(marketplaceApi, 'fetchLiveProductStatus').mockResolvedValue({
+      state: 'ACTIVE',
+      product: {
+        ...makeProduct(501, 'Máy ảnh được gợi ý'),
+        description: 'Tốt',
+        usageDuration: null,
+        defects: null,
+        repairHistory: null,
+        includedAccessories: null,
+        media: [],
+      },
+    });
+
+    render(
+      <AuthContext.Provider value={makeAuth(50, ['BUYER'])}>
+        <MemoryRouter initialEntries={['/']}>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/products/:id" element={<div data-testid="uc13-detail-page">UC13 Detail</div>} />
+          </Routes>
+        </MemoryRouter>
+      </AuthContext.Provider>
+    );
+
+    fireEvent.click(await screen.findByRole('link', { name: /Xem chi tiết Máy ảnh được gợi ý/i }));
+    expect(impressionSpy).toHaveBeenCalledExactlyOnceWith('req-home-1');
+    expect(reportSpy).toHaveBeenCalledWith('req-home-1', 501);
+    expect(await screen.findByTestId('uc13-detail-page')).toBeInTheDocument();
+  });
 });
 

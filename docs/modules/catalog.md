@@ -1,5 +1,62 @@
 # Catalog Module
 
+## Đo lượt hiển thị và lượt bấm của gợi ý — TASK-0146 / 2026-12-06
+
+- Bảng `public.recommendation_events` lưu mỗi món theo `request_id`, nơi hiển thị, nguồn, vị trí và người xem. V74 phân biệt danh sách API đã gửi (`SERVED`) với lượt hiển thị đã được giao diện xác nhận (`IMPRESSION`). Khóa duy nhất `(request_id, product_id, event_type)` ngăn ghi trùng lượt bấm.
+- Frontend gọi `POST /api/v1/catalog/recommendations/{requestId}/impressions` sau khi render kết quả hiện hành. Phản hồi bị giao diện bỏ qua chỉ để lại `SERVED` và không tính vào CTR. Các dòng `IMPRESSION` có từ trước V74 giữ nguyên.
+- Endpoint `POST /api/v1/catalog/recommendations/{requestId}/clicks` kiểm tra món, cửa sổ 24 giờ và người xem. Nếu lượt bấm đến trước xác nhận, nó xác nhận riêng món được bấm. Dòng `CLICK` sao chép nguồn, nơi hiển thị và vị trí từ `IMPRESSION`.
+- V73 cũng tạo lại `ix_interaction_user_recent` và `ix_interaction_product_metric` trên `interaction_events` (có ở V20, mất khi gộp bảng ở V22).
+- Chưa có: dashboard admin, dọn dữ liệu cũ (lượt hiển thị của khách ở trang chi tiết tăng theo lượt xem trang).
+- Đánh giá mức hoàn thiện (khoảng 85%) và lộ trình tiếp theo của UC14: [UC14-RECOMMENDATION-ROADMAP](../plans/UC14-RECOMMENDATION-ROADMAP.md).
+
+Tỉ lệ bấm theo nguồn và nơi hiển thị trong 30 ngày:
+
+```sql
+SELECT surface, source,
+       count(*) FILTER (WHERE event_type = 'IMPRESSION') AS impressions,
+       count(*) FILTER (WHERE event_type = 'CLICK')      AS clicks,
+       round(100.0 * count(*) FILTER (WHERE event_type = 'CLICK')
+             / NULLIF(count(*) FILTER (WHERE event_type = 'IMPRESSION'), 0), 2) AS ctr_percent
+FROM public.recommendation_events
+WHERE occurred_at >= now() - interval '30 days'
+  AND event_type IN ('IMPRESSION', 'CLICK')
+GROUP BY surface, source
+ORDER BY surface, source;
+```
+
+Thay `GROUP BY surface, source` bằng `GROUP BY position` để xem tỉ lệ bấm theo vị trí.
+
+## Ngưỡng độ tương đồng cho gợi ý ngữ nghĩa — TASK-0145 / 2026-12-06
+
+- `app.recommendation.semantic.min-similarity` (mặc định 0,65, biến `RECOMMENDATION_SEMANTIC_MIN_SIMILARITY`): láng giềng có cosine dưới ngưỡng bị lọc ngay trong SQL (`<=> ≤ 1 − ngưỡng`) và tính `sim = 0` khi trộn điểm. Món không đạt ngưỡng chỉ còn điểm heuristic.
+- Lý do: với bge-m3 trên tin ngắn, cặp cùng danh mục có trung vị cosine 0,588, cặp khác danh mục 0,549; khoảng 90% cặp khác danh mục dưới 0,667. Không có ngưỡng thì mọi ứng viên đều được cộng điểm và lấp cuối danh sách.
+- Ngưỡng gắn với model: đổi model phải đo lại bằng `tools/eval_recommendations.py --min-similarity`.
+
+## Gợi ý UC14 giai đoạn 3: trộn điểm ngữ nghĩa bằng pgvector — TASK-0144 / 2026-12-06
+
+- Bảng `public.product_embeddings` (V72): một vector `vector(1024)` cho mỗi tin, kèm `model_name`, `content_hash`, index HNSW cosine. Chỉ chứa nội dung công khai của tin. Xóa bảng thì gợi ý vẫn tự lùi về heuristic.
+- Dịch vụ `services/embedding-service` (FastAPI, `127.0.0.1:8002`, model `BAAI/bge-m3`), bắt buộc header `X-Internal-Token`; thiếu token cấu hình thì trả 503.
+- `ProductEmbeddingIndexer` (`@Scheduled`, mặc định 60 giây): mỗi lượt tối đa 32 tin ACTIVE thiếu vector hoặc đổi nội dung (`sha256(model + "\n" + văn bản)`). Văn bản: `"{title}. {danh mục}. Tình trạng: {condition}. {description≤2000}"`. Dịch vụ lỗi thì ghi một dòng `warn` và thử lại lượt sau.
+- `SemanticRecommendationSupport`: lấy 50 láng giềng gần nhất (`<=>`) với đủ bộ lọc công khai/chặn/loại trừ; "tương tự" dùng vector của tin nguồn, "gợi ý cho bạn" dùng vector sở thích (trung bình có trọng số tín hiệu × bán rã 7 ngày). Điểm cuối `0,6·sim + 0,4·heuristic/maxHeuristic`, sau đó vẫn `isRecommendable` + `diversify`.
+- Bật bằng `RECOMMENDATION_SEMANTIC_ENABLED=true` (mặc định tắt). Tắt, thiếu vector hoặc lỗi SQL thì trả đúng kết quả heuristic. API và `source` không đổi.
+- Giới hạn đã biết: truy vấn láng giềng sắp xếp thêm theo `created_at`, nên không dùng index HNSW (chưa đáng kể với 46 tin). bge-m3 cho cosine khá sát nhau ở văn bản ngắn (0,37–0,69), nên mọi ứng viên đều có điểm ngữ nghĩa dương và cuối danh sách có thể là món ít liên quan; đã thêm ngưỡng ở TASK-0145.
+
+## Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem — TASK-0142 / 2026-12-06
+
+- Tín hiệu mạnh qua facade: `commerce.RecommendationSignalFacade` (giỏ hàng, đơn đã mua không tính hủy/hoàn/hết hạn/chờ thanh toán) và `NegotiatedCheckoutFacade.findOfferedProductsForBuyer` (đề nghị trả giá do Buyer gửi). Trọng số danh mục: trả giá 6, giỏ 5, đã mua 4, xem 3, tìm 3. Các món này cũng bị loại khỏi gợi ý. Lỗi đọc tín hiệu mạnh chỉ ghi log, gợi ý vẫn chạy.
+- `source=POPULAR` khi không có món cá nhân hóa nào: xếp theo số người xem khác nhau trong 30 ngày (UC14 3a + BR-UC14-03 đã sửa đặc tả).
+- `GET /products/{id}/similar`: dùng chung bộ chấm điểm/đa dạng hóa; frontend `SimilarProducts` dưới trang chi tiết (ẩn khi rỗng).
+- `InteractionEventRecorder.recordProductView`: chặn lượt xem lặp 10 phút bằng `pg_advisory_xact_lock` + `NOT EXISTS` trong một transaction; `track=false` không ghi. Frontend `fetchLiveProductStatus` (giỏ, bấm gợi ý) dùng `track=false`.
+- `public.interaction_events` chưa có index theo `user_id`/`product_id`; truy vấn gợi ý quét toàn bảng (chưa đáng kể ở dữ liệu hiện tại) — cần migration riêng khi dữ liệu lớn.
+
+## Gợi ý cá nhân hóa UC14 — TASK-0141 / 2026-12-06
+
+- `BuyerRecommendationService` đọc tín hiệu đã gom từ `og_compat.interaction_events`: mỗi món đã xem là 1 tín hiệu (kèm số lượt), mỗi cụm từ khóa là 1 tín hiệu (số lần tìm = số `occurred_at` khác nhau, vì một lần tìm ghi tới 12 dòng). Cửa sổ: 60 tín hiệu trong 90 ngày. Bên ghi `InteractionEventRecorder` không đổi vì báo cáo UC80 đếm theo dòng.
+- Trọng số: bán rã theo thời gian thật (chu kỳ 7 ngày) × `1 + 0.5·ln(số lượt)`. Điểm danh mục của một lần tìm chia đều cho các món khớp.
+- Món đã xem trong cửa sổ bị loại khỏi gợi ý (quyết định chủ dự án). Lượt xem cũ hơn 90 ngày không còn là tín hiệu và có thể xuất hiện lại.
+- Ứng viên: chấm điểm sơ bộ bằng SQL (danh mục + `strpos` cụm/từ khóa) rồi cắt 200, sau đó tính lại điểm ở Java và áp lại quy tắc công khai/chặn.
+- Đa dạng hóa: tối đa 2 món/người bán, 3 món/danh mục chính; thiếu thì bù theo thứ tự điểm. API không đổi.
+
 ## Ẩn Sản Phẩm 2 Chiều Khi Có Quan Hệ Chặn Mức `PURCHASE`/`ALL` — TASK-0128 / 2026-12-01
 
 - `CatalogService.searchProductsMulti` và `CatalogService.getProductDetail` tự động ẩn sản phẩm 2 chiều thông qua `NegotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(viewerId)` (`V71`): nếu A chặn B ở mức `PURCHASE`/`ALL` thì A không thấy sản phẩm của B và (kể cả khi A sau này đăng bán) B cũng không thấy hoặc truy cập được sản phẩm của A (`404 ProductNotFoundException`).

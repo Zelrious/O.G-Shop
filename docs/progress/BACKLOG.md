@@ -1,5 +1,32 @@
 # Project Backlog
 
+## TASK-0146 — Đo lượt hiển thị/bấm gợi ý, bật ngữ nghĩa trên dev / đã commit
+
+- [x] V73 `recommendation_events`, `requestId`, API lượt bấm có kiểm tra, frontend gửi lượt bấm, khôi phục index `interaction_events`, test, SQL tỉ lệ bấm.
+- [x] Khởi động lại backend 8080 với DB local, đổi container DB dev sang image pgvector; V72/V73 đã chạy, thử trên giao diện đạt.
+- [ ] Xóa container `og-shop-postgres-alpine-old` và backup `output/db-backup-2026-12-06/` khi không cần quay lại; sửa nhãn mạng `og-shop_default` để `docker compose` quản lý lại container DB.
+- [ ] Dashboard tỉ lệ bấm cho admin; chính sách dọn dữ liệu lượt hiển thị cũ.
+
+## TASK-0144 — Gợi ý UC14 giai đoạn 3 (ngữ nghĩa pgvector) / chưa commit
+
+- [x] Dịch vụ embedding bge-m3, V72, job nền, trộn điểm cho tương tự và cá nhân, tự lùi, test unit + Postgres, script đánh giá offline.
+- [x] Ngưỡng độ tương đồng tối thiểu: xong ở TASK-0145 (0,65). Đo lại khi có thêm dữ liệu hoặc đổi model.
+- [x] Bật trên dev: token hai phía, cờ bật, hướng dẫn trong README dịch vụ (TASK-0146). Không đưa vào docker-compose (image torch nặng).
+- [ ] Truy vấn láng giềng dùng được index HNSW khi số tin lớn.
+
+## TASK-0142 — Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem / chưa commit
+
+- [x] Tín hiệu giỏ/đơn/trả giá, POPULAR cho người mới, `/products/{id}/similar` + khối UI, `track=false` + chặn VIEW lặp 10 phút.
+- [x] Index `interaction_events` tạo lại ở V73 (TASK-0146).
+- [ ] Ca test hành vi riêng cho tín hiệu "đã mua" (hiện chỉ chạy SQL).
+- [ ] Cập nhật chương UC14 trong báo cáo Google Docs theo 3a mới (spec local đã sửa).
+- [ ] Số lượt xem UC80 từ 06/12 sẽ thấp hơn trước (đã bỏ đếm dư) — lưu ý khi so sánh báo cáo.
+
+## TASK-0141 — Nâng chất lượng gợi ý UC14 / chưa commit
+
+- [x] Gom tín hiệu, bán rã theo thời gian, loại món đã xem, chấm điểm trong SQL, đa dạng hóa người bán/danh mục.
+- [x] Giai đoạn 2 và ghi trùng lượt xem: xong ở TASK-0142.
+
 ## TASK-0137 — 5 lỗi giao diện nhỏ từ E2E lượt 1 / PR #51, chờ CI + merge
 
 - [x] Phiếu thanh toán: dòng xu, giảm ship, tên cửa hàng.

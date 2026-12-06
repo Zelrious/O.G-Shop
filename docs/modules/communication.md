@@ -1,5 +1,9 @@
 # Communication Module
 
+## Tín hiệu trả giá cho gợi ý UC14 — TASK-0142 / 2026-12-06
+
+- `NegotiatedCheckoutFacade.findOfferedProductsForBuyer(buyerId, since)` → `ChatRepository.offeredProductsForBuyer`: món Buyer đã chủ động gửi đề nghị (`offers.proposer_id = buyer`) kèm thời điểm gần nhất, tối đa 50. Chỉ đọc, không đổi luồng trả giá.
+
 ## Chặn 2 Chiều (`User ↔ User`) Theo 3 Mức Tách Biệt Với Tố Cáo — TASK-0128 / V71 / 2026-12-01
 
 - **Database (`V71__bidirectional_user_blocks.sql`)**: giữ bảng `public.seller_buyer_blocks` (`(seller_id, buyer_id)` tương thích `og_compat` và `og70_*`), mở rộng ngữ nghĩa 2 chiều (`seller_id` = người chặn, `buyer_id` = người bị chặn, cho phép cả `BUYER` & `SELLER`, cấm `KTV`/`ADMIN` và tự chặn), thêm partial index `idx_seller_buyer_blocks_buyer_active`, và cập nhật 5 hàm trigger/guard (`og31_guard_block`, `og31_chat_permission`, `og31_guard_blocked_order`, `og31_guard_offer_command`, `og_guard_new_transaction` & `og70_row_inventory_reservations_og_guard_new_transaction`) kiểm tra cả 2 chiều theo đúng `block_scope`, giữ nguyên ngoại lệ đơn/case cũ đang mở.

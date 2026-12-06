@@ -67,6 +67,10 @@ public class SecurityConfig {
                                 "/api/v1/auth/session",
                                 "/api/v1/auth/logout",
                                 "/api/v1/fulfillment/webhook").permitAll()
+                        // Khách cũng xác nhận lượt hiển thị và lượt bấm ở khối "Sản phẩm tương tự".
+                        .requestMatchers(HttpMethod.POST,
+                                "/api/v1/catalog/recommendations/*/impressions",
+                                "/api/v1/catalog/recommendations/*/clicks").permitAll()
                         .requestMatchers(HttpMethod.GET,
                                 "/api/v1/auth/google/config",
                                 "/api/v1/categories",

@@ -1,5 +1,35 @@
 # Project Status
 
+## Đo lượt hiển thị/bấm của gợi ý, bật ngữ nghĩa trên dev — TASK-0146 / 2026-12-06
+
+- V73 `recommendation_events`: server ghi lượt hiển thị khi trả danh sách gợi ý (trang chủ, "tương tự") và trả `requestId`; `POST /catalog/recommendations/{requestId}/clicks` chỉ nhận món có trong danh sách đó, trong 24 giờ, đúng người xem. Frontend gửi lượt bấm, không chặn điều hướng. V73 tạo lại 2 index `interaction_events` bị mất ở V22.
+- Dev: token embedding đặt ở `services/embedding-service/.env` và `backend/.env` (gitignore), `RECOMMENDATION_SEMANTIC_ENABLED=true`, dịch vụ chạy ở 8002. Container DB dev đổi từ `postgres:17-alpine` (thiếu thư viện pgvector) sang `pgvector/pgvector:pg17`, giữ volume, có backup và REINDEX. Backend 8080 đã chạy V72/V73, 46/46 tin có vector, bấm thử trên giao diện ghi đúng. Backend local phải dùng `LOCAL_DB_*` vì `DB_URL` trong `.env` trỏ DB cloud.
+- Kiểm chứng: backend 1786/0 lỗi; Postgres UC14 23/23 (DB mới bật/tắt, DB dùng lại); frontend 430 đạt, tsc/eslint sạch; app thật trên bản sao DB đạt (404 khi bấm thay người khác, bấm lặp không ghi trùng, SQL tỉ lệ bấm chạy được). Đã commit trên nhánh `feat/uc14-recommendations`. [Task](archive/TASK-0146-recommendation-events-and-dev-enable.md)
+
+## Ngưỡng độ tương đồng 0,65 cho gợi ý ngữ nghĩa — TASK-0145 / 2026-12-06
+
+- Độ tương đồng dưới `RECOMMENDATION_SEMANTIC_MIN_SIMILARITY` (mặc định 0,65) không được cộng điểm ngữ nghĩa; láng giềng dưới ngưỡng bị lọc trong SQL. Lý do: bge-m3 cho cosine cặp cùng/khác danh mục gần như chồng nhau (trung vị 0,588/0,549).
+- Đánh giá offline 31 người mua: Recall@8 0,323 → 0,452, NDCG@8 0,161 → 0,209, độ phủ danh mục 62,5% → 87,5% (heuristic: 0,258/0,162/75%). Mẫu nhỏ, ngưỡng chọn trên chính dữ liệu này.
+- Kiểm chứng: pytest 24/24; backend 1778/0 lỗi; Postgres UC14 15/15 khi tắt và bật trên DB mới (đã sửa race mock trong test); app thật trên bản sao DB đạt. Không migration, không đổi API. Chưa commit. [Task](archive/TASK-0145-semantic-min-similarity.md)
+
+## Gợi ý UC14 giai đoạn 3: trộn điểm ngữ nghĩa (pgvector, bge-m3) — TASK-0144 / 2026-12-06
+
+- Thêm dịch vụ embedding local, migration V72 `product_embeddings`, job nền tạo vector và trộn điểm `0,6·ngữ nghĩa + 0,4·heuristic` cho "Sản phẩm tương tự" và "Gợi ý cho bạn". Mặc định tắt (`RECOMMENDATION_SEMANTIC_ENABLED`); lỗi/thiếu vector tự lùi về heuristic. API không đổi.
+- Kiểm chứng: pytest 23/23; backend 1775/0 lỗi; Postgres UC14 10/10 khi tắt và bật, test ngữ nghĩa mới 5/5; app thật trên bản sao DB (46/46 tin có vector, tắt dịch vụ vẫn 200). Đánh giá offline 31 người mua: Recall@8 0,258 → 0,323, NDCG ngang nhau, độ phủ danh mục giảm 75% → 62,5% — mẫu nhỏ, chưa kết luận.
+- Có migration V72 (bảng mới). Chưa bật trên dev, chưa commit. [Task](archive/TASK-0144-uc14-phase3-semantic.md)
+
+## Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem — TASK-0142 / 2026-12-06
+
+- Gợi ý dùng thêm giỏ hàng, đơn đã mua, trả giá (qua facade) và không gợi ý lại các món đó. Người mua chưa có lịch sử nhận "Đang được quan tâm" (`source=POPULAR`) — UC14 3a đã sửa theo duyệt của chủ dự án.
+- Trang chi tiết có khối "Sản phẩm tương tự" (API công khai mới). Lượt xem không còn bị đếm dư: giỏ hàng/bấm gợi ý dùng `track=false`, xem lặp trong 10 phút chỉ ghi một lần.
+- Kiểm chứng: Postgres UC14 10/10; backend toàn bộ 1745/0 lỗi; frontend 425 đạt, tsc/eslint sạch; app thật đúng ở 4 điểm kiểm. Không migration. Chưa commit. [Task](archive/TASK-0142-uc14-phase2-similar-and-view-hygiene.md)
+
+## Nâng chất lượng gợi ý sản phẩm cá nhân hóa (UC14) — TASK-0141 / 2026-12-06
+
+- Trước: 5–6/8 món gợi ý là món đã xem, các tài khoản nhận gần như cùng một danh sách; vài lần tìm đẩy hết lịch sử xem; chỉ 200 tin mới nhất được xét.
+- Nay: gom tín hiệu khi đọc, bán rã theo thời gian, loại món đã xem trong 90 ngày, chấm điểm sơ bộ trong SQL trước khi cắt, giới hạn 2 món/người bán và 3 món/danh mục. Không đổi API, không migration, không sửa frontend.
+- Kiểm chứng: Postgres UC14 6/6 (2 ca mới); cùng bộ test trên code cũ trượt 5/6. App thật: món đã xem trong 90 ngày không còn xuất hiện ở 4 tài khoản người mua. Chưa commit. [Task](archive/TASK-0141-uc14-recommendation-quality.md)
+
 ## Sửa 5 lỗi giao diện nhỏ từ E2E lượt 1 — TASK-0137 / 2026-12-05
 
 - Phiếu thanh toán có dòng "Giảm từ O.G Xu"/"Giảm phí vận chuyển" và tên cửa hàng (API thông tin thanh toán thêm 3 trường); chi tiết đơn hiện nhãn trạng thái tiếng Việt; Seller xác nhận đơn qua hộp thoại trong app; giỏ tính tin LEGACY là 1 món theo trạng thái. Không thêm migration.

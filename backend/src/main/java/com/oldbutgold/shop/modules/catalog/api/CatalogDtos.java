@@ -51,10 +51,36 @@ public final class CatalogDtos {
         }
     }
 
+    /**
+     * {@code source}: PERSONALIZED (theo lịch sử của Buyer), POPULAR (Buyer chưa có lịch sử hoặc lịch sử chưa khớp tin nào —
+     * món được nhiều người xem gần đây), SIMILAR (khối sản phẩm tương tự ở trang chi tiết). TASK-0142.
+     */
     public record RecommendationResponse(
             List<ProductSummaryResponse> items,
-            int total
+            int total,
+            String source,
+            /** TASK-0146: mã lần trả danh sách, client gửi lại khi bấm; null nếu không ghi được lượt hiển thị. */
+            String requestId
     ) {
+        public static final String PERSONALIZED = "PERSONALIZED";
+        public static final String POPULAR = "POPULAR";
+        public static final String SIMILAR = "SIMILAR";
+
+        public RecommendationResponse(List<ProductSummaryResponse> items, int total, String source) {
+            this(items, total, source, null);
+        }
+
+        public RecommendationResponse(List<ProductSummaryResponse> items, int total) {
+            this(items, total, PERSONALIZED);
+        }
+
+        public RecommendationResponse withRequestId(String id) {
+            return new RecommendationResponse(items, total, source, id);
+        }
+    }
+
+    /** TASK-0146: lượt bấm vào một món trong danh sách gợi ý. */
+    public record RecommendationClickRequest(@jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Positive Long productId) {
     }
 
     public record ProductMediaResponse(

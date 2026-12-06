@@ -29,16 +29,21 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doCallRealMethod;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -191,7 +196,8 @@ class Uc14BuyerRecommendationsPostgresTest {
                 .andExpect(header().string("Cache-Control", containsString("no-store")))
                 .andExpect(header().string("Cache-Control", containsString("private")))
                 .andExpect(jsonPath("$.items").isArray())
-                .andExpect(jsonPath("$.total").value(0));
+                // TASK-0142: Buyer chưa có lịch sử nhận danh sách phổ biến thay vì rỗng
+                .andExpect(jsonPath("$.source").value("POPULAR"));
     }
 
     @Test
@@ -239,13 +245,17 @@ class Uc14BuyerRecommendationsPostgresTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
 
-        // Deterministic stable ordering across repeated calls
-        assertThat(resA1).isEqualTo(resA2);
+        // Deterministic stable ordering across repeated calls (requestId mới mỗi lần — TASK-0146)
+        com.fasterxml.jackson.databind.node.ObjectNode stableA1 = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(resA1);
+        com.fasterxml.jackson.databind.node.ObjectNode stableA2 = (com.fasterxml.jackson.databind.node.ObjectNode) objectMapper.readTree(resA2);
+        assertThat(stableA1.remove("requestId").asText()).isNotEqualTo(stableA2.remove("requestId").asText());
+        assertThat(stableA1).isEqualTo(stableA2);
 
         JsonNode jsonA = objectMapper.readTree(resA1);
         List<Long> idsA = extractProductIds(jsonA);
-        assertThat(idsA).contains(techPeerNewer, techPeerOlder, techViewed);
-        assertThat(idsA).doesNotContain(bookViewed, bookPeer);
+        assertThat(idsA).contains(techPeerNewer, techPeerOlder);
+        // TASK-0141: món Buyer đã xem không được gợi ý lại
+        assertThat(idsA).doesNotContain(techViewed, bookViewed, bookPeer);
         // Newer peer ranks ahead of older peer on tie-break (same score -> createdAt DESC)
         assertThat(idsA.indexOf(techPeerNewer)).isLessThan(idsA.indexOf(techPeerOlder));
 
@@ -261,8 +271,8 @@ class Uc14BuyerRecommendationsPostgresTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         List<Long> idsB = extractProductIds(objectMapper.readTree(resB));
-        assertThat(idsB).contains(bookPeer, bookViewed);
-        assertThat(idsB).doesNotContain(techPeerNewer, techPeerOlder, techViewed);
+        assertThat(idsB).contains(bookPeer);
+        assertThat(idsB).doesNotContain(bookViewed, techPeerNewer, techPeerOlder, techViewed);
 
         // Verify UC14 read-only guarantee: zero orders or inventory reservations created
         long ordersAfter = jdbc.queryForObject("SELECT count(*) FROM og_compat.orders", Long.class);
@@ -284,15 +294,14 @@ class Uc14BuyerRecommendationsPostgresTest {
         String tokenBuyer = bearerFor(buyer);
         String tokenNoMatch = bearerFor(buyerNoMatch);
 
-        // 3a. Buyer with history that has zero matching public products -> empty list
+        // 3a. Buyer with history that has zero matching public products -> POPULAR fallback (TASK-0142)
         mockMvc.perform(get("/api/v1/products")
                         .header("Authorization", tokenNoMatch)
                         .param("query", "NoMatchKeywordUc14_" + UUID.randomUUID()))
                 .andExpect(status().isOk());
         mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", tokenNoMatch))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items").isEmpty())
-                .andExpect(jsonPath("$.total").value(0));
+                .andExpect(jsonPath("$.source").value("POPULAR"));
 
         // 3b. Setup two categories both viewed by buyer
         long cat1 = createCategory("UC14 MultiCat1 " + UUID.randomUUID());
@@ -338,7 +347,8 @@ class Uc14BuyerRecommendationsPostgresTest {
         assertThat(ids).hasSize(uniqueIds.size());
 
         // Included
-        assertThat(ids).contains(multiCatProduct, chatOnlyBlockedProduct, seedView1, seedView2);
+        assertThat(ids).contains(multiCatProduct, chatOnlyBlockedProduct);
+        assertThat(ids).doesNotContain(seedView1, seedView2);
         // Multi-category item matches BOTH cat1 + cat2 so it ranks #1!
         assertThat(ids.get(0)).isEqualTo(multiCatProduct);
 
@@ -366,6 +376,7 @@ class Uc14BuyerRecommendationsPostgresTest {
         Instant now = Instant.now().minusSeconds(60);
 
         long okProduct = createProduct(sellerOk, List.of(catId), "V71 Ok Item", "Desc", "ACTIVE", now, false);
+        long okPeer = createProduct(sellerOk, List.of(catId), "V71 Ok Peer", "Desc", "ACTIVE", now.minusSeconds(1), false);
         long blockedBySellerProduct = createProduct(sellerBlocksBuyer, List.of(catId), "V71 SellerBlocked Item", "Desc", "ACTIVE", now.plusSeconds(1), false);
         long blockedByBuyerProduct = createProduct(sellerBlockedByBuyer, List.of(catId), "V71 BuyerBlocked Item", "Desc", "ACTIVE", now.plusSeconds(2), false);
 
@@ -394,8 +405,296 @@ class Uc14BuyerRecommendationsPostgresTest {
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         List<Long> recoveredIds = extractProductIds(objectMapper.readTree(recoveredBody));
-        assertThat(recoveredIds).contains(okProduct);
-        assertThat(recoveredIds).doesNotContain(blockedBySellerProduct, blockedByBuyerProduct);
+        assertThat(recoveredIds).contains(okPeer);
+        assertThat(recoveredIds).doesNotContain(okProduct, blockedBySellerProduct, blockedByBuyerProduct);
+    }
+
+    @Test
+    @DisplayName("5. TASK-0141: repeated searches do not evict view history, and an old strong match is not cut by 200 newer weak matches")
+    void searchFloodKeepsViewSignal_andOldStrongMatchSurvivesCandidateCap() throws Exception {
+        long seller = createUser("uc14_flood_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long noiseSeller = createUser("uc14_flood_ns_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_flood_b_" + UUID.randomUUID() + "@example.test", "BUYER");
+        String token = bearerFor(buyer);
+
+        long catTarget = createCategory("UC14 Target " + UUID.randomUUID());
+        long catNoise = createCategory("UC14 Noise " + UUID.randomUUID());
+        String vintageKw = "vintagekw" + UUID.randomUUID().toString().substring(0, 6);
+        String floodKw = "floodkw" + UUID.randomUUID().toString().substring(0, 6);
+        Instant now = Instant.now();
+
+        long viewed = createProduct(seller, List.of(catTarget), "Target Viewed", "Desc", "ACTIVE", now.minusSeconds(30), false);
+        // Tin cũ (400 ngày) khớp cả danh mục lẫn từ khóa đã tìm
+        long oldStrongMatch = createProduct(seller, List.of(catTarget), "Máy " + vintageKw + " đời đầu", "Desc", "ACTIVE",
+                now.minus(Duration.ofDays(400)), false);
+        // 205 tin mới hơn chỉ khớp danh mục (cùng transaction vì FK danh mục chính kiểm tra lúc commit)
+        new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
+        jdbc.update("""
+                INSERT INTO og_compat.products(
+                    seller_id, category_id, title, description, listed_price, currency, condition, location, status,
+                    quantity_total, quantity_held, quantity_sold, quantity_unavailable, created_at, updated_at)
+                SELECT ?, ?, 'Target Weak ' || g, 'Desc', 100000, 'VND', 'GOOD', 'Hồ Chí Minh', 'ACTIVE', 1, 0, 0, 0,
+                       now() - (g || ' minutes')::interval, now()
+                FROM generate_series(1, 205) g
+                """, seller, catTarget);
+        jdbc.update("""
+                INSERT INTO og_compat.product_categories(product_id, category_id)
+                SELECT product_id, category_id FROM og_compat.products
+                WHERE seller_id = ? AND title LIKE 'Target Weak %' ON CONFLICT DO NOTHING
+                """, seller);
+        });
+        for (int i = 0; i < 14; i++) {
+            createProduct(noiseSeller, List.of(catNoise), "Noise " + floodKw + " " + i, "Desc", "ACTIVE", now.minusSeconds(60 + i), false);
+        }
+
+        mockMvc.perform(get("/api/v1/products/" + viewed).header("Authorization", token)).andExpect(status().isOk());
+        mockMvc.perform(get("/api/v1/products").header("Authorization", token).param("query", vintageKw))
+                .andExpect(status().isOk());
+        // 6 lần tìm, mỗi lần ghi nhiều dòng SEARCH: trước đây đủ đẩy lượt xem ra khỏi cửa sổ 60 dòng
+        for (int i = 0; i < 6; i++) {
+            mockMvc.perform(get("/api/v1/products").header("Authorization", token).param("query", floodKw))
+                    .andExpect(status().isOk());
+        }
+        long searchRows = jdbc.queryForObject(
+                "SELECT count(*) FROM og_compat.interaction_events WHERE user_id = ? AND event_type = 'SEARCH'", Long.class, buyer);
+        assertThat(searchRows).isGreaterThan(60);
+
+        String body = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", token).param("limit", "24"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode json = objectMapper.readTree(body);
+        List<Long> ids = extractProductIds(json);
+
+        assertThat(ids).contains(oldStrongMatch);
+        assertThat(ids).doesNotContain(viewed);
+        List<String> titles = new ArrayList<>();
+        json.get("items").forEach(n -> titles.add(n.get("title").asText()));
+        // Tín hiệu xem danh mục Target vẫn còn dù đã có hơn 60 dòng SEARCH mới hơn
+        assertThat(titles).anyMatch(t -> t.startsWith("Target Weak "));
+    }
+
+    @Test
+    void viewedProductRemainsExcludedWhenItFallsOutsideTheRankingSignals() throws Exception {
+        long seller = createUser("uc14_excluded_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_excluded_b_" + UUID.randomUUID() + "@example.test", "BUYER");
+        long category = createCategory("UC14 exclusion " + UUID.randomUUID());
+        String keyword = "excluded" + UUID.randomUUID().toString().substring(0, 6);
+        Instant now = Instant.now();
+        long viewed = createProduct(seller, List.of(category), keyword + " viewed", "Desc", "ACTIVE", now, false);
+        long unseen = createProduct(seller, List.of(category), keyword + " unseen", "Desc", "ACTIVE", now.minusSeconds(1), false);
+
+        jdbc.update("""
+                INSERT INTO og_compat.interaction_events(event_id, user_id, event_type, product_id, occurred_at, source_key)
+                VALUES (?, ?, 'VIEW', ?, now() - interval '1 day', ?)
+                """, UUID.randomUUID(), buyer, viewed, "UC14-EXCLUDED:" + UUID.randomUUID());
+        jdbc.update("""
+                INSERT INTO og_compat.interaction_events(event_id, user_id, event_type, query_text, occurred_at, source_key)
+                SELECT gen_random_uuid(), ?, 'SEARCH', ?, now(), 'UC14-EXCLUDED:' || gen_random_uuid()
+                UNION ALL
+                SELECT gen_random_uuid(), ?, 'SEARCH', 'uc14-no-match-' || g, now() - (g || ' seconds')::interval,
+                       'UC14-EXCLUDED:' || gen_random_uuid()
+                FROM generate_series(1, 59) g
+                """, buyer, keyword, buyer);
+
+        String body = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", bearerFor(buyer)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("PERSONALIZED"))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(extractProductIds(objectMapper.readTree(body))).contains(unseen).doesNotContain(viewed);
+    }
+
+    @Test
+    @DisplayName("6. TASK-0141: one seller cannot fill the whole list when other sellers also match")
+    void diversityCapsItemsPerSeller() throws Exception {
+        long dominant = createUser("uc14_div_d_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long other = createUser("uc14_div_o_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_div_b_" + UUID.randomUUID() + "@example.test", "BUYER");
+        String token = bearerFor(buyer);
+        long cat = createCategory("UC14 Diversity " + UUID.randomUUID());
+        Instant base = Instant.now().minusSeconds(300);
+
+        long viewed = createProduct(dominant, List.of(cat), "Div Viewed", "Desc", "ACTIVE", base, false);
+        List<Long> dominantPeers = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            dominantPeers.add(createProduct(dominant, List.of(cat), "Div Dominant " + i, "Desc", "ACTIVE", base.plusSeconds(100 + i), false));
+        }
+        long otherOlder = createProduct(other, List.of(cat), "Div Other", "Desc", "ACTIVE", base.plusSeconds(10), false);
+
+        mockMvc.perform(get("/api/v1/products/" + viewed).header("Authorization", token)).andExpect(status().isOk());
+
+        String body = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", token).param("limit", "3"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Long> ids = extractProductIds(objectMapper.readTree(body));
+
+        assertThat(ids).hasSize(3);
+        assertThat(ids).contains(otherOlder);
+        assertThat(ids.stream().filter(dominantPeers::contains).count()).isEqualTo(2);
+    }
+
+    private long viewRows(long userId, long productId) {
+        return jdbc.queryForObject(
+                "SELECT count(*) FROM og_compat.interaction_events WHERE user_id = ? AND product_id = ? AND event_type = 'VIEW'",
+                Long.class, userId, productId);
+    }
+
+    @Test
+    @DisplayName("7. TASK-0142: track=false records no view; repeated views within 10 minutes are recorded once")
+    void viewTrackingFlagAndDedupWindow() throws Exception {
+        long seller = createUser("uc14_track_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_track_b_" + UUID.randomUUID() + "@example.test", "BUYER");
+        String token = bearerFor(buyer);
+        long cat = createCategory("UC14 Track " + UUID.randomUUID());
+        long product = createProduct(seller, List.of(cat), "Track Item", "Desc", "ACTIVE", Instant.now().minusSeconds(60), false);
+
+        mockMvc.perform(get("/api/v1/products/" + product).header("Authorization", token).param("track", "false"))
+                .andExpect(status().isOk());
+        assertThat(viewRows(buyer, product)).isZero();
+
+        for (int i = 0; i < 3; i++) {
+            mockMvc.perform(get("/api/v1/products/" + product).header("Authorization", token)).andExpect(status().isOk());
+        }
+        assertThat(viewRows(buyer, product)).isEqualTo(1);
+
+        // Hai request song song (StrictMode, kiểm tra tình trạng rồi mở trang) vẫn chỉ ghi một lượt
+        long product2 = createProduct(seller, List.of(cat), "Track Item 2", "Desc", "ACTIVE", Instant.now().minusSeconds(50), false);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < 4; i++) {
+                futures.add(pool.submit(() -> {
+                    mockMvc.perform(get("/api/v1/products/" + product2).header("Authorization", token))
+                            .andExpect(status().isOk());
+                    return null;
+                }));
+            }
+            for (java.util.concurrent.Future<?> f : futures) {
+                f.get();
+            }
+        } finally {
+            pool.shutdown();
+        }
+        assertThat(viewRows(buyer, product2)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("8. TASK-0142: cart and offer signals personalize without any view, and those products are not recommended back")
+    void cartAndOfferSignalsPersonalizeAndAreExcluded() throws Exception {
+        long seller = createUser("uc14_strong_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_strong_b_" + UUID.randomUUID() + "@example.test", "BUYER");
+        String token = bearerFor(buyer);
+        long catCart = createCategory("UC14 CartCat " + UUID.randomUUID());
+        long catOffer = createCategory("UC14 OfferCat " + UUID.randomUUID());
+        Instant base = Instant.now().minusSeconds(600);
+
+        long inCart = createProduct(seller, List.of(catCart), "Cart Item", "Desc", "ACTIVE", base, false);
+        long cartPeer = createProduct(seller, List.of(catCart), "Cart Peer", "Desc", "ACTIVE", base.plusSeconds(1), false);
+        long offered = createProduct(seller, List.of(catOffer), "Offered Item", "Desc", "ACTIVE", base.plusSeconds(2), false);
+        long offerPeer = createProduct(seller, List.of(catOffer), "Offer Peer", "Desc", "ACTIVE", base.plusSeconds(3), false);
+
+        Long cartId = jdbc.queryForObject(
+                "INSERT INTO og_compat.carts(user_id, created_at, updated_at) VALUES (?, now(), now()) RETURNING cart_id",
+                Long.class, buyer);
+        jdbc.update("INSERT INTO og_compat.cart_items(cart_id, product_id, quantity, added_at) VALUES (?, ?, 1, now())",
+                cartId, inCart);
+
+        doReturn(Map.of(offered, Instant.now().minusSeconds(30)))
+                .when(negotiatedCheckoutFacade).findOfferedProductsForBuyer(eq(buyer), any());
+        try {
+            String body = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", token).param("limit", "8"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.source").value("PERSONALIZED"))
+                    .andReturn().getResponse().getContentAsString();
+            List<Long> ids = extractProductIds(objectMapper.readTree(body));
+            assertThat(ids).contains(cartPeer, offerPeer);
+            assertThat(ids).doesNotContain(inCart, offered);
+            // Trả giá (6) nặng hơn giỏ hàng (5)
+            assertThat(ids.indexOf(offerPeer)).isLessThan(ids.indexOf(cartPeer));
+        } finally {
+            doCallRealMethod().when(negotiatedCheckoutFacade).findOfferedProductsForBuyer(eq(buyer), any());
+        }
+    }
+
+    @Test
+    @DisplayName("9. TASK-0142: buyer without history gets POPULAR items ranked by distinct recent viewers, still excluding own and blocked listings")
+    void newBuyerGetsPopularFallback() throws Exception {
+        long seller = createUser("uc14_pop_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long blocker = createUser("uc14_pop_blk_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long buyer = createUser("uc14_pop_b_" + UUID.randomUUID() + "@example.test", "BUYER", "SELLER");
+        String token = bearerFor(buyer);
+        long cat = createCategory("UC14 Popular " + UUID.randomUUID());
+        Instant base = Instant.now().minusSeconds(900);
+
+        long popular = createProduct(seller, List.of(cat), "Popular Item", "Desc", "ACTIVE", base, false);
+        long blockedPopular = createProduct(blocker, List.of(cat), "Blocked Popular", "Desc", "ACTIVE", base, false);
+        long ownPopular = createProduct(buyer, List.of(cat), "Own Popular", "Desc", "ACTIVE", base, false);
+        insertBlock(blocker, buyer, "PURCHASE");
+
+        for (int i = 0; i < 40; i++) {
+            long viewer = createUser("uc14_pop_v" + i + "_" + UUID.randomUUID() + "@example.test", "BUYER");
+            for (long pid : List.of(popular, blockedPopular, ownPopular)) {
+                jdbc.update("""
+                        INSERT INTO og_compat.interaction_events(event_id, user_id, event_type, product_id, occurred_at, source_key)
+                        VALUES (?, ?, 'VIEW', ?, now() - interval '1 day', ?)
+                        """, UUID.randomUUID(), viewer, pid, "UC14-POP:" + UUID.randomUUID());
+            }
+        }
+
+        String body = mockMvc.perform(get("/api/v1/catalog/recommendations").header("Authorization", token).param("limit", "8"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("POPULAR"))
+                .andReturn().getResponse().getContentAsString();
+        List<Long> ids = extractProductIds(objectMapper.readTree(body));
+        assertThat(ids).isNotEmpty();
+        assertThat(ids.get(0)).isEqualTo(popular);
+        assertThat(ids).doesNotContain(blockedPopular, ownPopular);
+    }
+
+    @Test
+    @DisplayName("10. TASK-0142: similar products are public, exclude the product itself, non-public, own and blocked listings")
+    void similarProducts() throws Exception {
+        long seller = createUser("uc14_sim_s_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long blockedSeller = createUser("uc14_sim_bs_" + UUID.randomUUID() + "@example.test", "SELLER");
+        long viewer = createUser("uc14_sim_v_" + UUID.randomUUID() + "@example.test", "BUYER", "SELLER");
+        long cat = createCategory("UC14 Similar " + UUID.randomUUID());
+        long otherCat = createCategory("UC14 SimilarOther " + UUID.randomUUID());
+        String brand = "Simbrand" + UUID.randomUUID().toString().substring(0, 5);
+        Instant base = Instant.now().minusSeconds(900);
+
+        long source = createProduct(seller, List.of(cat), "Máy ảnh " + brand + " A1", "Desc", "ACTIVE", base, false);
+        long sameCat = createProduct(seller, List.of(cat), "Ống kính cũ", "Desc", "ACTIVE", base.plusSeconds(1), false);
+        long sameBrandOtherCat = createProduct(seller, List.of(otherCat), "Pin " + brand + " zin", "Desc", "ACTIVE", base.plusSeconds(2), false);
+        long hidden = createProduct(seller, List.of(cat), "Hidden " + brand, "Desc", "HIDDEN", base.plusSeconds(3), false);
+        long viewersOwn = createProduct(viewer, List.of(cat), "Own " + brand, "Desc", "ACTIVE", base.plusSeconds(4), false);
+        long blocked = createProduct(blockedSeller, List.of(cat), "Blocked " + brand, "Desc", "ACTIVE", base.plusSeconds(5), false);
+        long unrelated = createProduct(seller, List.of(otherCat), "Áo khoác", "Desc", "ACTIVE", base.plusSeconds(6), false);
+        insertBlock(viewer, blockedSeller, "ALL");
+
+        // Khách
+        String guestBody = mockMvc.perform(get("/api/v1/products/" + source + "/similar"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("SIMILAR"))
+                .andReturn().getResponse().getContentAsString();
+        List<Long> guestIds = extractProductIds(objectMapper.readTree(guestBody));
+        assertThat(guestIds).contains(sameCat, sameBrandOtherCat, viewersOwn, blocked);
+        assertThat(guestIds).doesNotContain(source, hidden, unrelated);
+
+        // Người đã đăng nhập: bỏ tin của mình và người bán bị chặn; không ghi lượt xem
+        String body = mockMvc.perform(get("/api/v1/products/" + source + "/similar").header("Authorization", bearerFor(viewer)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        List<Long> ids = extractProductIds(objectMapper.readTree(body));
+        assertThat(ids).contains(sameCat, sameBrandOtherCat);
+        assertThat(ids).doesNotContain(source, hidden, unrelated, viewersOwn, blocked);
+        assertThat(viewRows(viewer, source)).isZero();
+
+        // Tin không công khai hoặc không tồn tại -> danh sách rỗng
+        mockMvc.perform(get("/api/v1/products/" + hidden + "/similar"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
+        mockMvc.perform(get("/api/v1/products/987654321/similar"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
     }
 
     private static List<Long> extractProductIds(JsonNode root) {
