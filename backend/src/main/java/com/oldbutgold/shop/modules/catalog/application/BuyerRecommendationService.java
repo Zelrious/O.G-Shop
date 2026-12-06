@@ -78,6 +78,7 @@ public class BuyerRecommendationService {
     private final IdentityCatalogFacade identityCatalogFacade;
     private final NegotiatedCheckoutFacade negotiatedCheckoutFacade;
     private RecommendationSignalFacade recommendationSignalFacade;
+    private SemanticRecommendationSupport semanticRecommendationSupport;
 
     @Autowired
     public BuyerRecommendationService(
@@ -112,6 +113,11 @@ public class BuyerRecommendationService {
         this.recommendationSignalFacade = recommendationSignalFacade;
     }
 
+    @Autowired(required = false)
+    void setSemanticRecommendationSupport(SemanticRecommendationSupport semanticRecommendationSupport) {
+        this.semanticRecommendationSupport = semanticRecommendationSupport;
+    }
+
     private record KeywordSignal(String phrase, List<String> tokens, double weight) {
     }
 
@@ -144,17 +150,24 @@ public class BuyerRecommendationService {
 
         Map<Long, Double> categoryScores = new HashMap<>();
         Map<String, KeywordSignal> keywordSignals = new LinkedHashMap<>();
+        List<SemanticRecommendationSupport.WeightedItem> historyItems = new ArrayList<>();
 
         for (StrongSignal s : strong) {
             double weight = s.categoryWeight() * timeDecay(s.at(), now);
+            historyItems.add(new SemanticRecommendationSupport.WeightedItem(s.productId(), s.categoryWeight(), s.at()));
             for (Long catId : productCategoriesMap.getOrDefault(s.productId(), Set.of())) {
                 categoryScores.merge(catId, weight, Double::sum);
             }
         }
 
         for (Signal s : signals) {
-            double weight = timeDecay(s.lastAt(), now) * frequencyBoost(s.hits());
+            double boost = frequencyBoost(s.hits());
+            double weight = timeDecay(s.lastAt(), now) * boost;
             if ("VIEW".equals(s.kind())) {
+                if (s.productId() != null) {
+                    historyItems.add(new SemanticRecommendationSupport.WeightedItem(
+                            s.productId(), VIEW_CATEGORY_WEIGHT * boost, s.lastAt()));
+                }
                 for (Long catId : productCategoriesMap.getOrDefault(s.productId(), Set.of())) {
                     categoryScores.merge(catId, VIEW_CATEGORY_WEIGHT * weight, Double::sum);
                 }
@@ -165,7 +178,9 @@ public class BuyerRecommendationService {
             List<Long> matched = s.matchedIds();
             if (!matched.isEmpty()) {
                 double share = SEARCH_CATEGORY_WEIGHT * weight / matched.size();
+                double baseShare = SEARCH_CATEGORY_WEIGHT * boost / matched.size();
                 for (Long pid : matched) {
+                    historyItems.add(new SemanticRecommendationSupport.WeightedItem(pid, baseShare, s.lastAt()));
                     for (Long catId : productCategoriesMap.getOrDefault(pid, Set.of())) {
                         categoryScores.merge(catId, share, Double::sum);
                     }
@@ -185,9 +200,11 @@ public class BuyerRecommendationService {
 
         Set<Long> blockedSellerIds = resolveBlockedSellers(buyerId);
         List<KeywordSignal> keywords = List.copyOf(keywordSignals.values());
+        Map<Long, Double> semanticSimilarities = resolvePersonalizedSemanticSimilarities(
+                buyerId, blockedSellerIds, excludedProductIds, historyItems, now);
 
         List<ProductEntity> selected = rankAndSelect(buyerId, blockedSellerIds, excludedProductIds,
-                categoryScores, keywords, limit);
+                categoryScores, keywords, semanticSimilarities, limit);
         if (!selected.isEmpty()) {
             List<CatalogDtos.ProductSummaryResponse> items = hydrateSummaries(selected, buyerId);
             return new CatalogDtos.RecommendationResponse(items, items.size(), CatalogDtos.RecommendationResponse.PERSONALIZED);
@@ -237,33 +254,111 @@ public class BuyerRecommendationService {
         if (viewerId != null && blockedSellerIds.contains(source.getSellerId())) {
             return new CatalogDtos.RecommendationResponse(List.of(), 0, CatalogDtos.RecommendationResponse.SIMILAR);
         }
+        Map<Long, Double> semanticSimilarities = resolveSimilarSemanticSimilarities(
+                productId, viewer, blockedSellerIds);
         List<ProductEntity> selected = rankAndSelect(viewer, blockedSellerIds, Set.of(productId),
-                categoryScores, keywords, limit);
+                categoryScores, keywords, semanticSimilarities, limit);
         List<CatalogDtos.ProductSummaryResponse> items = hydrateSummaries(selected, viewerId);
         return new CatalogDtos.RecommendationResponse(items, items.size(), CatalogDtos.RecommendationResponse.SIMILAR);
     }
 
+    private Map<Long, Double> resolveSimilarSemanticSimilarities(
+            long sourceProductId,
+            long viewerId,
+            Set<Long> blockedSellerIds
+    ) {
+        if (semanticRecommendationSupport == null || !semanticRecommendationSupport.isEnabled()) {
+            return Map.of();
+        }
+        try {
+            Map<Long, Double> result = semanticRecommendationSupport.findSimilarNeighbors(
+                    sourceProductId, viewerId, blockedSellerIds);
+            return result != null ? result : Map.of();
+        } catch (RuntimeException ex) {
+            log.debug("Tự lùi về heuristic cho sản phẩm tương tự {}: {}", sourceProductId, ex.getMessage());
+            return Map.of();
+        }
+    }
+
+    private Map<Long, Double> resolvePersonalizedSemanticSimilarities(
+            long buyerId,
+            Set<Long> blockedSellerIds,
+            Set<Long> excludedProductIds,
+            List<SemanticRecommendationSupport.WeightedItem> historyItems,
+            Instant now
+    ) {
+        if (semanticRecommendationSupport == null || !semanticRecommendationSupport.isEnabled() || historyItems.isEmpty()) {
+            return Map.of();
+        }
+        try {
+            Map<Long, Double> result = semanticRecommendationSupport.findPersonalizedNeighbors(
+                    buyerId, blockedSellerIds, excludedProductIds, historyItems, now);
+            return result != null ? result : Map.of();
+        } catch (RuntimeException ex) {
+            log.debug("Tự lùi về heuristic cho gợi ý cá nhân buyer {}: {}", buyerId, ex.getMessage());
+            return Map.of();
+        }
+    }
+
     private List<ProductEntity> rankAndSelect(long viewerId, Set<Long> blockedSellerIds, Set<Long> excludedProductIds,
-                                              Map<Long, Double> categoryScores, List<KeywordSignal> keywords, int limit) {
-        if (categoryScores.isEmpty() && keywords.isEmpty()) {
+                                              Map<Long, Double> categoryScores, List<KeywordSignal> keywords,
+                                              Map<Long, Double> semanticSimilarities, int limit) {
+        boolean useSemantic = semanticSimilarities != null && !semanticSimilarities.isEmpty()
+                && semanticRecommendationSupport != null && semanticRecommendationSupport.isEnabled();
+        if (categoryScores.isEmpty() && keywords.isEmpty() && !useSemantic) {
             return List.of();
         }
-        List<Long> candidateIds = findCandidateIds(viewerId, blockedSellerIds, excludedProductIds, categoryScores, keywords);
-        if (candidateIds.isEmpty()) {
+        List<Long> heuristicIds = (categoryScores.isEmpty() && keywords.isEmpty())
+                ? List.of()
+                : findCandidateIds(viewerId, blockedSellerIds, excludedProductIds, categoryScores, keywords);
+
+        Set<Long> mergedCandidateIds = new LinkedHashSet<>(heuristicIds);
+        if (useSemantic) {
+            mergedCandidateIds.addAll(semanticSimilarities.keySet());
+        }
+        if (mergedCandidateIds.isEmpty()) {
             return List.of();
         }
+        List<Long> candidateIds = new ArrayList<>(mergedCandidateIds);
         // Nạp lại entity và áp lại quy tắc công khai ở tầng Java để không phụ thuộc hoàn toàn vào SQL thô.
         Map<Long, ProductEntity> byId = productRepository.findAllById(candidateIds).stream()
                 .collect(Collectors.toMap(ProductEntity::getId, Function.identity()));
         List<ScoredProduct> ranked = new ArrayList<>();
-        for (Long id : candidateIds) {
-            ProductEntity product = byId.get(id);
-            if (!isRecommendable(product, viewerId, blockedSellerIds, excludedProductIds)) {
-                continue;
+        if (!useSemantic) {
+            for (Long id : candidateIds) {
+                ProductEntity product = byId.get(id);
+                if (!isRecommendable(product, viewerId, blockedSellerIds, excludedProductIds)) {
+                    continue;
+                }
+                double score = computeScore(product, categoryScores, keywords);
+                if (score > 0.0) {
+                    ranked.add(new ScoredProduct(product, score));
+                }
             }
-            double score = computeScore(product, categoryScores, keywords);
-            if (score > 0.0) {
-                ranked.add(new ScoredProduct(product, score));
+        } else {
+            List<ProductEntity> recommendable = new ArrayList<>();
+            Map<Long, Double> heuristicScores = new HashMap<>();
+            double maxHeuristic = 0.0;
+            for (Long id : candidateIds) {
+                ProductEntity product = byId.get(id);
+                if (!isRecommendable(product, viewerId, blockedSellerIds, excludedProductIds)) {
+                    continue;
+                }
+                recommendable.add(product);
+                double heuristic = computeScore(product, categoryScores, keywords);
+                heuristicScores.put(id, heuristic);
+                if (heuristic > maxHeuristic) {
+                    maxHeuristic = heuristic;
+                }
+            }
+            double semanticWeight = semanticRecommendationSupport.getSemanticWeight();
+            for (ProductEntity product : recommendable) {
+                double heuristic = heuristicScores.getOrDefault(product.getId(), 0.0);
+                double sim = semanticSimilarities.getOrDefault(product.getId(), 0.0);
+                double blended = SemanticRecommendationSupport.blendScore(heuristic, maxHeuristic, sim, semanticWeight);
+                if (blended > 0.0) {
+                    ranked.add(new ScoredProduct(product, blended));
+                }
             }
         }
         // Deterministic stable sort: score DESC -> createdAt DESC -> productId DESC

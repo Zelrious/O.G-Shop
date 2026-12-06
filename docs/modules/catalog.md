@@ -1,5 +1,20 @@
 # Catalog Module
 
+## Ngưỡng độ tương đồng cho gợi ý ngữ nghĩa — TASK-0145 / 2026-12-06
+
+- `app.recommendation.semantic.min-similarity` (mặc định 0,65, biến `RECOMMENDATION_SEMANTIC_MIN_SIMILARITY`): láng giềng có cosine dưới ngưỡng bị lọc ngay trong SQL (`<=> ≤ 1 − ngưỡng`) và tính `sim = 0` khi trộn điểm. Món không đạt ngưỡng chỉ còn điểm heuristic.
+- Lý do: với bge-m3 trên tin ngắn, cặp cùng danh mục có trung vị cosine 0,588, cặp khác danh mục 0,549; khoảng 90% cặp khác danh mục dưới 0,667. Không có ngưỡng thì mọi ứng viên đều được cộng điểm và lấp cuối danh sách.
+- Ngưỡng gắn với model: đổi model phải đo lại bằng `tools/eval_recommendations.py --min-similarity`.
+
+## Gợi ý UC14 giai đoạn 3: trộn điểm ngữ nghĩa bằng pgvector — TASK-0144 / 2026-12-06
+
+- Bảng `public.product_embeddings` (V72): một vector `vector(1024)` cho mỗi tin, kèm `model_name`, `content_hash`, index HNSW cosine. Chỉ chứa nội dung công khai của tin. Xóa bảng thì gợi ý vẫn tự lùi về heuristic.
+- Dịch vụ `services/embedding-service` (FastAPI, `127.0.0.1:8002`, model `BAAI/bge-m3`), bắt buộc header `X-Internal-Token`; thiếu token cấu hình thì trả 503.
+- `ProductEmbeddingIndexer` (`@Scheduled`, mặc định 60 giây): mỗi lượt tối đa 32 tin ACTIVE thiếu vector hoặc đổi nội dung (`sha256(model + "\n" + văn bản)`). Văn bản: `"{title}. {danh mục}. Tình trạng: {condition}. {description≤2000}"`. Dịch vụ lỗi thì ghi một dòng `warn` và thử lại lượt sau.
+- `SemanticRecommendationSupport`: lấy 50 láng giềng gần nhất (`<=>`) với đủ bộ lọc công khai/chặn/loại trừ; "tương tự" dùng vector của tin nguồn, "gợi ý cho bạn" dùng vector sở thích (trung bình có trọng số tín hiệu × bán rã 7 ngày). Điểm cuối `0,6·sim + 0,4·heuristic/maxHeuristic`, sau đó vẫn `isRecommendable` + `diversify`.
+- Bật bằng `RECOMMENDATION_SEMANTIC_ENABLED=true` (mặc định tắt). Tắt, thiếu vector hoặc lỗi SQL thì trả đúng kết quả heuristic. API và `source` không đổi.
+- Giới hạn đã biết: truy vấn láng giềng sắp xếp thêm theo `created_at`, nên không dùng index HNSW (chưa đáng kể với 46 tin). bge-m3 cho cosine khá sát nhau ở văn bản ngắn (0,37–0,69), nên mọi ứng viên đều có điểm ngữ nghĩa dương và cuối danh sách có thể là món ít liên quan; đã thêm ngưỡng ở TASK-0145.
+
 ## Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem — TASK-0142 / 2026-12-06
 
 - Tín hiệu mạnh qua facade: `commerce.RecommendationSignalFacade` (giỏ hàng, đơn đã mua không tính hủy/hoàn/hết hạn/chờ thanh toán) và `NegotiatedCheckoutFacade.findOfferedProductsForBuyer` (đề nghị trả giá do Buyer gửi). Trọng số danh mục: trả giá 6, giỏ 5, đã mua 4, xem 3, tìm 3. Các món này cũng bị loại khỏi gợi ý. Lỗi đọc tín hiệu mạnh chỉ ghi log, gợi ý vẫn chạy.

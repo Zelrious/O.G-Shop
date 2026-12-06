@@ -1,5 +1,17 @@
 # Project Status
 
+## Ngưỡng độ tương đồng 0,65 cho gợi ý ngữ nghĩa — TASK-0145 / 2026-12-06
+
+- Độ tương đồng dưới `RECOMMENDATION_SEMANTIC_MIN_SIMILARITY` (mặc định 0,65) không được cộng điểm ngữ nghĩa; láng giềng dưới ngưỡng bị lọc trong SQL. Lý do: bge-m3 cho cosine cặp cùng/khác danh mục gần như chồng nhau (trung vị 0,588/0,549).
+- Đánh giá offline 31 người mua: Recall@8 0,323 → 0,452, NDCG@8 0,161 → 0,209, độ phủ danh mục 62,5% → 87,5% (heuristic: 0,258/0,162/75%). Mẫu nhỏ, ngưỡng chọn trên chính dữ liệu này.
+- Kiểm chứng: pytest 24/24; backend 1778/0 lỗi; Postgres UC14 15/15 khi tắt và bật trên DB mới (đã sửa race mock trong test); app thật trên bản sao DB đạt. Không migration, không đổi API. Chưa commit. [Task](archive/TASK-0145-semantic-min-similarity.md)
+
+## Gợi ý UC14 giai đoạn 3: trộn điểm ngữ nghĩa (pgvector, bge-m3) — TASK-0144 / 2026-12-06
+
+- Thêm dịch vụ embedding local, migration V72 `product_embeddings`, job nền tạo vector và trộn điểm `0,6·ngữ nghĩa + 0,4·heuristic` cho "Sản phẩm tương tự" và "Gợi ý cho bạn". Mặc định tắt (`RECOMMENDATION_SEMANTIC_ENABLED`); lỗi/thiếu vector tự lùi về heuristic. API không đổi.
+- Kiểm chứng: pytest 23/23; backend 1775/0 lỗi; Postgres UC14 10/10 khi tắt và bật, test ngữ nghĩa mới 5/5; app thật trên bản sao DB (46/46 tin có vector, tắt dịch vụ vẫn 200). Đánh giá offline 31 người mua: Recall@8 0,258 → 0,323, NDCG ngang nhau, độ phủ danh mục giảm 75% → 62,5% — mẫu nhỏ, chưa kết luận.
+- Có migration V72 (bảng mới). Chưa bật trên dev, chưa commit. [Task](archive/TASK-0144-uc14-phase3-semantic.md)
+
 ## Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem — TASK-0142 / 2026-12-06
 
 - Gợi ý dùng thêm giỏ hàng, đơn đã mua, trả giá (qua facade) và không gợi ý lại các món đó. Người mua chưa có lịch sử nhận "Đang được quan tâm" (`source=POPULAR`) — UC14 3a đã sửa theo duyệt của chủ dự án.

@@ -182,12 +182,16 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - Món không tồn tại hoặc không công khai: 200 với danh sách rỗng. Không ghi lượt xem. `Cache-Control: private, no-store`.
 - Phản hồi: `{ "items": [ProductSummary], "total": n, "source": "SIMILAR" }`.
 
+- **TASK-0144:** khi bật `RECOMMENDATION_SEMANTIC_ENABLED`, ứng viên được gộp thêm 50 tin gần nghĩa nhất (vector bge-m3 trong `product_embeddings`) và xếp theo `0,6·độ tương đồng + 0,4·điểm heuristic chuẩn hóa`. Bộ lọc, giới hạn đa dạng hóa và định dạng phản hồi giữ nguyên. Thiếu vector hoặc lỗi thì trả kết quả như cũ. TASK-0145: chỉ tin có độ tương đồng ≥ `min-similarity` (mặc định 0,65) mới được cộng điểm ngữ nghĩa.
+
 ### 1.5. Gợi ý cho Người mua (UC14)
 
 - **Endpoint:** `GET /api/v1/catalog/recommendations?limit=8` — chỉ `BUYER`.
 - Phản hồi: `{ "items": [...], "total": n, "source": "PERSONALIZED" | "POPULAR" }`.
 - `PERSONALIZED`: theo lịch sử 90 ngày của chính Người mua (xem, tìm kiếm, giỏ hàng, đơn đã mua, trả giá). Món đã xem/để trong giỏ/đã mua/đã trả giá không được gợi ý lại.
 - `POPULAR` (UC14 3a): chưa có lịch sử hoặc lịch sử chưa khớp tin nào — món được nhiều người khác nhau xem trong 30 ngày, thiếu thì bù tin mới đăng; vẫn bỏ tin của chính mình và người bán bị chặn.
+- **TASK-0144:** khi bật ngữ nghĩa, vector sở thích được tính từ các món trong lịch sử (trọng số tín hiệu × bán rã 7 ngày) và trộn điểm như mục 1.4. Món đã tương tác vẫn bị loại; `POPULAR` giữ nguyên. API không đổi.
+
 ## 2. Seller Endpoints (Quản lý tin đăng Người bán)
 
 Các endpoint này yêu cầu header: `Authorization: Bearer <access_token>`.

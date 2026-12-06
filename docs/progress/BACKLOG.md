@@ -1,5 +1,12 @@
 # Project Backlog
 
+## TASK-0144 — Gợi ý UC14 giai đoạn 3 (ngữ nghĩa pgvector) / chưa commit
+
+- [x] Dịch vụ embedding bge-m3, V72, job nền, trộn điểm cho tương tự và cá nhân, tự lùi, test unit + Postgres, script đánh giá offline.
+- [x] Ngưỡng độ tương đồng tối thiểu: xong ở TASK-0145 (0,65). Đo lại khi có thêm dữ liệu hoặc đổi model.
+- [ ] Bật trên dev: chạy dịch vụ embedding, đặt `EMBEDDING_INTERNAL_TOKEN` hai phía, `RECOMMENDATION_SEMANTIC_ENABLED=true`; thêm vào docker-compose/script khởi động.
+- [ ] Truy vấn láng giềng dùng được index HNSW khi số tin lớn.
+
 ## TASK-0142 — Gợi ý UC14 giai đoạn 2, sản phẩm tương tự, làm sạch lượt xem / chưa commit
 
 - [x] Tín hiệu giỏ/đơn/trả giá, POPULAR cho người mới, `/products/{id}/similar` + khối UI, `track=false` + chặn VIEW lặp 10 phút.
