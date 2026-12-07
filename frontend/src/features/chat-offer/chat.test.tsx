@@ -49,6 +49,21 @@ describe('Negotiation and private chat', () => {
     rerender(<MemoryRouter><OfferCard offer={{ ...offer, status: 'ACCEPTED', allowedActions: [], canCheckout: true }} productId={10} sellerView={false} onCounter={vi.fn()} onChanged={vi.fn()} /></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'Đặt mua theo giá này' })).toHaveAttribute('href', '/checkout?productId=10&offerId=9');
   });
+  // TASK-0149: trạng thái thay thế/hết hiệu lực và thông báo thay đề nghị đang chờ.
+  it('shows superseded and voided offers with their reason and no actions', () => {
+    const { rerender } = render(<MemoryRouter><OfferCard offer={{ ...offer, status: 'SUPERSEDED', closedReason: 'SUPERSEDED_BY_NEW_OFFER', allowedActions: [] }} productId={10} sellerView={false} onCounter={vi.fn()} onChanged={vi.fn()} /></MemoryRouter>);
+    expect(screen.getByText('Đã được thay')).toBeInTheDocument();
+    expect(screen.getByText('Đã có đề nghị mới thay cho đề nghị này.')).toBeInTheDocument();
+    rerender(<MemoryRouter><OfferCard offer={{ ...offer, status: 'VOIDED', closedReason: 'LISTING_CHANGED', allowedActions: [] }} productId={10} sellerView={false} onCounter={vi.fn()} onChanged={vi.fn()} /></MemoryRouter>);
+    expect(screen.getByText('Hết hiệu lực')).toBeInTheDocument();
+    expect(screen.getByText(/thay đổi nội dung tin/)).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Đặt mua theo giá này' })).not.toBeInTheDocument();
+  });
+  it('warns that a new proposal replaces the pending one', () => {
+    render(<OfferDialog detail={{ ...detail, offers: [offer] }} onClose={vi.fn()} onDone={vi.fn()} />);
+    expect(screen.getByText(/đang chờ phản hồi sẽ được thay bằng đề nghị mới này/)).toBeInTheDocument();
+  });
   it('preserves a failed message draft and its command for retry', async () => {
     vi.mocked(chatApi.send).mockRejectedValue(new Error('Chưa gửi được'));
     render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);

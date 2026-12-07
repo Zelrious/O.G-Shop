@@ -23,6 +23,8 @@ interface CheckoutViewProps {
   initialVoucherCode?: string;
 }
 
+const STALE_OFFER_CODES = ['OFFER_SUPERSEDED', 'OFFER_VOIDED', 'OFFER_LISTING_CHANGED', 'OFFER_ALREADY_USED', 'OFFER_NOT_ACCEPTED'];
+
 export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, initialVoucherCode }) => {
   const navigate = useNavigate();
   const authContext = useContext(AuthContext);
@@ -78,6 +80,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
   // UC22 Coin Redemption State
   const [coinsToRedeem, setCoinsToRedeem] = useState<number>(0);
   const [coinsClampedNotice, setCoinsClampedNotice] = useState<string | null>(null);
+  // TASK-0149: offerId trên URL đã được thay hoặc hết hiệu lực -> bỏ qua và dùng giá hiện hành (giá chấp nhận mới nhất hoặc giá niêm yết).
+  const [staleOfferNotice, setStaleOfferNotice] = useState<string | null>(null);
 
   // Payment Method State
   const [paymentMethod, setPaymentMethod] = useState<'BANK_TRANSFER_MOCK' | 'COD_MOCK' | 'E_WALLET_MOCK'>('BANK_TRANSFER_MOCK');
@@ -128,6 +132,14 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
       }
     } catch (err: unknown) {
       const error = err as CheckoutApiError;
+      const effOffer = targetOfferId === null ? undefined : (targetOfferId !== undefined ? targetOfferId : activeOfferId);
+      if (effOffer !== undefined && error.code && STALE_OFFER_CODES.includes(error.code)) {
+        setStaleOfferNotice(`${error.message} Đang hiển thị giá hiện hành của sản phẩm.`);
+        setActiveOfferId(undefined);
+        setPricingMode('LISTED');
+        await loadPreview(codeToApply, null);
+        return;
+      }
       if (error.code === 'PRODUCT_STATE_CONFLICT' || error.code === 'PRODUCT_UNAVAILABLE') {
         setIsConflict(true);
         setErrorMsg('Món đồ này hiện đang được người khác giữ chỗ hoặc đã bán.');
@@ -332,7 +344,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
       setErrorMsg(null);
       setSubmitError(null);
 
-      const finalOfferId = pricingMode === 'OFFER' ? (offerId ?? activeOfferId ?? preview?.eligibleOfferId ?? undefined) : undefined;
+      const finalOfferId = pricingMode === 'OFFER' ? ((staleOfferNotice ? undefined : offerId) ?? activeOfferId ?? preview?.eligibleOfferId ?? undefined) : undefined;
       const targetAddressId = !isAddingNewAddress ? selectedAddressId! : undefined;
       const targetNewAddress = isAddingNewAddress ? newAddress : undefined;
       const targetVoucherCode = appliedVoucherCode || undefined;
@@ -581,6 +593,12 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
           Giao dịch an toàn qua tài khoản Ký quỹ Escrow — Tiền chỉ giải ngân sau khi bạn nhận và đồng kiểm món đồ.
         </p>
       </div>
+
+      {staleOfferNotice && (
+        <div role="status" style={{ background: '#fef3c7', border: '1px solid #fde68a', color: '#92400e', padding: '12px 16px', borderRadius: 8, marginBottom: 20, fontSize: 14 }}>
+          {staleOfferNotice}
+        </div>
+      )}
 
       {errorMsg && (
         <div style={{ background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', padding: '12px 16px', borderRadius: 8, marginBottom: 20, fontSize: 14 }}>

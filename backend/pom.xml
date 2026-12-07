@@ -105,6 +105,11 @@
                         <exclude>**/GhnClientIntegrationTest.java</exclude>
                         <exclude>**/TextModeratorBenchmarkTest.java</exclude>
                     </excludes>
+                    <systemPropertyVariables>
+                        <!-- Test không tự nạp backend/.env (tránh gọi GHN/VNPay thật bằng thông tin cục bộ).
+                             Test cần .env (CloudSmokeTest, CloudMigrationRunnerTest) gọi OgShopApplication.loadDotEnv() trực tiếp. -->
+                        <og.dotenv.disabled>true</og.dotenv.disabled>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
             <plugin>

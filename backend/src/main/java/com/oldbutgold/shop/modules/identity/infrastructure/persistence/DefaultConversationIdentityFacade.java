@@ -23,6 +23,8 @@ public class DefaultConversationIdentityFacade implements ConversationIdentityFa
     }
     public void lockPair(long buyer,long seller) {jdbc.query("SELECT user_id FROM public.users WHERE record_type='users' AND user_id IN (?,?) ORDER BY user_id FOR UPDATE",(r,n)->r.getLong(1),buyer,seller);}
     public String displayName(long id) {return jdbc.query("SELECT full_name FROM public.users WHERE record_type='users' AND user_id=?",(r,n)->r.getString(1),id).stream().findFirst().orElse("Tài khoản đã ngừng hoạt động");}
+    @Override
+    public String avatarUrl(long id) {return jdbc.query("SELECT avatar_url FROM public.users WHERE record_type='users' AND user_id=? AND deleted_at IS NULL AND avatar_url IS NOT NULL AND avatar_url<>''",(r,n)->r.getString(1),id).stream().findFirst().orElse(null);}
     public void requireChat(long id) {customer(id);access.requireAllowed(id,"CHAT");}
     public boolean chatAllowed(long id) {return !access.restricted(id,"CHAT");}
     public void requireNewConversation(long buyer,long seller) {access.requireAllowed(buyer,"NEW_TRANSACTIONS");access.requireAllowed(seller,"NEW_TRANSACTIONS");}

@@ -39,6 +39,14 @@ public class ChatMediaService {
             return null;
         });
         if(replay!=null)return chat.message(replay);
+        if(!text.isEmpty()){
+            // Chú thích là văn bản người dùng nhập, phải qua cùng bộ quét với tin văn bản. Hồ sơ KTV được
+            // commit trước khi ném lỗi chặn; tệp chưa được tải lên kho nên không có gì cần dọn.
+            CommunicationException blocked=tx.execute(status->chat.priorModerationBlock(conversation,actor,client,text)
+                .or(()->chat.screenText(conversation,actor,client,text,validated.type().equals("IMAGE")?"IMAGE_CAPTION":"VIDEO_CAPTION"))
+                .orElse(null));
+            if(blocked!=null)throw blocked;
+        }
         // Provider I/O is outside the command transaction. Recheck permission and
         // quota under the same party/conversation locks before persistence.
         Asset asset=storage.store(bytes,validated.mime(),validated.type());
@@ -50,7 +58,7 @@ public class ChatMediaService {
                 chat.requireSending(actor,c);repository.consumeQuota(conversation,actor,validated.type(),bytes.length);
                 Map<String,Object> metadata=new LinkedHashMap<>();metadata.put("managedBy","CHAT_V31");metadata.put("provider",asset.provider());metadata.put("mime",asset.mime());metadata.put("bytes",bytes.length);metadata.put("sha256",validated.sha256());if(validated.duration()!=null)metadata.put("duration",validated.duration());
                 long id=repository.append(conversation,actor,client,validated.type(),content,null,null,asset.key(),metadata,clock.instant().plus(Duration.ofDays(7)));
-                chat.notifyMessage(c,actor,id,"Media mới trong hội thoại",validated.type().equals("IMAGE")?"Đối tác đã gửi hình ảnh.":"Đối tác đã gửi video.","CHAT_MEDIA");
+                // Ảnh/video trong chat chỉ báo qua chuông tin nhắn, không ghi thông báo chung (TASK-0140).
                 return id;
             });
             message=Objects.requireNonNull(result);
@@ -78,7 +86,7 @@ public class ChatMediaService {
         Asset asset=asset(data);
         return new MediaFile(storage.read(asset),asset.mime());
     }
-    public boolean retained(StoredMessage message){var c=repository.thread(message.conversation()).orElseThrow();return commerce.retainMedia(c.buyer(),c.seller(),c.product())||evidence.retainsMessage(message.id());}
+    public boolean retained(StoredMessage message){var c=repository.thread(message.conversation()).orElseThrow();return commerce.retainMedia(c.buyer(),c.seller(),c.product())||evidence.retainsMessage(message.id())||repository.hasModerationHold(message.id());}
     public List<Long> cleanupCandidates(long after){return repository.cleanupCandidates(after);}
     public void cleanup(long id){
         StoredMessage expired=tx.execute(status->{

@@ -242,6 +242,20 @@ public class ChatRepository {
             )
             """, Boolean.class, messageId, reporterId));
     }
+    /**
+     * Tin đang có hồ sơ kiểm duyệt chat chờ KTV xử lý, hoặc mới xử lý trong 7 ngày,
+     * phải giữ media làm bằng chứng (cùng mốc 7 ngày với hồ sơ trust-safety).
+     */
+    public boolean hasModerationHold(long messageId) {
+        ensureReportsTableExists();
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+            SELECT EXISTS(
+              SELECT 1 FROM public.chat_moderation_reports
+              WHERE flagged_message_id = ?
+                AND (status = 'PENDING' OR resolved_at IS NULL OR resolved_at > CURRENT_TIMESTAMP - INTERVAL '7 days')
+            )
+            """, Boolean.class, messageId));
+    }
     public String getRecentContextJson(long conversationId) {
         return getRecentContextJson(conversationId, null, null);
     }

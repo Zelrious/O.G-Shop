@@ -1,8 +1,30 @@
 # Communication Module
 
+## Hiệu lực đề nghị giá không theo thời gian — TASK-0149 / 2026-12-07
+
+- Yêu cầu: [UC19_OFFER_VALIDITY_UPDATE.md](../requirements/UC19_OFFER_VALIDITY_UPDATE.md) (BR-UC19-07…14, đã duyệt). Đề nghị không còn hạn; trạng thái mới `SUPERSEDED`, `VOIDED` kèm `closed_at`/`closed_reason`.
+- **V75**: cột `offers.product_content_revision`, `closed_at`, `closed_reason`; vá validator `og25_validate_existing_row` (mẫu V41); thay `og31_guard_offer_command` (so `content_revision`, cho PENDING/ACCEPTED chưa có đơn → SUPERSEDED/VOIDED, lý do khớp trạng thái, `closed_*` bất biến) và `og31_guard_offer_checkout`; điền snapshot cho đề nghị cũ còn mở khi bản công khai chưa đổi; gom tối đa 1 giá ACCEPTED chưa dùng mỗi hội thoại.
+- `OfferRepository.Stored`: `open()`, `matches(product)` (content_revision, dữ liệu cũ so version), `voidReason(product)` dùng chung cho `OfferService`, `ChatService.detail` và `DefaultNegotiatedCheckoutFacade`.
+- `OfferService.propose`: đóng VOIDED đề nghị hết hiệu lực, kiểm giới hạn 10/24 giờ (429 `OFFER_RATE_LIMITED`), thay đề nghị đang chờ (`SUPERSEDED_BY_NEW_OFFER`), bỏ qua `expiresAt`. `decide`: lỗi riêng `OFFER_SUPERSEDED`/`OFFER_VOIDED`; ACCEPT thay giá ACCEPTED cũ chưa dùng (`SUPERSEDED_BY_ACCEPT`); COUNTER tính vào giới hạn.
+- `OfferExpiryScheduler`: ngoài hạn cũ, quét hội thoại có đề nghị còn mở (con trỏ 200/lô), kiểm không khóa rồi mới khóa để đóng VOIDED (`SOLD_OUT`, `LISTING_REMOVED`, `LISTING_CHANGED`) và gửi `OFFER_VOIDED` cho hai bên. Trạng thái SOLD do trigger SQL đặt nên không có hook Java; sweeper là đường ghi chính, detail hiển thị VOIDED ngay khi đọc.
+- Catalog facade `Product` thêm `contentRevision`. Giỏ nhiều món báo `OFFER_NO_LONGER_VALID` (BLOCKING) thay vì lặng lẽ dùng giá niêm yết. Frontend: nhãn/lý do mới, hộp thoại báo thay đề nghị đang chờ, bỏ dòng hạn phản hồi; checkout một món gặp offerId cũ thì báo và tải lại giá hiện hành. [Task](../progress/active/TASK-0149-offer-validity-without-expiry.md)
+
+## Sửa 4 lỗi ưu tiên của chat — TASK-0148 / 2026-12-07
+
+- Cấm chat do KTV (`chat_restricted_until`) chặn cả gửi đề nghị giá: `OfferService.propose` gọi `requireSending`; `canOffer` chỉ true khi `canSend`.
+- Chú thích ảnh/video qua cùng bộ quét với tin văn bản: `ChatService.priorModerationBlock` + `screenText` dùng chung cho `send` và `ChatMediaService.send`; hồ sơ KTV được commit trước khi trả 403, tệp chưa tải lên kho. `context_snippet` ghi `channel` (`TEXT`/`IMAGE_CAPTION`/`VIDEO_CAPTION`).
+- Cửa sổ trượt chống rải SĐT chỉ ghép trọn các tin "mảnh số" (chữ số ≥ chữ cái hoặc ≤ 4 chữ cái, tối đa 10 tin) và phải khớp trọn `(84|0)?[35789]\d{8}` hoặc `\d{10,11}`; năm, mã máy, mã đơn trong tin thường không còn cộng dồn thành "SĐT".
+- Media có hồ sơ `chat_moderation_reports` đang chờ hoặc mới xử lý ≤ 7 ngày được giữ (`ChatRepository.hasModerationHold` trong `retained`).
+- Lưu ý: code hiện tại CHẶN hẳn tin nghi vi phạm (403 + hồ sơ KTV), không lưu bản che `***` và không tự khóa chat 90 ngày như mô tả ở TASK-0115/0116 bên dưới. [Task](../progress/active/TASK-0148-chat-priority-fixes.md)
+
 ## Tín hiệu trả giá cho gợi ý UC14 — TASK-0142 / 2026-12-06
 
 - `NegotiatedCheckoutFacade.findOfferedProductsForBuyer(buyerId, since)` → `ChatRepository.offeredProductsForBuyer`: món Buyer đã chủ động gửi đề nghị (`offers.proposer_id = buyer`) kèm thời điểm gần nhất, tối đa 50. Chỉ đọc, không đổi luồng trả giá.
+
+## Ảnh đại diện trong chat và bỏ thông báo chung cho tin nhắn — TASK-0140 / 2026-12-06
+
+- `ChatDtos.Conversation` thêm `partnerAvatarUrl`, lấy qua `ConversationIdentityFacade.avatarUrl` (module identity; null nếu chưa có ảnh/đã xoá). Frontend dùng `ChatAvatar` cho danh sách hội thoại, tiêu đề khung chat và chuông tin nhắn; chỉ nhận URL `https://`, ảnh lỗi thì quay về chữ cái đầu.
+- `ChatService.send` và `ChatMediaService` không còn gọi `notifyMessage`: văn bản/ảnh/video chỉ báo qua unread của hội thoại. `OfferService` vẫn gửi `OFFER_PROPOSED`/`OFFER_COUNTERED` vào thông báo chung. Logic gộp 5 phút (Q3) trong `NotificationRepository` giữ cho sự kiện cũ còn trong outbox.
 
 ## Chặn 2 Chiều (`User ↔ User`) Theo 3 Mức Tách Biệt Với Tố Cáo — TASK-0128 / V71 / 2026-12-01
 
@@ -134,7 +156,7 @@ Reservation, checkout, payment và quyết định khiếu nại.
 - Message/evidence riêng tư không dùng public URL dài hạn.
 - Message sender và offer proposer/responder phải có row `(conversation_id, user_id)` trong `conversation_user_state`.
 - `client_message_id` idempotent trong một conversation; retry không được sinh message thứ hai.
-- Mỗi conversation chỉ có một offer `PENDING`; counter-offer tạo row mới và trỏ `parent_offer_id`.
+- Mỗi conversation chỉ có một offer `PENDING`; counter-offer tạo row mới và trỏ `parent_offer_id`; đề nghị mới thay đề nghị đang chờ (`SUPERSEDED`, TASK-0149).
 - Redis/PubSub không phải nguồn lịch sử chat; PostgreSQL và outbox là biên bền vững.
 
 ## Completed tasks
