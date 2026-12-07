@@ -20,6 +20,8 @@ export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
   const dialog = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const command = useRef<{ signature: string; key: string } | null>(null);
+  // TASK-0149 BR-UC19-10: đề nghị mới thay đề nghị đang chờ của hội thoại.
+  const pending = detail.offers.find(o => o.status === 'PENDING');
 
   useEffect(() => {
     const prior = document.activeElement as HTMLElement | null;
@@ -150,7 +152,8 @@ export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
             )}
           </div>
 
-          <Alert type="warning">Chấp nhận giá chưa giữ hàng hoặc tạo đơn. Khi đặt mua vẫn kiểm tra hàng và điều kiện giao dịch.</Alert>
+          {!counter && pending && <Alert type="info">Đề nghị {money(pending.price)} đang chờ phản hồi sẽ được thay bằng đề nghị mới này.</Alert>}
+          <Alert type="warning">Chấp nhận giá chưa giữ hàng hoặc tạo đơn. Giá đã chấp nhận giữ hiệu lực đến khi hàng bán hết, tin bị gỡ/thay đổi nội dung hoặc có giá mới được chấp nhận.</Alert>
           {error && (
             <div role="alert">
               <Alert type="danger">{error}</Alert>

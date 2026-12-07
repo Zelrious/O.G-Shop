@@ -33,6 +33,7 @@ public class ChatService {
       ConversationIdentityFacade identity,PlatformNotificationFacade notices,ConversationEvidenceFacade evidence,Clock clock,InteractionAuditFacade audit,TextModerator textModerator){this.repository=repository;this.offers=offers;this.catalog=catalog;this.commerce=commerce;this.identity=identity;this.notices=notices;this.evidence=evidence;this.clock=clock;this.audit=audit;this.textModerator=textModerator;}
     public Thread owned(long actor,long id,boolean lock){identity.customer(actor);return repository.owned(actor,id,lock).orElseThrow(()->problem(404,"CONVERSATION_NOT_FOUND","Không có hội thoại trong phạm vi của bạn."));}
     public Product product(long id,boolean lock){return catalog.product(id,lock).orElseThrow(()->problem(404,"CHAT_PRODUCT_NOT_FOUND","Không tìm thấy thông tin sản phẩm."));}
+    public Optional<Product> findProduct(long id,boolean lock){return catalog.product(id,lock);}
     public void lockParties(Thread c){identity.lockPair(c.buyer(),c.seller());}
     public void requireSending(long actor,Thread c){
         identity.requireChat(actor);
@@ -86,21 +87,26 @@ public class ChatService {
         boolean purchase=true;try{requirePurchase(c,p);}catch(AccessDeniedException|RegistrationException|CommunicationException e){purchase=false;}
         final boolean maySend=send,mayTrade=trade,mayBuy=purchase;
         var history=offers.storedHistory(id).stream().map(saved->{
-            Offer o=effective(saved.offer());var actions=new ArrayList<Decision>();boolean snapshot=saved.creationKey()!=null&&o.productVersion()==p.version()&&Objects.equals(saved.revisionId(),p.revisionId());
+            Offer o=effective(saved.offer());
+            // TASK-0149: đề nghị còn mở nhưng tin đã bán hết/bị gỡ/đổi nội dung hiển thị VOIDED ngay, trước khi sweeper ghi DB.
+            String voided=o.status().equals("EXPIRED")?null:saved.voidReason(p);
+            if(voided!=null)return o.closedForUi("VOIDED",voided,List.of(),false);
+            var actions=new ArrayList<Decision>();boolean snapshot=saved.matches(p);
             if(o.status().equals("PENDING")&&maySend){if(o.proposerId()==actor)actions.add(Decision.WITHDRAW);else{actions.add(Decision.REJECT);if(mayTrade&&snapshot){actions.add(Decision.ACCEPT);actions.add(Decision.COUNTER);}}}
             return o.forUi(o.status(),actions,mayBuy&&snapshot&&actor==c.buyer()&&o.status().equals("ACCEPTED")&&o.orderId()==null);
         }).toList();
-        return new Detail(summary(actor,c),p,new Messages(chronological,next),history,repository.peerRead(id,actor),send,trade&&!offers.pending(id),why,repository.quota(id,actor),clock.instant());
+        return new Detail(summary(actor,c),p,new Messages(chronological,next),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant());
     }
     private Offer effective(Offer o){if("PENDING".equals(o.status())&&o.expiresAt()!=null&&!o.expiresAt().isAfter(clock.instant()))return new Offer(o.id(),o.conversationId(),o.proposerId(),o.parentId(),o.price(),"EXPIRED",o.createdAt(),o.expiresAt(),o.respondedAt(),o.respondedBy(),o.version(),o.productVersion(),o.orderId(),o.buyerFee(),o.sellerFee());return o;}
     public Conversation summary(long actor,Thread c){
         long peer=actor==c.buyer()?c.seller():c.buyer();
         String name=identity.displayName(peer);
+        String avatar=identity.avatarUrl(peer);
         Optional<String> myScope=repository.ownBlockScope(actor,peer);
         Optional<String> peerScope=repository.ownBlockScope(peer,actor);
         boolean blockedByMe=myScope.isPresent();
         boolean blockedByPeer=peerScope.isPresent();
-        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id()),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
+        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id()),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
     }
     @Transactional(noRollbackFor = CommunicationException.class)
     public Message send(long actor,long id,Send request){
@@ -113,50 +119,16 @@ public class ChatService {
             if(m.sender()!=actor||!m.type().equals("TEXT")||!contentMatch||!Objects.equals(m.reply(),request.replyTo()))throw problem(409,"CHAT_CLIENT_ID_CONFLICT","Mã gửi đã dùng cho nội dung khác.");
             return message(m);
         }
-        var blockedReplay=repository.findBlockedReportByClientId(id,actor,request.clientId());
-        if(blockedReplay.isPresent()){
-            var prior=blockedReplay.get();
-            if(!Objects.equals(prior.flaggedContent(),text)){
-                throw problem(409,"CHAT_CLIENT_ID_CONFLICT","Mã gửi đã dùng cho nội dung khác.");
-            }
-            throw blockedModerationException(prior.severityLevel(),prior.reportId());
-        }
+        var blockedReplay=priorModerationBlock(id,actor,request.clientId(),text);
+        if(blockedReplay.isPresent())throw blockedReplay.get();
         requireSending(actor,c);
         if(request.replyTo()!=null&&repository.message(request.replyTo()).filter(m->m.conversation()==id).isEmpty())throw problem(400,"CHAT_REPLY_INVALID","Tin được trả lời không thuộc hội thoại.");
 
-        var moderation=textModerator.moderate(id,actor,text);
-        if (moderation.isViolation()) {
-            String severity = moderation.severityLevel() != null ? moderation.severityLevel().toUpperCase(Locale.ROOT) : "MEDIUM";
-            String violationType = moderation.violationType() != null ? moderation.violationType() : "POLICY_SUSPICION";
-            String checkReason = moderation.reason() != null && !moderation.reason().isBlank()
-                ? moderation.reason().strip()
-                : "Hệ thống phát hiện dấu hiệu nghi vi phạm chính sách trao đổi.";
-            long logId = repository.logModerationReturningId(id, actor, text, moderation.maskedText(), violationType, checkReason);
-            Map<String, Object> evidenceMeta = new LinkedHashMap<>();
-            evidenceMeta.put("source", "AUTO_DETECTED");
-            if (request.clientId() != null) {
-                evidenceMeta.put("clientId", request.clientId().toString());
-            }
-            evidenceMeta.put("conversationId", id);
-            evidenceMeta.put("logId", logId);
-            evidenceMeta.put("reason", checkReason);
-            long reportId = repository.createModerationReport(
-                id,
-                actor,
-                null,
-                null,
-                violationType,
-                severity,
-                "PENDING",
-                text,
-                repository.encode(evidenceMeta)
-            );
-            enqueueKtvModerationNotification(reportId, violationType, severity, checkReason, false);
-            throw blockedModerationException(severity, reportId);
-        }
+        var blocked=screenText(id,actor,request.clientId(),text,"TEXT");
+        if(blocked.isPresent())throw blocked.get();
 
         long message=repository.append(id,actor,request.clientId(),"TEXT",text,request.replyTo(),null,null,null,null);
-        notifyMessage(c,actor,message,"Tin nhắn mới",text.length()>80?text.substring(0,80)+"…":text,"CHAT_MESSAGE");
+        // Tin nhắn thường chỉ báo qua chuông tin nhắn (số chưa đọc của hội thoại), không ghi vào chuông thông báo chung (TASK-0140).
         return message(repository.message(message).orElseThrow());
     }
     @Transactional public ReportResult reportMessage(long actor,long conversationId,long messageId,ReportMessage request){
@@ -189,6 +161,53 @@ public class ChatService {
         String safeReason=reason.isEmpty()?"Người dùng gửi báo cáo tin nhắn cần KTV kiểm tra.":"Người dùng báo cáo tin nhắn thủ công cần KTV kiểm tra.";
         enqueueKtvModerationNotification(reportId,"USER_REPORTED","MEDIUM",safeReason,true);
         return new ReportResult(messageId,conversationId,"REPORTED","Đã gửi báo cáo tin nhắn cho bộ phận kiểm duyệt.");
+    }
+    /**
+     * Lần gửi lại (cùng clientId) của một tin đã bị chặn: trả lại đúng lỗi chặn cũ, không tạo hồ sơ mới.
+     * Cùng clientId nhưng nội dung khác thì là xung đột mã gửi.
+     */
+    public Optional<CommunicationException> priorModerationBlock(long conversation,long actor,UUID clientId,String text){
+        var prior=repository.findBlockedReportByClientId(conversation,actor,clientId);
+        if(prior.isEmpty())return Optional.empty();
+        if(!Objects.equals(prior.get().flaggedContent(),text))return Optional.of(problem(409,"CHAT_CLIENT_ID_CONFLICT","Mã gửi đã dùng cho nội dung khác."));
+        return Optional.of(blockedModerationException(prior.get().severityLevel(),prior.get().reportId()));
+    }
+    /**
+     * Quét văn bản người dùng nhập (tin nhắn hoặc chú thích ảnh/video). Nếu nghi vi phạm thì ghi log,
+     * tạo hồ sơ KTV, báo KTV và trả về lỗi chặn. Caller chỉ ném lỗi này sau khi hồ sơ đã được lưu
+     * (send dùng noRollbackFor, ChatMediaService commit transaction rồi mới ném).
+     */
+    public Optional<CommunicationException> screenText(long conversation,long actor,UUID clientId,String text,String channel){
+        var moderation=textModerator.moderate(conversation,actor,text);
+        if(!moderation.isViolation())return Optional.empty();
+        String severity = moderation.severityLevel() != null ? moderation.severityLevel().toUpperCase(Locale.ROOT) : "MEDIUM";
+        String violationType = moderation.violationType() != null ? moderation.violationType() : "POLICY_SUSPICION";
+        String checkReason = moderation.reason() != null && !moderation.reason().isBlank()
+            ? moderation.reason().strip()
+            : "Hệ thống phát hiện dấu hiệu nghi vi phạm chính sách trao đổi.";
+        long logId = repository.logModerationReturningId(conversation, actor, text, moderation.maskedText(), violationType, checkReason);
+        Map<String, Object> evidenceMeta = new LinkedHashMap<>();
+        evidenceMeta.put("source", "AUTO_DETECTED");
+        if (clientId != null) {
+            evidenceMeta.put("clientId", clientId.toString());
+        }
+        evidenceMeta.put("conversationId", conversation);
+        evidenceMeta.put("logId", logId);
+        evidenceMeta.put("reason", checkReason);
+        evidenceMeta.put("channel", channel);
+        long reportId = repository.createModerationReport(
+            conversation,
+            actor,
+            null,
+            null,
+            violationType,
+            severity,
+            "PENDING",
+            text,
+            repository.encode(evidenceMeta)
+        );
+        enqueueKtvModerationNotification(reportId, violationType, severity, checkReason, false);
+        return Optional.of(blockedModerationException(severity, reportId));
     }
     private CommunicationException blockedModerationException(String severity, long reportId) {
         if ("CRITICAL".equalsIgnoreCase(severity)) {
@@ -252,7 +271,7 @@ public class ChatService {
         String violationType=m.metadata()!=null?Objects.toString(m.metadata().get("violationType"),null):null;
         return new Message(m.id(),m.sender(),m.type(),attachment&&!managed?"":m.content(),m.created(),m.reply(),m.offer(),media,moderationStatus,violationType);
     }
-    private boolean retained(StoredMessage message){Thread c=repository.thread(message.conversation()).orElseThrow();return commerce.retainMedia(c.buyer(),c.seller(),c.product())||evidence.retainsMessage(message.id());}
+    private boolean retained(StoredMessage message){Thread c=repository.thread(message.conversation()).orElseThrow();return commerce.retainMedia(c.buyer(),c.seller(),c.product())||evidence.retainsMessage(message.id())||repository.hasModerationHold(message.id());}
     public void notifyMessage(Thread c,long actor,long message,String title,String body,String type){
         long peer=actor==c.buyer()?c.seller():c.buyer();
         if(peer==actor||peer<=0)return;
@@ -262,14 +281,7 @@ public class ChatService {
         }catch(AccessDeniedException|RegistrationException|CommunicationException ignored){
             return;
         }
-        String finalTitle=title;
-        if("CHAT_MESSAGE".equals(type)||"CHAT_MEDIA".equals(type)){
-            String senderName=identity.displayName(actor);
-            if(senderName!=null&&!senderName.isBlank()){
-                finalTitle="Tin nhắn mới từ "+senderName.strip();
-            }
-        }
-        notices.enqueue("chat-message:"+message,c.id(),List.of(new PlatformNotificationFacade.Notice(peer,type,finalTitle,body,PlatformNotificationFacade.Destination.CONVERSATION,c.id(),message)));
+        notices.enqueue("chat-message:"+message,c.id(),List.of(new PlatformNotificationFacade.Notice(peer,type,title,body,PlatformNotificationFacade.Destination.CONVERSATION,c.id(),message)));
     }
     @Transactional public void read(long actor,long id,long message){owned(actor,id,true);repository.read(id,actor,message);}
     @Transactional(readOnly=true) public List<Block> blocks(long actor){identity.customer(actor);return repository.blocks(actor);}

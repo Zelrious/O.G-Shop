@@ -392,8 +392,16 @@ public class GroupCheckoutService {
                         agreedPrice = agreement.price();
                         priceSource = "NEGOTIATED_OFFER";
                     }
-                } catch (RuntimeException ignored) {
-                    // Fallback to listed price in preview if offer preview is unavailable
+                } catch (RuntimeException ex) {
+                    // TASK-0149: báo rõ giá thương lượng đã được thay hoặc hết hiệu lực thay vì lặng lẽ dùng giá niêm yết;
+                    // submit với acceptedOfferId này sẽ bị từ chối khi bind, nên đây là vấn đề chặn.
+                    hasBlocking = true;
+                    issues.add(new ItemIssueDto(
+                            product.getId(), title, "OFFER_NO_LONGER_VALID", "BLOCKING",
+                            ex.getMessage() != null ? ex.getMessage() : "Giá thương lượng cho sản phẩm \"" + title + "\" không còn hiệu lực. Bỏ giá thương lượng để mua theo giá niêm yết.",
+                            itemReq.expectedUnitPrice(), listedPrice, itemReq.quantity(), availableQty,
+                            itemReq.expectedReturnAllowed(), revision.isReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                    ));
                 }
             }
 

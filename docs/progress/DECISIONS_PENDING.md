@@ -1,6 +1,11 @@
 # Decisions Pending
 
-## Đã chốt Q3 cho UC47 — Gộp thông báo tin nhắn mới (2026-12-04)
+## Đã chốt: tin nhắn không vào chuông thông báo chung — TASK-0140 / 2026-12-06
+
+- Chủ dự án chọn "Bỏ, giữ trả giá": văn bản, ảnh, video trong chat chỉ báo qua chuông tin nhắn (số chưa đọc + xem trước của hội thoại). Chỉ đề nghị trả giá (`OFFER_PROPOSED`, `OFFER_COUNTERED`) còn ghi vào thông báo chung UC59.
+- **Thay thế Q3 bên dưới** cho sự kiện mới: backend không còn tạo `CHAT_MESSAGE`/`CHAT_MEDIA`. Logic gộp 5 phút trong `NotificationRepository` vẫn giữ để xử lý sự kiện đã nằm sẵn trong outbox trước khi đổi; thông báo cũ trong DB không xoá.
+
+## [Đã thay bởi TASK-0140] Q3 cho UC47 — Gộp thông báo tin nhắn mới (2026-12-04)
 
 - **Quyết định Q3 đã được người dùng chốt**:
   - Áp dụng **cửa sổ cố định 5 phút kể từ lúc tạo thông báo (`created_at`)**, theo cặp **người nhận + hội thoại (`recipient_id`, `conversation_id`)**, dùng chung cho văn bản (`CHAT_MESSAGE`), ảnh và video (`CHAT_MEDIA`).

@@ -41,7 +41,11 @@ public class TextModerator {
         }
     }
 
-    public record MessageSnippet(long senderId, String digits, Instant timestamp) {}
+    /**
+     * fragment = tin gần như chỉ chứa chữ số (kiểu "09", "87 nha", "không chín"), tức dạng thường dùng để
+     * rải số điện thoại qua nhiều tin. Chỉ các tin này mới được ghép với nhau ở cửa sổ trượt.
+     */
+    public record MessageSnippet(long senderId, String digits, boolean fragment, Instant timestamp) {}
 
     // In-memory sliding window buffer: conversationId -> Deque of up to 50 snippets with 30-minute TTL
     public static final int SLIDING_WINDOW_CAPACITY = 50;
@@ -224,7 +228,14 @@ public class TextModerator {
     // Sliding window & general phone patterns
     private static final Pattern STRICT_OR_GENERAL_10_PHONE = Pattern.compile("(?:\\+?84|0)\\d{9}");
     private static final Pattern NINE_DIGIT_PHONE = Pattern.compile("[35789]\\d{8}");
-    private static final Pattern SLIDING_PHONE_PATTERN = Pattern.compile("(?:\\+?84|0)\\d{9}|[35789]\\d{8}|\\d{10,}");
+    // Cửa sổ trượt: dãy chữ số ghép từ TRỌN các tin mảnh số liên tiếp (cộng tin hiện tại) phải KHỚP TRỌN một số
+    // di động Việt Nam (có 0/84 đầu hoặc bỏ số 0 đầu) hoặc một dãy 10–11 số. Không tìm "\d{10,}" ở bất kỳ vị trí
+    // nào trong toàn bộ chữ số đã gom, vì như vậy năm mua, mã máy, mã đơn cộng dồn lại cũng thành "số điện thoại".
+    private static final Pattern SLIDING_PHONE_PATTERN = Pattern.compile("(?:84|0)?[35789]\\d{8}|\\d{10,11}");
+    // Số tin mảnh số gần nhất của một người gửi được xét để ghép (một số 10 chữ số rải tối đa ~10 tin).
+    private static final int SLIDING_MAX_FRAGMENTS = 10;
+    // Tin được coi là mảnh số khi chữ số chiếm ít nhất một nửa số ký tự chữ+số, hoặc chỉ kèm vài chữ cái ("09 nha").
+    private static final int FRAGMENT_MAX_LETTERS = 4;
 
     // CCCD (Căn cước công dân): 12 digits, starts with 0 (valid Vietnam province codes 001-096),
     // supports separators (e.g. 079199012345, 079 199 012 345, 001.201.012.345, 001-201-012345)
@@ -608,7 +619,9 @@ public class TextModerator {
     private TextModerationResult checkSlidingWindow(long conversationId, long senderId, String rawText) {
         String cleaned = stripAntiFalsePositive(rawText);
         String normalized = normalizeObfuscations(cleaned);
-        String currentDigits = extractAllDigits(convertVietnameseWordNumbers(normalized));
+        String converted = convertVietnameseWordNumbers(normalized);
+        String currentDigits = extractAllDigits(converted);
+        boolean currentFragment = isDigitFragment(converted, currentDigits);
 
         Deque<MessageSnippet> queue = slidingWindow.computeIfAbsent(conversationId, k -> new ArrayDeque<>());
 
@@ -617,17 +630,33 @@ public class TextModerator {
             Instant cutoff = Instant.now().minus(SLIDING_WINDOW_TTL);
             queue.removeIf(s -> s.timestamp().isBefore(cutoff));
 
-            StringBuilder joined = new StringBuilder();
+            // Chỉ ghép các tin mảnh số gần nhất của cùng người gửi. Tin thường có chữ số (năm mua, mã máy,
+            // mã đơn) không tham gia ghép, nên không cộng dồn thành "số điện thoại" giả.
+            List<String> fragments = new ArrayList<>();
             for (MessageSnippet s : queue) {
-                if (s.senderId() == senderId && s.digits() != null && !s.digits().isEmpty()) {
-                    joined.append(s.digits());
+                if (s.senderId() == senderId && s.fragment() && s.digits() != null && !s.digits().isEmpty()) {
+                    fragments.add(s.digits());
                 }
             }
-            joined.append(currentDigits);
+            if (fragments.size() > SLIDING_MAX_FRAGMENTS) {
+                fragments = fragments.subList(fragments.size() - SLIDING_MAX_FRAGMENTS, fragments.size());
+            }
 
-            String combined = joined.toString();
-            Matcher m = SLIDING_PHONE_PATTERN.matcher(combined);
-            if (m.find()) {
+            // Tin hiện tại hoàn tất số khi: nó có chữ số, và (một số tin mảnh liền trước + chữ số của nó)
+            // khớp trọn một số di động. Tin hiện tại không bắt buộc là mảnh, để vẫn bắt được kiểu gửi lại
+            // phần đuôi bị chặn dưới dạng chữ ("số đuôi là hai mốt nha").
+            boolean completesPhone = false;
+            if (!currentDigits.isEmpty()) {
+                StringBuilder suffix = new StringBuilder(currentDigits);
+                // Riêng tin hiện tại (gồm chữ số lộ ra sau khi chuẩn hóa ký tự đồng dạng như "ca11" → "11").
+                completesPhone = SLIDING_PHONE_PATTERN.matcher(suffix).matches();
+                for (int i = fragments.size() - 1; i >= 0 && !completesPhone; i--) {
+                    suffix.insert(0, fragments.get(i));
+                    if (suffix.length() > 11) break;
+                    completesPhone = SLIDING_PHONE_PATTERN.matcher(suffix).matches();
+                }
+            }
+            if (completesPhone) {
                 // Violation detected: Fragmented phone number sequence completed.
                 // We intentionally do NOT clear the preceding snippets from the queue, nor add the current
                 // masked digits. Because earlier messages (1..N-1) are already rendered on the recipient's screen,
@@ -645,7 +674,7 @@ public class TextModerator {
                 return TextModerationResult.violation("PHONE_LEAK", masked, "SLIDING_WINDOW_PHONE_SPLIT");
             }
 
-            queue.addLast(new MessageSnippet(senderId, currentDigits, Instant.now()));
+            queue.addLast(new MessageSnippet(senderId, currentDigits, currentFragment, Instant.now()));
             while (queue.size() > SLIDING_WINDOW_CAPACITY) {
                 queue.pollFirst();
             }
@@ -779,6 +808,19 @@ public class TextModerator {
     private boolean containsWordNumberSequence(String text) {
         String lower = text.toLowerCase(Locale.ROOT);
         return lower.contains("không") || lower.contains("khong") || lower.contains("chín") || lower.contains("chin");
+    }
+
+    /**
+     * Tin mảnh số: có chữ số và chữ số chiếm ít nhất nửa số ký tự chữ+số, hoặc chỉ kèm tối đa
+     * FRAGMENT_MAX_LETTERS chữ cái ("09", "87 nha", "không chín" sau khi đổi chữ thành số).
+     */
+    private boolean isDigitFragment(String convertedText, String digits) {
+        if (digits.isEmpty()) return false;
+        int letters = 0;
+        for (int i = 0; i < convertedText.length(); i++) {
+            if (Character.isLetter(convertedText.charAt(i))) letters++;
+        }
+        return letters <= FRAGMENT_MAX_LETTERS || digits.length() >= letters;
     }
 
     private String extractAllDigits(String text) {

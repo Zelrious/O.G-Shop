@@ -1,5 +1,24 @@
 # Project Backlog
 
+## TASK-0149 — Hiệu lực đề nghị giá không theo thời gian / chưa commit
+
+- [x] Tài liệu thay đổi yêu cầu UC19 (BR-UC19-07…14), V75, backend, frontend, test.
+- [ ] Thử trên app thật (gửi đề nghị thay thế, sửa tin → hết hiệu lực, checkout bằng link giá cũ).
+- [x] Cô lập test khỏi `backend/.env` (`og.dotenv.disabled` trong Surefire): ca Pr1 Buy-Now hết gọi GHN sandbox thật, 12/12.
+- [ ] Cập nhật Bảng 42 (UC19) và bảng `offers` trong Báo cáo Google Docs.
+- [ ] Áp V75 lên DB dev khi chạy backend (Flyway tự chạy).
+
+## TASK-0148 — Sửa 4 lỗi ưu tiên của chat / chưa commit
+
+- [x] A1 cấm chat chặn trả giá; B1 quét chú thích media; B2 giảm chặn nhầm cửa sổ trượt; C1 giữ media đang bị tố cáo; unit test.
+- [x] Chạy `ChatOfferPostgresTest` trên DB test tạm: 3 ca mới đạt.
+- [x] Sửa 9 ca `ChatOfferPostgresTest` hỏng từ trước (fixture `commandKey`, 2 ca thông báo theo TASK-0140): 31/31.
+- [ ] Cân nhắc cho CI chạy `ChatOfferPostgresTest` (hiện cần `OGSHOP_CHAT_TEST_DB_URL` riêng nên CI bỏ qua, lỗi fixture đã tồn tại từ commit 393a54e mà không ai thấy).
+- [ ] Thử 4 bản sửa trên app thật.
+- [ ] Lỗi còn lại từ đợt rà soát: A3 giới hạn giá trả, A4 thông báo rút đề nghị (A2 và chống spam xử lý ở TASK-0149); B3 cửa sổ trượt trong RAM; B4 chốt hành vi chặn vs che `***`; B5 nhãn "vĩnh viễn" và DDL runtime; C2 giao diện tố cáo có lý do/xác nhận; C3 báo kết quả cho người tố cáo.
+- [ ] `TextModeratorBenchmarkTest` hỏng từ trước (tin dài ~19 ms).
+- [ ] Kế hoạch kiểm duyệt ảnh/video (chờ chủ dự án chốt nhà cung cấp, fail-open/closed, dependency).
+
 ## TASK-0146 — Đo lượt hiển thị/bấm gợi ý, bật ngữ nghĩa trên dev / đã commit
 
 - [x] V73 `recommendation_events`, `requestId`, API lượt bấm có kiểm tra, frontend gửi lượt bấm, khôi phục index `interaction_events`, test, SQL tỉ lệ bấm.
@@ -26,6 +45,14 @@
 
 - [x] Gom tín hiệu, bán rã theo thời gian, loại món đã xem, chấm điểm trong SQL, đa dạng hóa người bán/danh mục.
 - [x] Giai đoạn 2 và ghi trùng lượt xem: xong ở TASK-0142.
+
+## TASK-0140 — Ảnh đại diện trong chat, tin nhắn không vào chuông chung / chưa commit
+
+- [x] `partnerAvatarUrl` + `ChatAvatar` (danh sách, tiêu đề chat, chuông tin nhắn).
+- [x] Văn bản/ảnh/video không tạo thông báo chung; trả giá giữ nguyên. UC47 + Q3 cập nhật.
+- [ ] Cập nhật chương UC47 trong báo cáo Google Docs cho khớp spec mới (thư mục `docs/requirements/use-cases-*` bị git-ignore, chỉ sửa bản local).
+- [ ] Cân nhắc gỡ logic gộp 5 phút khi outbox không còn sự kiện `CHAT_MESSAGE`/`CHAT_MEDIA`.
+- [ ] Test chat media đọc `../.env` nên tải file thật lên Cloudinary; nên tắt Cloudinary trong profile test.
 
 ## TASK-0137 — 5 lỗi giao diện nhỏ từ E2E lượt 1 / PR #51, chờ CI + merge
 

@@ -24,10 +24,14 @@ public class DefaultNegotiatedCheckoutFacade implements NegotiatedCheckoutFacade
     }
     private Agreement eligible(long actor,long product,Stored saved){
         var offer=saved.offer();var c=chat.owned(actor,offer.conversationId(),false);var p=chat.product(product,false);
+        if(offer.status().equals("SUPERSEDED"))throw problem(409,"OFFER_SUPERSEDED","Giá này đã được thay bằng giá thương lượng mới hơn. Tải lại để dùng giá mới.");
+        if(offer.status().equals("VOIDED"))throw problem(409,"OFFER_VOIDED","Giá thương lượng đã hết hiệu lực vì tin đã bán hết, bị gỡ hoặc thay đổi nội dung.");
+        String voided=saved.voidReason(p);
+        if("SOLD_OUT".equals(voided)||"LISTING_REMOVED".equals(voided))throw problem(409,"OFFER_VOIDED",OfferService.voidMessage(voided));
         chat.requirePurchase(c,p);
         if(!offer.status().equals("ACCEPTED")||saved.creationKey()==null)throw problem(409,"OFFER_NOT_ACCEPTED","Cần đề nghị đã chấp nhận và có snapshot hiện hành.");
         if(offer.orderId()!=null)throw problem(409,"OFFER_ALREADY_USED","Giá này đã dùng cho một giao dịch. Sau hủy cần gửi đề nghị mới.");
-        if(offer.productVersion()!=p.version()||!Objects.equals(saved.revisionId(),p.revisionId()))throw problem(409,"OFFER_LISTING_CHANGED","Tin đã thay đổi kể từ đề nghị. Cần thương lượng lại.");
+        if(!saved.matches(p))throw problem(409,"OFFER_LISTING_CHANGED","Tin đã thay đổi nội dung kể từ đề nghị nên giá thương lượng không còn hiệu lực. Cần thương lượng lại.");
         return new Agreement(offer.id(),offer.price(),offer.buyerFee(),offer.sellerFee(),offers.policy(offer.id()));
     }
     @Transactional(readOnly=true) public Agreement preview(long actor,long product,long id){return eligible(actor,product,owned(actor,product,id,false));}

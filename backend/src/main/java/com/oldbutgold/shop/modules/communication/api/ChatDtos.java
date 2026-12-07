@@ -15,11 +15,11 @@ public final class ChatDtos {
     public record Decide(@NotNull UUID commandKey,@NotNull Decision action,@Min(0) long expectedVersion,
                          @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
     public record Conversation(long id,long buyerId,long sellerId,long productId,String title,String thumbnail,
-                               String partnerName,String role,Instant lastActivity,String preview,long unread,
+                               String partnerName,String partnerAvatarUrl,String role,Instant lastActivity,String preview,long unread,
                                boolean blocked,boolean blockedByMe,String myBlockScope,boolean blockedByPeer) {
         public Conversation(long id,long buyerId,long sellerId,long productId,String title,String thumbnail,
                             String partnerName,String role,Instant lastActivity,String preview,long unread,boolean blocked){
-            this(id,buyerId,sellerId,productId,title,thumbnail,partnerName,role,lastActivity,preview,unread,blocked,false,null,false);
+            this(id,buyerId,sellerId,productId,title,thumbnail,partnerName,null,role,lastActivity,preview,unread,blocked,false,null,false);
         }
     }
     public record Conversations(List<Conversation> items,int page,int size,long total,long unread) {}
@@ -30,9 +30,13 @@ public final class ChatDtos {
     public record Messages(List<Message> items,Long nextBefore) {}
     public record Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,
                         Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,
-                        long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee,List<Decision> allowedActions,boolean canCheckout) {
-        public Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee){this(id,conversationId,proposerId,parentId,price,status,createdAt,expiresAt,respondedAt,respondedBy,version,productVersion,orderId,buyerFee,sellerFee,List.of(),false);}
-        public Offer forUi(String state,List<Decision> actions,boolean checkout){return new Offer(id,conversationId,proposerId,parentId,price,state,createdAt,expiresAt,respondedAt,respondedBy,version,productVersion,orderId,buyerFee,sellerFee,actions,checkout);}
+                        long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee,List<Decision> allowedActions,boolean canCheckout,
+                        Instant closedAt,String closedReason) {
+        public Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee){this(id,conversationId,proposerId,parentId,price,status,createdAt,expiresAt,respondedAt,respondedBy,version,productVersion,orderId,buyerFee,sellerFee,List.of(),false,null,null);}
+        public Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee,List<Decision> allowedActions,boolean canCheckout){this(id,conversationId,proposerId,parentId,price,status,createdAt,expiresAt,respondedAt,respondedBy,version,productVersion,orderId,buyerFee,sellerFee,allowedActions,canCheckout,null,null);}
+        public Offer forUi(String state,List<Decision> actions,boolean checkout){return new Offer(id,conversationId,proposerId,parentId,price,state,createdAt,expiresAt,respondedAt,respondedBy,version,productVersion,orderId,buyerFee,sellerFee,actions,checkout,closedAt,closedReason);}
+        /** TASK-0149: trạng thái hiệu dụng khi đọc (đề nghị còn mở nhưng tin đã bán hết/gỡ/đổi nội dung, chờ sweeper ghi DB). */
+        public Offer closedForUi(String state,String reason,List<Decision> actions,boolean checkout){return new Offer(id,conversationId,proposerId,parentId,price,state,createdAt,expiresAt,respondedAt,respondedBy,version,productVersion,orderId,buyerFee,sellerFee,actions,checkout,closedAt,reason);}
     }
     public record Quota(int images,int videos,long bytes,int maxImages,int maxVideos,long maxBytes,String date) {}
     public record Detail(Conversation conversation,Product product,Messages messages,List<Offer> offers,

@@ -1,5 +1,15 @@
 # Project Status
 
+## Hiệu lực đề nghị giá không theo thời gian (UC19) — TASK-0149 / 2026-12-07
+
+- Đề nghị giá không còn hạn. Đề nghị mới thay đề nghị đang chờ (`SUPERSEDED`); giá chấp nhận mới thay giá chấp nhận cũ chưa dùng; đề nghị còn mở hết hiệu lực (`VOIDED`) khi hàng bán hết, tin bị gỡ hoặc đổi nội dung (so `content_revision`, nên người khác giữ hàng không còn làm hỏng giá); giới hạn 10 đề nghị/tài khoản/hội thoại/24 giờ. Migration V75 (V74 trên main đã dùng cho xác nhận lượt hiển thị gợi ý UC14). Tài liệu thay đổi yêu cầu: `docs/requirements/UC19_OFFER_VALIDITY_UPDATE.md`.
+- Kiểm chứng: `ChatOfferPostgresTest` 36/36; checkout/chặn Postgres 36/37 ; ca Pr1 Buy-Now từng hỏng vì test tự nạp `backend/.env` và gọi GHN sandbox thật — đã sửa: test không còn nạp `.env`, chạy trong thư mục dự án 73/73, unit 1803/0 lỗi; frontend tsc/eslint/vitest 49/49. Chưa commit, chưa thử app thật. [Task](active/TASK-0149-offer-validity-without-expiry.md)
+
+## Sửa 4 lỗi ưu tiên của chat (trả giá, quét, tố cáo) — TASK-0148 / 2026-12-07
+
+- A1: người bị KTV cấm chat không còn gửi được đề nghị giá. B1: chú thích ảnh/video được quét như tin văn bản. B2: cửa sổ trượt không còn chặn nhầm khi tin thường có năm/mã máy/mã đơn (trước: 2/8 tin hội thoại mẫu bị chặn, sau: 0/8). C1: ảnh/video đang bị tố cáo không bị dọn sau 7 ngày.
+- Kiểm chứng: unit communication 64/64; Postgres (container tạm): Uc47 4/4, Uc56 8/8, chặn 2 chiều 3/3, `ChatOfferPostgresTest` 31/31 (gồm 3 ca mới và 1 ca khẳng định tin văn bản không vào chuông chung; đã sửa 9 ca hỏng từ trước: fixture `buyNow` thiếu `commandKey` từ commit 393a54e và 2 ca thông báo trái TASK-0140). `TextModeratorBenchmarkTest` hỏng từ trước (~19,4 ms/tin dài, ngưỡng 10 ms), không do task này. Không migration, không đổi API. Chưa commit, chưa thử app thật. [Task](active/TASK-0148-chat-priority-fixes.md)
+
 ## Đo lượt hiển thị/bấm của gợi ý, bật ngữ nghĩa trên dev — TASK-0146 / 2026-12-06
 
 - V73 `recommendation_events`: server ghi lượt hiển thị khi trả danh sách gợi ý (trang chủ, "tương tự") và trả `requestId`; `POST /catalog/recommendations/{requestId}/clicks` chỉ nhận món có trong danh sách đó, trong 24 giờ, đúng người xem. Frontend gửi lượt bấm, không chặn điều hướng. V73 tạo lại 2 index `interaction_events` bị mất ở V22.
@@ -29,6 +39,12 @@
 - Trước: 5–6/8 món gợi ý là món đã xem, các tài khoản nhận gần như cùng một danh sách; vài lần tìm đẩy hết lịch sử xem; chỉ 200 tin mới nhất được xét.
 - Nay: gom tín hiệu khi đọc, bán rã theo thời gian, loại món đã xem trong 90 ngày, chấm điểm sơ bộ trong SQL trước khi cắt, giới hạn 2 món/người bán và 3 món/danh mục. Không đổi API, không migration, không sửa frontend.
 - Kiểm chứng: Postgres UC14 6/6 (2 ca mới); cùng bộ test trên code cũ trượt 5/6. App thật: món đã xem trong 90 ngày không còn xuất hiện ở 4 tài khoản người mua. Chưa commit. [Task](archive/TASK-0141-uc14-recommendation-quality.md)
+
+## Ảnh đại diện trong chat, tin nhắn không vào chuông chung — TASK-0140 / 2026-12-06
+
+- Chat trước đây chỉ hiện chữ cái đầu vì API hội thoại không trả ảnh; nay có `partnerAvatarUrl` và component `ChatAvatar` ở 3 chỗ.
+- Mỗi tin nhắn từng báo ở cả chuông tin nhắn lẫn chuông thông báo chung; chủ dự án chọn bỏ khỏi chuông chung, giữ thông báo trả giá. UC47 (spec + diagram) và quyết định Q3 đã cập nhật. Không migration.
+- Kiểm chứng: Postgres UC47 4/4 (viết lại theo hành vi mới), UC56 8/8, unit communication đạt; frontend 47/47, tsc/eslint sạch; app thật: gửi tin → thông báo chung Seller giữ 29, unread hội thoại 1, ảnh Buyer hiện ở khung chat và chuông tin nhắn. Chưa commit. [Task](archive/TASK-0140-chat-avatar-and-message-notifications.md)
 
 ## Sửa 5 lỗi giao diện nhỏ từ E2E lượt 1 — TASK-0137 / 2026-12-05
 

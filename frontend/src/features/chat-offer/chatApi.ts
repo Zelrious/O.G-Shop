@@ -1,12 +1,13 @@
 import { authApi } from '../auth/authApi';
-export interface ChatProduct { id: number; sellerId: number; title: string; price: number; thumbnail: string | null; status: string; version: number; revisionId: number | null; available: number; returnAllowed: boolean; requiresEkyc: boolean; deleted: boolean }
-export interface Conversation { id: number; buyerId: number; sellerId: number; productId: number; title: string; thumbnail: string | null; partnerName: string; role: 'BUYER' | 'SELLER'; lastActivity: string; preview: string; unread: number; blocked: boolean; blockedByMe?: boolean; myBlockScope?: BlockScope | null; blockedByPeer?: boolean }
+export interface ChatProduct { id: number; sellerId: number; title: string; price: number; thumbnail: string | null; status: string; version: number; revisionId: number | null; available: number; returnAllowed: boolean; requiresEkyc: boolean; deleted: boolean; contentRevision?: number }
+export interface Conversation { id: number; buyerId: number; sellerId: number; productId: number; title: string; thumbnail: string | null; partnerName: string; partnerAvatarUrl?: string | null; role: 'BUYER' | 'SELLER'; lastActivity: string; preview: string; unread: number; blocked: boolean; blockedByMe?: boolean; myBlockScope?: BlockScope | null; blockedByPeer?: boolean }
 export interface ConversationPage { items: Conversation[]; page: number; size: number; total: number; unread: number }
 export interface ChatMedia { mime: string; bytes: number; duration: number | null; available: boolean }
 export interface ChatMessage { id: number; senderId: number; type: 'TEXT' | 'IMAGE' | 'VIDEO' | 'OFFER' | 'SYSTEM'; content: string; createdAt: string; replyTo: number | null; offerId: number | null; media: ChatMedia | null; moderationStatus?: string; violationType?: string }
 export type OfferAction = 'ACCEPT' | 'REJECT' | 'COUNTER' | 'WITHDRAW';
-export interface ChatOffer { id: number; conversationId: number; proposerId: number; parentId: number | null; price: number; status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COUNTERED' | 'WITHDRAWN' | 'EXPIRED'; createdAt: string; expiresAt: string | null; respondedAt: string | null; respondedBy: number | null; version: number; productVersion: number; orderId: number | null; buyerFee: number; sellerFee: number; allowedActions: OfferAction[]; canCheckout: boolean }
+export interface ChatOffer { id: number; conversationId: number; proposerId: number; parentId: number | null; price: number; status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COUNTERED' | 'WITHDRAWN' | 'EXPIRED' | 'SUPERSEDED' | 'VOIDED'; createdAt: string; expiresAt: string | null; respondedAt: string | null; respondedBy: number | null; version: number; productVersion: number; orderId: number | null; buyerFee: number; sellerFee: number; allowedActions: OfferAction[]; canCheckout: boolean; closedAt?: string | null; closedReason?: OfferClosedReason | null }
 export interface ChatQuota { images: number; videos: number; bytes: number; maxImages: number; maxVideos: number; maxBytes: number; date: string }
+export type OfferClosedReason = 'SUPERSEDED_BY_NEW_OFFER' | 'SUPERSEDED_BY_ACCEPT' | 'SOLD_OUT' | 'LISTING_REMOVED' | 'LISTING_CHANGED';
 export interface ChatDetail { conversation: Conversation; product: ChatProduct; messages: { items: ChatMessage[]; nextBefore: number | null }; offers: ChatOffer[]; peerReadMessageId: number; canSend: boolean; canOffer: boolean; restrictionReason: string | null; quota: ChatQuota; serverTime: string }
 export interface ProposalInput { clientId: string; price: number; expiresAt?: string }
 export interface DecisionInput { commandKey: string; action: OfferAction; expectedVersion: number; price?: number; expiresAt?: string }
@@ -42,5 +43,13 @@ export const chatApi = {
   async searchBuyers(query: string) { return result<{ userId: number; name: string }[]>(await request('/chat/blocks/search?' + new URLSearchParams({ query }))); },
   block(buyerId: number, blocked: boolean, reason?: string, blockScope: BlockScope = 'ALL') { return post<BlockedBuyer[]>('/blocks', { buyerId, blocked, reason, blockScope }); },
 };
-export const offerLabels: Record<ChatOffer['status'], string> = { PENDING: 'Chờ phản hồi', ACCEPTED: 'Đã chấp nhận', REJECTED: 'Đã từ chối', COUNTERED: 'Đã trả giá khác', WITHDRAWN: 'Đã rút', EXPIRED: 'Đã hết hạn' };
+export const offerLabels: Record<ChatOffer['status'], string> = { PENDING: 'Chờ phản hồi', ACCEPTED: 'Đã chấp nhận', REJECTED: 'Đã từ chối', COUNTERED: 'Đã trả giá khác', WITHDRAWN: 'Đã rút', EXPIRED: 'Đã hết hạn', SUPERSEDED: 'Đã được thay', VOIDED: 'Hết hiệu lực' };
+/** TASK-0149: lý do đề nghị được thay hoặc hết hiệu lực (UC19 BR-UC19-08/10/11). */
+export const offerClosedReasons: Record<OfferClosedReason, string> = {
+  SUPERSEDED_BY_NEW_OFFER: 'Đã có đề nghị mới thay cho đề nghị này.',
+  SUPERSEDED_BY_ACCEPT: 'Một giá mới hơn đã được chấp nhận thay cho giá này.',
+  SOLD_OUT: 'Sản phẩm đã bán hết nên giá này không còn hiệu lực.',
+  LISTING_REMOVED: 'Tin đăng đã bị gỡ nên giá này không còn hiệu lực.',
+  LISTING_CHANGED: 'Người bán đã thay đổi nội dung tin nên giá này không còn hiệu lực. Bạn có thể gửi đề nghị mới.',
+};
 export const money = (value: number) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);

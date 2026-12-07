@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Alert } from '../../shared/components';
-import { chatApi, money, offerLabels, type ChatOffer, type OfferAction } from './chatApi';
+import { chatApi, money, offerClosedReasons, offerLabels, type ChatOffer, type OfferAction } from './chatApi';
 interface Props { offer: ChatOffer; productId: number; sellerView: boolean; onCounter: (offer: ChatOffer) => void; onChanged: () => void }
 const actions: Record<OfferAction, string> = { ACCEPT: 'Chấp nhận giá', REJECT: 'Từ chối', COUNTER: 'Trả giá khác', WITHDRAW: 'Rút đề nghị' };
 export function OfferCard({ offer, productId, sellerView, onCounter, onChanged }: Props) {
@@ -16,7 +16,7 @@ export function OfferCard({ offer, productId, sellerView, onCounter, onChanged }
     <div className="og-chat-offer-top"><span className="og-eyebrow">ĐỀ NGHỊ GIÁ</span><span className="og-status-pill">{offerLabels[offer.status]}</span></div>
     <strong className="og-chat-offer-price">{money(offer.price)}<small>/ 1 món</small></strong>
     {offer.parentId && <small>Tiếp nối đề nghị #{offer.parentId}</small>}
-    {offer.expiresAt && <p className="og-chat-offer-time">Hạn phản hồi: {new Date(offer.expiresAt).toLocaleString('vi-VN')}</p>}
+    {offer.closedReason && <p className="og-chat-offer-time">{offerClosedReasons[offer.closedReason]}</p>}
     {offer.status === 'ACCEPTED' && <p>{offer.orderId ? `Giá đã được dùng cho đơn #${offer.orderId}.` : 'Giá dành riêng cho người mua trong hội thoại. Chưa giữ hàng.'}</p>}
     {offer.orderId ? <Link className="og-button og-button--outline" to={(sellerView ? '/seller/orders/' : '/orders/') + offer.orderId}>Xem đơn #{offer.orderId}</Link> : offer.canCheckout && <Link className="og-button og-button--primary" to={'/checkout?productId=' + productId + '&offerId=' + offer.id}>Đặt mua theo giá này</Link>}
     {offer.allowedActions.length > 0 && !confirm && <div className="og-chat-offer-actions">{offer.allowedActions.map(action => <button key={action} className={'og-button ' + (action === 'ACCEPT' ? 'og-button--primary' : 'og-button--outline')} disabled={busy} onClick={() => { if (action === 'COUNTER') onCounter(offer); else setConfirm(action); }}>{actions[action]}</button>)}</div>}

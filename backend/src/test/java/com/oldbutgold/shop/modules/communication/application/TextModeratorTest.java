@@ -129,6 +129,50 @@ class TextModeratorTest {
     }
 
     @Test
+    @DisplayName("Sliding window: normal chat with years, model codes and order codes is NOT stitched into a phone")
+    void slidingWindowDoesNotStitchOrdinaryNumbers() {
+        long convId = 44L;
+        long sender = 101L;
+        String[] chat = {
+            "Shop ơi máy còn bảo hành không ạ",
+            "Em mua năm 2019 nha",
+            "Pin còn 87% ạ",
+            "Mã máy A2643 nha",
+            "Giao Q7 được không",
+            "Đơn em mã 4521 nhé",
+            "Em lấy 1 cái",
+            "ok shop 3 ngày nữa em nhận"
+        };
+        for (String text : chat) {
+            assertThat(moderator.moderate(convId, sender, text).isViolation()).as(text).isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("Sliding window: fragments with a few filler words and spelled digits are still caught")
+    void slidingWindowCatchesFragmentsWithFillerWords() {
+        long convId = 45L;
+        long sender = 101L;
+        assertThat(moderator.moderate(convId, sender, "09 nha").isViolation()).isFalse();
+        assertThat(moderator.moderate(convId, sender, "Máy còn mới không shop").isViolation()).isFalse();
+        assertThat(moderator.moderate(convId, sender, "123").isViolation()).isFalse();
+        assertThat(moderator.moderate(convId, sender, "bốn năm sáu").isViolation()).isFalse();
+        var r = moderator.moderate(convId, sender, "78 nhé");
+        assertThat(r.isViolation()).isTrue();
+        assertThat(r.reason()).isEqualTo("SLIDING_WINDOW_PHONE_SPLIT");
+    }
+
+    @Test
+    @DisplayName("Sliding window: phone without leading zero split across fragments is caught")
+    void slidingWindowCatchesPhoneWithoutLeadingZero() {
+        long convId = 46L;
+        long sender = 101L;
+        assertThat(moderator.moderate(convId, sender, "912").isViolation()).isFalse();
+        assertThat(moderator.moderate(convId, sender, "345").isViolation()).isFalse();
+        assertThat(moderator.moderate(convId, sender, "678").isViolation()).isTrue();
+    }
+
+    @Test
     @DisplayName("TC41: Detect Vietnamese slang for platforms and spelled-out word numbers")
     void tc41_vietnameseSlangAndSpelledNumbers() {
         // Zalo slang: "da lô", "dép lào"

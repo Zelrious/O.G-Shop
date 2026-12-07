@@ -44,7 +44,7 @@ class SellerBuyerBlockScopeTest {
         var facade = new DefaultNegotiatedCheckoutFacade(chat, repo, mock(OfferRepository.class), mock(PlatformNotificationFacade.class));
 
         var thread = new ChatRepository.Thread(10L, 1L, 2L, 50L, "Item", null, now, "ACTIVE");
-        var product = new ConversationCatalogFacade.Product(50L, 2L, "Item", BigDecimal.valueOf(100000), null, "ACTIVE", 1L, 1L, 1, true, false, false);
+        var product = new ConversationCatalogFacade.Product(50L, 2L, "Item", BigDecimal.valueOf(100000), null, "ACTIVE", 1L, 1L, 1, true, false, false, 1L);
 
         when(identity.customer(1L)).thenReturn(new ConversationIdentityFacade.Person(1L, "Buyer", false, true));
         when(identity.customer(2L)).thenReturn(new ConversationIdentityFacade.Person(2L, "Seller", true, true));
@@ -74,7 +74,7 @@ class SellerBuyerBlockScopeTest {
         var facade = new DefaultNegotiatedCheckoutFacade(chat, repo, mock(OfferRepository.class), mock(PlatformNotificationFacade.class));
 
         var thread = new ChatRepository.Thread(10L, 1L, 2L, 50L, "Item", null, now, "ACTIVE");
-        var product = new ConversationCatalogFacade.Product(50L, 2L, "Item", BigDecimal.valueOf(100000), null, "ACTIVE", 1L, 1L, 1, true, false, false);
+        var product = new ConversationCatalogFacade.Product(50L, 2L, "Item", BigDecimal.valueOf(100000), null, "ACTIVE", 1L, 1L, 1, true, false, false, 1L);
 
         when(identity.customer(1L)).thenReturn(new ConversationIdentityFacade.Person(1L, "Buyer", false, true));
         when(identity.customer(2L)).thenReturn(new ConversationIdentityFacade.Person(2L, "Seller", true, true));
