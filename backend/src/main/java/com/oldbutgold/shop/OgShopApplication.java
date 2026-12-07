@@ -19,8 +19,13 @@ import java.util.List;
 @EnableScheduling
 public class OgShopApplication {
 
+    /** Tắt tự nạp .env (Surefire đặt cho test): test không được lấy thông tin thật như GHN/VNPay từ .env cục bộ. */
+    static final String DOTENV_DISABLED_PROPERTY = "og.dotenv.disabled";
+
     static {
-        loadDotEnv();
+        if (!Boolean.getBoolean(DOTENV_DISABLED_PROPERTY)) {
+            loadDotEnv();
+        }
     }
 
     public static void main(String[] args) {
