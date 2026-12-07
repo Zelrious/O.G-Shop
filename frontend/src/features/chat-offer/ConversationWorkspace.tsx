@@ -231,6 +231,8 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
                     {offer ? <OfferCard offer={offer} productId={detail.conversation.productId} sellerView={detail.conversation.role === 'SELLER'} onCounter={o => setDialog({ conversation: detail.conversation.id, counter: o })} onChanged={refreshThread} /> : m.type === 'IMAGE' || m.type === 'VIDEO' ? <><PrivateAttachment message={m} userId={userId} />{m.content && <p>{m.content}</p>}</> : <p>{m.content}</p>}
                   </div>
                   {isMasked && <span className="og-chat-masked-badge">[Đã ẩn thông tin liên hệ]</span>}
+                  {mine && m.scanStatus === 'PENDING' && <span className="og-chat-scan-status" role="status">Đang kiểm tra ảnh. Đối tác sẽ thấy ảnh sau khi kiểm tra xong.</span>}
+                  {mine && m.scanStatus === 'BLOCKED' && <span className="og-chat-scan-status og-chat-scan-status--blocked">Ảnh không hiển thị cho đối tác do nghi vi phạm chính sách trao đổi. Hồ sơ đã chuyển kiểm duyệt viên xem xét.</span>}
                 </div>
                 <small>
                   {mine ? 'Bạn' : m.type === 'SYSTEM' ? 'Cập nhật' : detail.conversation.partnerName} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}{mine && m.id <= detail.peerReadMessageId ? ' · Đã xem' : ''}

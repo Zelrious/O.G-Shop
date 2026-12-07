@@ -570,6 +570,23 @@ public class ChatModerationRepository {
         return findReportById(reportId);
     }
 
+    /**
+     * TASK-0150: quyết định của KTV áp lên ảnh đã qua agent. Bác nghi vấn: ảnh bị chặn được giao lại (RELEASED).
+     * Xác nhận vi phạm: ảnh đã giao (CLEAN/REVIEW/UNSCANNED/RELEASED) bị ẩn khỏi người nhận (BLOCKED).
+     * Ảnh không có trạng thái quét (gửi khi tắt tính năng) không bị đổi.
+     */
+    public int syncImageScanAfterDecision(long messageId, boolean dismissed, long ktvUserId, Instant now) {
+        String target = dismissed ? "RELEASED" : "BLOCKED";
+        String from = dismissed ? "('BLOCKED')" : "('CLEAN','REVIEW','UNSCANNED','RELEASED')";
+        return jdbc.update("""
+            UPDATE public.messages
+               SET media_metadata = jsonb_set(media_metadata, '{scan}',
+                     (media_metadata->'scan') || jsonb_build_object('status', ?::text, 'decidedBy', ?::bigint, 'decidedAt', ?::text), true)
+             WHERE record_type = 'messages' AND message_id = ? AND message_type = 'IMAGE'
+               AND media_metadata->'scan'->>'status' IN """ + from,
+            target, ktvUserId, now.toString(), messageId);
+    }
+
     public int applyDecision(long reportId, String action, int reputationPenalty, String decisionNote, long ktvUserId, Instant now) {
         String newStatus = "DISMISS".equalsIgnoreCase(action) ? "DISMISSED" : "RESOLVED";
         return jdbc.update("""

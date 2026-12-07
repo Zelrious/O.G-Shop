@@ -1,5 +1,24 @@
 # Communication Module
 
+## Kiểm duyệt ảnh chat bằng agent — TASK-0150 / 2026-12-07
+
+- Mặc định tắt (`CHAT_MEDIA_SCAN_ENABLED=false`). Bật mà chưa có bean `ChatMediaInspector` (nhà cung cấp) thì ứng dụng dừng khởi động. Giai đoạn 1 chỉ ảnh; video, chú thích vẫn như cũ.
+- `ChatMediaInspector` (application) là cổng tới agent: nhận bytes ảnh + MIME, trả `Verdict(decision ALLOW/BLOCK/REVIEW, category, confidence, reason)`; không gửi mã người dùng/hội thoại. Category ngoài danh sách quy về `OTHER`, lý do cắt 300 ký tự.
+- Trạng thái nằm ở `messages.media_metadata.scan` (không thêm cột vì view `og_compat.messages` và trigger INSTEAD OF liệt kê cột cố định): `PENDING` → `CLEAN` / `REVIEW` / `UNSCANNED` / `BLOCKED`; KTV đổi thành `RELEASED` (bác nghi vấn) hoặc `BLOCKED` (xác nhận vi phạm). **V76** chỉ thêm index một phần `idx_messages_image_scan_pending`.
+- Hiển thị: người nhận không thấy ảnh `BLOCKED` và ảnh `PENDING` dưới 120 giây (`ChatRepository.SCAN_PENDING_GRACE_SECONDS`, quá hạn thì vẫn giao để worker dừng không làm mất tin) ở danh sách tin (`visibleMessages`), số chưa đọc, xem trước và API tải tệp (404). Biểu thức SQL dùng `COALESCE` để ảnh không có trạng thái quét không bị loại. Người gửi nhận `Message.scanStatus` = `PENDING`/`BLOCKED`.
+- `ChatMediaScanScheduler` (mỗi `poll-ms`, 20 ảnh/lượt) gọi `ChatMediaScanService.scan`: transaction 1 nhận việc (`attempts`+1, `claimedAtMs`), gọi agent ngoài transaction, transaction 2 chỉ ghi khi vẫn `PENDING` và đúng lượt nhận (lượt quá 60 giây bị worker khác thay). ALLOW → `CLEAN`; BLOCK ≥ `block-threshold` (0,8) → `BLOCKED` + hồ sơ KTV HIGH; REVIEW/BLOCK yếu → `REVIEW` (vẫn giao) + hồ sơ MEDIUM; lỗi → thử lại, hết `max-attempts` (2) → `UNSCANNED` (vẫn giao) + hồ sơ `IMAGE_SCAN_UNAVAILABLE` LOW.
+- Hồ sơ dùng `chat_moderation_reports` có sẵn: `flagged_message_id` = tin ảnh (giữ media làm bằng chứng, KTV xem ảnh), `violation_type` = `IMAGE_<CATEGORY>`, `context_snippet` ghi `source=AUTO_IMAGE_SCAN`, `channel=IMAGE_CONTENT`. `KtvChatModerationService` (quyết định đơn, gắn cờ thủ công, xử lý hàng loạt) gọi `ChatModerationRepository.syncImageScanAfterDecision`.
+- Agent Claude: `infrastructure/agent/ClaudeChatMediaInspector`, bật khi `CHAT_MEDIA_SCAN_PROVIDER=claude`. Gọi `POST /v1/messages` bằng `RestClient` (không thêm dependency), header `x-api-key` + `anthropic-version: 2026-10-21`. Thiếu `ANTHROPIC_API_KEY` thì dừng khởi động.
+  - Ảnh JPEG/PNG được thu nhỏ cạnh dài về 1568 px và mã hóa lại JPEG (bỏ EXIF/GPS, nền trắng cho ảnh trong suốt); WebP gửi nguyên bản (JDK không giải mã được), tối đa 5 MB.
+  - Kết luận lấy qua structured output (`output_config.format` JSON schema: decision/category/confidence/reason). `stop_reason=refusal` → `REVIEW` (giao + KTV); HTTP lỗi, hết giờ, `max_tokens`, JSON sai → exception (thử lại rồi `UNSCANNED`). Exception không chứa khóa, ảnh hay thân phản hồi.
+  - Cấu hình `app.chat.media-scan.claude.*`: `CHAT_MEDIA_SCAN_CLAUDE_MODEL` (`claude-opus-5-5`), `_EFFORT` (`low`), `_FALLBACKS` (`default`: fallback phía máy chủ khi mô hình từ chối; bỏ qua với Haiku), `_MAX_TOKENS` (4096), `_MAX_DIMENSION` (1568), `_CONNECT_TIMEOUT` (5s), `_READ_TIMEOUT` (40s, phải ≤ 55s vì lượt nhận hết hạn sau 60s), `_BASE_URL`.
+- Phần dùng chung `infrastructure/agent/InspectionSupport`: prompt chính sách, tiền xử lý ảnh, đọc JSON kết luận (chịu được khối ```json), `MediaInspectionException`, HTTP client có read-timeout ≤ 55s.
+- Agent Gemini `GeminiChatMediaInspector` (`CHAT_MEDIA_SCAN_PROVIDER=gemini`, khóa `GEMINI_API_KEY` qua header `x-goog-api-key`, mặc định `gemini-3.5-flash`): `generateContent` + `responseSchema`; bỏ phần `thought`; `promptFeedback.blockReason` hoặc `finishReason` an toàn (SAFETY, IMAGE_SAFETY…) → `REVIEW`; `MAX_TOKENS`/HTTP lỗi → exception. Gói miễn phí: Google có thể dùng dữ liệu → chỉ ảnh mẫu.
+- Kết luận ALLOW nhưng category khác `NONE` (tự mâu thuẫn, gặp ở mô hình nhỏ) được xử lý như REVIEW: vẫn giao + hồ sơ KTV MEDIUM, `scan.adjusted=ALLOW_WITH_VIOLATION_CATEGORY`.
+- Agent Ollama `OllamaChatMediaInspector` (`CHAT_MEDIA_SCAN_PROVIDER=ollama`, mặc định `http://localhost:11434`, `gemma3:4b`, ảnh thu nhỏ 1024 px, `temperature` 0, `keep_alive` 30m): `/api/chat` + `format` JSON schema; `done_reason` khác `stop` → exception. Không cần khóa, ảnh không rời máy.
+- Chưa có: quét video. [Task](../progress/active/TASK-0150-chat-image-moderation-agent.md)
+
+
 ## Hiệu lực đề nghị giá không theo thời gian — TASK-0149 / 2026-12-07
 
 - Yêu cầu: [UC19_OFFER_VALIDITY_UPDATE.md](../requirements/UC19_OFFER_VALIDITY_UPDATE.md) (BR-UC19-07…14, đã duyệt). Đề nghị không còn hạn; trạng thái mới `SUPERSEDED`, `VOIDED` kèm `closed_at`/`closed_reason`.

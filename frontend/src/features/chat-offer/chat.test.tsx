@@ -100,6 +100,15 @@ describe('Negotiation and private chat', () => {
     expect(screen.getByText('Alo số em *** nha')).toBeInTheDocument();
   });
 
+  it('tells the sender when an image is waiting for the scan agent or was blocked (TASK-0150)', async () => {
+    const base: ChatMessage = { id: 21, senderId: 1, type: 'IMAGE', content: 'Đã gửi ảnh.', createdAt: detail.serverTime, replyTo: null, offerId: null, media: { mime: 'image/png', bytes: 68, duration: null, available: false } };
+    vi.mocked(chatApi.detail).mockResolvedValue({ ...detail, messages: { items: [{ ...base, scanStatus: 'PENDING' }, { ...base, id: 22, scanStatus: 'BLOCKED' }, { ...base, id: 23, senderId: 2, scanStatus: null }], nextBefore: null } });
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    expect(await screen.findByText(/Đang kiểm tra ảnh\. Đối tác sẽ thấy ảnh sau khi kiểm tra xong\./)).toBeInTheDocument();
+    expect(screen.getByText(/Ảnh không hiển thị cho đối tác do nghi vi phạm/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Đang kiểm tra ảnh|Ảnh không hiển thị cho đối tác/)).toHaveLength(2);
+  });
+
   it('allows a BUYER to access /blocked link, block the seller from chat header, and hides unblock when only blocked by peer', async () => {
     vi.mocked(chatApi.detail).mockResolvedValue({
       ...detail,

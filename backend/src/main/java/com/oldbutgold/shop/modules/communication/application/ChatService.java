@@ -81,8 +81,8 @@ public class ChatService {
         Thread c=owned(actor,id,false);Product p=product(c.product(),false);boolean send=true,trade=true;String why=null;
         try{requireSending(actor,c);}catch(AccessDeniedException|RegistrationException|CommunicationException e){send=false;why=e.getMessage();}
         try{requireNegotiation(c,p);}catch(AccessDeniedException|RegistrationException|CommunicationException e){trade=false;if(why==null)why=e.getMessage();}
-        int limit=Math.min(50,Math.max(1,size));var stored=repository.messages(id,before,limit+1);boolean more=stored.size()>limit;
-        var slice=stored.stream().limit(limit).map(this::message).toList();var chronological=new ArrayList<>(slice);Collections.reverse(chronological);
+        int limit=Math.min(50,Math.max(1,size));var stored=repository.visibleMessages(id,actor,before,limit+1);boolean more=stored.size()>limit;
+        var slice=stored.stream().limit(limit).map(m->message(m,actor)).toList();var chronological=new ArrayList<>(slice);Collections.reverse(chronological);
         Long next=more? slice.getLast().id():null;
         boolean purchase=true;try{requirePurchase(c,p);}catch(AccessDeniedException|RegistrationException|CommunicationException e){purchase=false;}
         final boolean maySend=send,mayTrade=trade,mayBuy=purchase;
@@ -106,7 +106,7 @@ public class ChatService {
         Optional<String> peerScope=repository.ownBlockScope(peer,actor);
         boolean blockedByMe=myScope.isPresent();
         boolean blockedByPeer=peerScope.isPresent();
-        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id()),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
+        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id(),actor),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
     }
     @Transactional(noRollbackFor = CommunicationException.class)
     public Message send(long actor,long id,Send request){
@@ -223,7 +223,7 @@ public class ChatService {
             "Tin nhắn bị chặn không hiển thị cho đối tác do có dấu hiệu nghi vi phạm chính sách O.G Shop. Hồ sơ #" + reportId + " đã được chuyển KTV xem xét."
         );
     }
-    private void enqueueKtvModerationNotification(long reportId, String violationType, String severity, String checkReason, boolean manualReport) {
+    void enqueueKtvModerationNotification(long reportId, String violationType, String severity, String checkReason, boolean manualReport) {
         List<Long> ktvIds = identity.activeKtvIds();
         if (ktvIds == null || ktvIds.isEmpty()) {
             return;
@@ -261,15 +261,26 @@ public class ChatService {
             case "OFF_PLATFORM_PAYMENT" -> "Nghi giao dịch ngoài sàn";
             case "PII_LEAK" -> "Nghi lộ giấy tờ tùy thân (CCCD/CMND)";
             case "USER_REPORTED" -> "Người dùng báo cáo";
+            case "IMAGE_CONTACT_INFO" -> "Ảnh chứa thông tin liên hệ";
+            case "IMAGE_QR_CODE" -> "Ảnh chứa mã QR";
+            case "IMAGE_EXTERNAL_LINK" -> "Ảnh chứa liên kết ngoài sàn";
+            case "IMAGE_NUDITY" -> "Ảnh khỏa thân / nhạy cảm";
+            case "IMAGE_VIOLENCE" -> "Ảnh bạo lực";
+            case "IMAGE_PROHIBITED_ITEM" -> "Ảnh hàng cấm";
+            case "IMAGE_IDENTITY_DOCUMENT" -> "Ảnh giấy tờ tùy thân";
+            case "IMAGE_OTHER" -> "Ảnh nghi vi phạm khác";
+            case "IMAGE_SCAN_UNAVAILABLE" -> "Ảnh chưa quét được (agent lỗi)";
             default -> violationType;
         };
     }
-    public Message message(StoredMessage m){
+    public Message message(StoredMessage m){return message(m,-1L);}
+    /** {@code actor}: người xem; người gửi thấy thêm trạng thái quét ảnh của mình (TASK-0150). */
+    public Message message(StoredMessage m,long actor){
         Media media=null;boolean attachment=Set.of("IMAGE","VIDEO").contains(m.type());boolean managed="CHAT_V31".equals(m.metadata().get("managedBy"));
         if(attachment){var data=m.metadata();boolean available=managed&&!"EXPIRED".equals(m.mediaStatus())&&(m.expires()==null||m.expires().isAfter(clock.instant())||retained(m));media=new Media(Objects.toString(data.get("mime"),m.type().equals("IMAGE")?"image/jpeg":"video/mp4"),((Number)data.getOrDefault("bytes",0)).longValue(),data.get("duration") instanceof Number n?n.doubleValue():null,available);}
         String moderationStatus=m.metadata()!=null?Objects.toString(m.metadata().get("moderationStatus"),null):null;
         String violationType=m.metadata()!=null?Objects.toString(m.metadata().get("violationType"),null):null;
-        return new Message(m.id(),m.sender(),m.type(),attachment&&!managed?"":m.content(),m.created(),m.reply(),m.offer(),media,moderationStatus,violationType);
+        return new Message(m.id(),m.sender(),m.type(),attachment&&!managed?"":m.content(),m.created(),m.reply(),m.offer(),media,moderationStatus,violationType,ChatMediaScan.visibleStatus(m,actor,clock.instant()));
     }
     private boolean retained(StoredMessage message){Thread c=repository.thread(message.conversation()).orElseThrow();return commerce.retainMedia(c.buyer(),c.seller(),c.product())||evidence.retainsMessage(message.id())||repository.hasModerationHold(message.id());}
     public void notifyMessage(Thread c,long actor,long message,String title,String body,String type){
