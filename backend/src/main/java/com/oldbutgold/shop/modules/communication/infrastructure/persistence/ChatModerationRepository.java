@@ -571,17 +571,24 @@ public class ChatModerationRepository {
     }
 
     /**
-     * TASK-0150: quyết định của KTV áp lên ảnh đã qua agent. Bác nghi vấn: ảnh bị chặn được giao lại (RELEASED).
-     * Xác nhận vi phạm: ảnh đã giao (CLEAN/REVIEW/UNSCANNED/RELEASED) bị ẩn khỏi người nhận (BLOCKED).
+     * Đồng bộ trạng thái quét ảnh theo quyết định KTV (TASK-0150, sửa review PR #54).
+     * Quyết định của KTV là cuối cùng, kể cả khi agent chưa quét xong ({@code PENDING}):
+     * <ul>
+     *   <li>Xác nhận vi phạm: ảnh đang chờ hoặc đã giao (PENDING/CLEAN/REVIEW/UNSCANNED/RELEASED) → {@code BLOCKED}.</li>
+     *   <li>Bác nghi vấn: ảnh đang chờ hoặc bị chặn (PENDING/BLOCKED) → {@code RELEASED}.</li>
+     * </ul>
+     * Ghi {@code decidedBy/decidedAt}, lưu {@code previousStatus} (để tính thời điểm ảnh hiện ra cho người nhận) và bỏ
+     * {@code claimedAtMs}; worker đang quét sẽ thấy ảnh không còn PENDING và bỏ kết quả agent.
      * Ảnh không có trạng thái quét (gửi khi tắt tính năng) không bị đổi.
      */
     public int syncImageScanAfterDecision(long messageId, boolean dismissed, long ktvUserId, Instant now) {
         String target = dismissed ? "RELEASED" : "BLOCKED";
-        String from = dismissed ? "('BLOCKED')" : "('CLEAN','REVIEW','UNSCANNED','RELEASED')";
+        String from = dismissed ? "('BLOCKED','PENDING')" : "('PENDING','CLEAN','REVIEW','UNSCANNED','RELEASED')";
         return jdbc.update("""
             UPDATE public.messages
                SET media_metadata = jsonb_set(media_metadata, '{scan}',
-                     (media_metadata->'scan') || jsonb_build_object('status', ?::text, 'decidedBy', ?::bigint, 'decidedAt', ?::text), true)
+                     ((media_metadata->'scan') - 'claimedAtMs') || jsonb_build_object('status', ?::text, 'decidedBy', ?::bigint,
+                       'decidedAt', ?::text, 'previousStatus', media_metadata->'scan'->>'status'), true)
              WHERE record_type = 'messages' AND message_id = ? AND message_type = 'IMAGE'
                AND media_metadata->'scan'->>'status' IN """ + from,
             target, ktvUserId, now.toString(), messageId);

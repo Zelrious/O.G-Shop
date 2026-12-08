@@ -109,6 +109,52 @@ describe('Negotiation and private chat', () => {
     expect(screen.getAllByText(/Đang kiểm tra ảnh|Ảnh không hiển thị cho đối tác/)).toHaveLength(2);
   });
 
+  it('removes a loaded partner image, its blob and open lightbox once the server revokes it (review PR #54)', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:review54-image'), revokeObjectURL: vi.fn() }));
+    vi.mocked(chatApi.mediaBlob).mockResolvedValue(new Blob(['image']));
+    const partnerImage: ChatMessage = { id: 30, senderId: 2, type: 'IMAGE', content: '', createdAt: detail.serverTime, replyTo: null, offerId: null, media: { mime: 'image/png', bytes: 68, duration: null, available: true } };
+    const text: ChatMessage = { ...partnerImage, id: 31, type: 'TEXT', content: 'Ảnh hộp máy đây', media: null };
+    vi.mocked(chatApi.detail).mockResolvedValue({ ...detail, messages: { items: [partnerImage, text], nextBefore: null } });
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toHaveAttribute('src', 'blob:review54-image');
+    fireEvent.click(screen.getByRole('button', { name: 'Mở hình ảnh trong hội thoại' }));
+    expect(screen.getByRole('dialog', { name: 'Xem tệp đa phương tiện' })).toBeInTheDocument();
+
+    vi.mocked(chatApi.detail).mockResolvedValue({ ...detail, messages: { items: [text], nextBefore: null, revokedIds: [30] } });
+    window.dispatchEvent(new Event('og-chat-updated'));
+    await waitFor(() => expect(screen.queryByAltText('Hình ảnh được gửi trong hội thoại')).not.toBeInTheDocument());
+    expect(document.querySelector('img[src="blob:review54-image"]')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Xem tệp đa phương tiện' })).not.toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:review54-image');
+    expect(screen.getByText('Ảnh hộp máy đây')).toBeInTheDocument();
+  });
+
+  it('keeps older history loaded through pagination and revokes only the blocked image there (review PR #54)', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:review54-old'), revokeObjectURL: vi.fn() }));
+    vi.mocked(chatApi.mediaBlob).mockResolvedValue(new Blob(['image']));
+    const old: ChatMessage = { id: 5, senderId: 2, type: 'TEXT', content: 'Tin lịch sử cũ', createdAt: detail.serverTime, replyTo: null, offerId: null, media: null };
+    const oldImage: ChatMessage = { ...old, id: 6, type: 'IMAGE', content: '', media: { mime: 'image/png', bytes: 68, duration: null, available: true } };
+    const latest: ChatMessage = { ...old, id: 40, content: 'Tin mới nhất' };
+    vi.mocked(chatApi.detail).mockImplementation(async (_id: number, before?: number) => before
+      ? { ...detail, messages: { items: [old, oldImage], nextBefore: null } }
+      : { ...detail, messages: { items: [latest], nextBefore: 40 } });
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem tin cũ hơn' }));
+    expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
+
+    // Lần làm mới trang mới nhất không được xóa lịch sử đã tải; ảnh cũ chỉ biến mất khi máy chủ báo thu hồi.
+    window.dispatchEvent(new Event('og-chat-updated'));
+    await waitFor(() => expect(vi.mocked(chatApi.detail).mock.calls.filter(c => c[1] === undefined).length).toBeGreaterThan(1));
+    expect(screen.getByText('Tin lịch sử cũ')).toBeInTheDocument();
+    expect(screen.getByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
+
+    vi.mocked(chatApi.detail).mockImplementation(async () => ({ ...detail, messages: { items: [latest], nextBefore: 40, revokedIds: [6] } }));
+    window.dispatchEvent(new Event('og-chat-updated'));
+    await waitFor(() => expect(screen.queryByAltText('Hình ảnh được gửi trong hội thoại')).not.toBeInTheDocument());
+    expect(screen.getByText('Tin lịch sử cũ')).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:review54-old');
+  });
+
   it('allows a BUYER to access /blocked link, block the seller from chat header, and hides unblock when only blocked by peer', async () => {
     vi.mocked(chatApi.detail).mockResolvedValue({
       ...detail,

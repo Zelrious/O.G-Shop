@@ -1,6 +1,8 @@
 package com.oldbutgold.shop.modules.communication.application;
 
 import com.oldbutgold.shop.modules.communication.api.ChatDtos.*;
+import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.BatchDecisionRequest;
+import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.ManualFlagRequest;
 import com.oldbutgold.shop.modules.communication.api.ChatModerationDtos.ReportDecisionRequest;
 import com.oldbutgold.shop.modules.communication.application.ChatMediaInspector.Decision;
 import com.oldbutgold.shop.modules.communication.application.ChatMediaInspector.Verdict;
@@ -54,6 +56,8 @@ class ChatImageScanPostgresTest {
             return (image, mime) -> {
                 Object next = NEXT.get();
                 if (next instanceof RuntimeException e) throw e;
+                // Hook mô phỏng việc xảy ra trong lúc agent đang quét (ngoài transaction của worker).
+                if (next instanceof java.util.function.Supplier<?> during) return (Verdict) during.get();
                 return (Verdict) next;
             };
         }
@@ -193,5 +197,188 @@ class ChatImageScanPostgresTest {
     @Test void textIsNotQueuedForImageScan() {
         assertThat(j.queryForObject("SELECT count(*) FROM public.messages WHERE conversation_id=? AND media_metadata->'scan' IS NOT NULL", Long.class, conversation)).isZero();
         assertThat(visibleTo(seller)).hasSize(1);
+    }
+
+    // ===== Review PR #54 =====
+
+    long reportCount(long id) { return id("SELECT count(*) FROM public.chat_moderation_reports WHERE flagged_message_id=?", id); }
+    long pendingReports(long id) { return id("SELECT count(*) FROM public.chat_moderation_reports WHERE flagged_message_id=? AND status='PENDING'", id); }
+    long ledger(long user) { return id("SELECT count(*) FROM og_compat.penalty_ledger WHERE user_id=?", user); }
+    long ktvNotices() { return id("SELECT count(*) FROM public.notifications WHERE user_id=?", ktv); }
+    long unreadFor(long actor) { return chat.list(actor, "", 0, 20).unread(); }
+    void deliverByGrace(long id) {
+        j.update("UPDATE public.messages SET created_at=CURRENT_TIMESTAMP-make_interval(secs=>?) WHERE message_id=?",
+            ChatRepository.SCAN_PENDING_GRACE_SECONDS + 5, id);
+    }
+    /** Ảnh chờ quét quá 120 giây đã được giao, người nhận báo cáo; trả về mã hồ sơ của người nhận. */
+    long pendingImageReportedByRecipient(long id) {
+        deliverByGrace(id);
+        chat.reportMessage(seller, conversation, id, new ReportMessage("Ảnh có số điện thoại"));
+        return id("SELECT report_id FROM public.chat_moderation_reports WHERE flagged_message_id=? AND reporter_id=?", id, seller);
+    }
+
+    @Test void reviewKtvConfirmationBeforeScanMustRemainAuthoritative() {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        long report = pendingImageReportedByRecipient(sent.id());
+        ktvModeration.decide(report, ktv, new ReportDecisionRequest("WARN", 0, null, "Xác nhận ảnh vi phạm"));
+        assertThat(status(sent.id())).isEqualTo("BLOCKED");
+        assertThat(visibleTo(seller)).doesNotContain(sent.id());
+        long reports = reportCount(sent.id()), notices = ktvNotices(), penalties = ledger(buyer);
+
+        NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.99, "Ảnh sản phẩm"));
+        scans.scan(sent.id());
+
+        assertThat(status(sent.id())).isEqualTo("BLOCKED");
+        assertThat(visibleTo(seller)).doesNotContain(sent.id());
+        assertThat(reportCount(sent.id())).isEqualTo(reports);
+        assertThat(ktvNotices()).isEqualTo(notices);
+        assertThat(ledger(buyer)).isEqualTo(penalties);
+        assertThat(scans.pending(50)).doesNotContain(sent.id());
+    }
+
+    @Test void reviewKtvDismissalBeforeScanMustNotBeReversedByAgent() {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        long report = pendingImageReportedByRecipient(sent.id());
+        ktvModeration.decide(report, ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+        assertThat(status(sent.id())).isEqualTo("RELEASED");
+        long reports = reportCount(sent.id());
+
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.97, "Số điện thoại"));
+        scans.scan(sent.id());
+
+        assertThat(status(sent.id())).isEqualTo("RELEASED");
+        assertThat(visibleTo(seller)).contains(sent.id());
+        assertThat(reportCount(sent.id())).isEqualTo(reports);
+        assertThat(pendingReports(sent.id())).isZero();
+    }
+
+    @Test void ktvDecisionWhileAgentIsRunningWinsInBothDirections() {
+        for (boolean dismiss : new boolean[]{false, true}) {
+            var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+            long report = pendingImageReportedByRecipient(sent.id());
+            NEXT.set((java.util.function.Supplier<Verdict>) () -> {
+                ktvModeration.decide(report, ktv, new ReportDecisionRequest(dismiss ? "DISMISS" : "WARN", 0, null, "Quyết định trong lúc agent quét"));
+                return dismiss ? new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.99, "Số điện thoại")
+                    : new Verdict(Decision.ALLOW, "NONE", 0.99, "Ảnh sản phẩm");
+            });
+            scans.scan(sent.id());
+            assertThat(status(sent.id())).isEqualTo(dismiss ? "RELEASED" : "BLOCKED");
+            assertThat(reportCount(sent.id())).isEqualTo(1);
+            assertThat(pendingReports(sent.id())).isZero();
+        }
+    }
+
+    @Test void manualFlagAndBatchOnPendingImageAreRespectedByAgent() {
+        var flagged = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        ktvModeration.manualFlagAndDecide(conversation, flagged.id(), ktv, new ManualFlagRequest("IMAGE_CONTACT_INFO", "WARN", 0, null, "Gắn cờ thủ công"));
+        assertThat(status(flagged.id())).isEqualTo("BLOCKED");
+
+        var batched = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        long batchReport = pendingImageReportedByRecipient(batched.id());
+        ktvModeration.applyBatchDecision(new BatchDecisionRequest(conversation, List.of(batched.id()), List.of(batchReport), "DISMISS", 0, null, "Bác hàng loạt"), ktv);
+        assertThat(status(batched.id())).isEqualTo("RELEASED");
+
+        long reportsFlagged = reportCount(flagged.id()), reportsBatched = reportCount(batched.id());
+        NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.99, "Ảnh sản phẩm"));
+        scans.scan(flagged.id());
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.99, "Số điện thoại"));
+        scans.scan(batched.id());
+
+        assertThat(status(flagged.id())).isEqualTo("BLOCKED");
+        assertThat(status(batched.id())).isEqualTo("RELEASED");
+        assertThat(reportCount(flagged.id())).isEqualTo(reportsFlagged);
+        assertThat(reportCount(batched.id())).isEqualTo(reportsBatched);
+    }
+
+    @Test void legacyKtvDecisionLeftPendingIsAppliedInsteadOfAgentVerdict() {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        long report = pendingImageReportedByRecipient(sent.id());
+        // Dữ liệu trước bản sửa: hồ sơ đã chốt nhưng ảnh vẫn PENDING.
+        j.update("UPDATE public.chat_moderation_reports SET status='RESOLVED',decision_action='WARN',resolved_by=?,resolved_at=CURRENT_TIMESTAMP WHERE report_id=?", ktv, report);
+        NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.99, "Ảnh sản phẩm"));
+        scans.scan(sent.id());
+
+        assertThat(status(sent.id())).isEqualTo("BLOCKED");
+        assertThat(j.queryForObject("SELECT (media_metadata->'scan'->>'decidedBy')::bigint FROM public.messages WHERE message_id=?", Long.class, sent.id())).isEqualTo(ktv);
+        assertThat(reportCount(sent.id())).isEqualTo(1);
+    }
+
+    @Test void concurrentAgentApplyAndKtvDecisionDoNotDeadlockAndEndConsistent() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+            long report = pendingImageReportedByRecipient(sent.id());
+            var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+            var ktvDone = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Future<?>>();
+            NEXT.set((java.util.function.Supplier<Verdict>) () -> {
+                ktvDone.set(pool.submit(() -> ktvModeration.decide(report, ktv, new ReportDecisionRequest("DISMISS", 0, null, "Bác song song"))));
+                return new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.99, "Số điện thoại");
+            });
+            scans.scan(sent.id());
+            ktvDone.get().get(30, java.util.concurrent.TimeUnit.SECONDS);
+            pool.shutdown();
+            // Thứ tự nào cũng vậy: KTV bác là quyết định cuối; hồ sơ agent (nếu kịp tạo) được đồng bộ theo, không còn hồ sơ chờ.
+            assertThat(status(sent.id())).isEqualTo("RELEASED");
+            assertThat(pendingReports(sent.id())).isZero();
+            assertThat(visibleTo(seller)).contains(sent.id());
+        }
+    }
+
+    @Test void reviewLaterTextMustNotMarkUnseenPendingImageRead() {
+        long latestBefore = chat.detail(seller, conversation, null, 50).messages().items().getLast().id();
+        chat.read(seller, conversation, latestBefore);
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Shop xem ảnh nhé", null));
+        chat.read(seller, conversation, text.id());
+        assertThat(unreadFor(seller)).isZero();
+
+        NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.98, "Ảnh sản phẩm"));
+        scans.scan(sent.id());
+        assertThat(visibleTo(seller)).contains(sent.id());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+
+        // Mở lại hội thoại (đọc tới đúng tin mới nhất) mới xóa dấu; cursor không lùi nên các tin cũ không bị tính lại.
+        chat.read(seller, conversation, text.id());
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(id("SELECT last_read_message_id FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?", conversation, seller)).isEqualTo(text.id());
+        chat.read(seller, conversation, latestBefore);
+        assertThat(id("SELECT last_read_message_id FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?", conversation, seller)).isEqualTo(text.id());
+        assertThat(unreadFor(seller)).isZero();
+    }
+
+    @Test void releasedAfterDismissAndGraceDeliveryAreUnreadUntilOpened() {
+        var blocked = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
+        scans.scan(blocked.id());
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
+        chat.read(seller, conversation, text.id());
+        assertThat(unreadFor(seller)).isZero();
+
+        ktvModeration.decide(report(blocked.id()), ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        chat.read(seller, conversation, text.id());
+        assertThat(unreadFor(seller)).isZero();
+    }
+
+    @Test void graceDeliveredImageAfterLastReadIsUnreadUntilOpened() {
+        // Ảnh chờ quét tự giao sau 120 giây, sau lần đọc gần nhất -> chưa đọc tới khi mở lại.
+        var stalled = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        var text2 = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh 2", null));
+        chat.read(seller, conversation, text2.id());
+        j.update("UPDATE og_compat.conversation_user_state SET last_read_at=CURRENT_TIMESTAMP-INTERVAL '60 seconds' WHERE conversation_id=? AND user_id=?", conversation, seller);
+        deliverByGrace(stalled.id());
+        assertThat(visibleTo(seller)).contains(stalled.id());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        chat.read(seller, conversation, text2.id());
+        assertThat(unreadFor(seller)).isZero();
+    }
+
+    @Test void blockedPartnerImagesAreListedAsRevokedForRecipientOnly() {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        NEXT.set(new Verdict(Decision.REVIEW, "QR_CODE", 0.6, "Mã QR"));
+        scans.scan(sent.id());
+        assertThat(chat.detail(seller, conversation, null, 50).messages().revokedIds()).doesNotContain(sent.id());
+        ktvModeration.decide(report(sent.id()), ktv, new ReportDecisionRequest("WARN", 0, null, "QR ngoài sàn"));
+        assertThat(chat.detail(seller, conversation, null, 50).messages().revokedIds()).containsExactly(sent.id());
+        assertThat(chat.detail(buyer, conversation, null, 50).messages().revokedIds()).isEmpty();
     }
 }

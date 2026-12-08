@@ -120,15 +120,32 @@ public class ChatMediaScanService {
     }
 
     private void apply(long id, Claim claim, ChatMediaInspector.Verdict verdict, RuntimeException failure) {
+        // Cùng thứ tự khóa với các lối quyết định của KTV: hội thoại rồi mới tới tin (tránh deadlock, và quyết định
+        // KTV đang chạy xong trước thì worker thấy ngay trạng thái mới).
+        repository.lockConversationRow(claim.message().conversation());
         var row = repository.lockMessage(id);
         if (row.isEmpty()) return;
         StoredMessage message = row.get();
         var scan = ChatMediaScan.of(message);
-        // Lượt nhận khác đã thay thế lượt này (quá CLAIM_TIMEOUT) hoặc ảnh đã có kết luận: bỏ qua.
+        // KTV đã quyết định (ảnh không còn PENDING), lượt nhận khác đã thay thế lượt này (quá CLAIM_TIMEOUT)
+        // hoặc ảnh đã có kết luận: bỏ kết quả agent, không ghi đè, không tạo hồ sơ.
         if (scan == null || !ChatMediaScan.PENDING.equals(scan.get("status"))
             || !(scan.get("claimedAtMs") instanceof Number claimed) || claimed.longValue() != claim.claimedAtMs()) return;
 
         Map<String, Object> next = new LinkedHashMap<>(scan);
+        // Dữ liệu cũ: KTV đã chốt sự việc của ảnh khi ảnh còn PENDING (trước bản sửa) mà trạng thái chưa đồng bộ.
+        // Quyết định KTV là cuối cùng: áp theo quyết định đó, không dùng kết luận agent và không mở hồ sơ mới.
+        var decided = repository.latestKtvDecision(id);
+        if (decided.isPresent()) {
+            next.remove("claimedAtMs");
+            next.put("previousStatus", ChatMediaScan.PENDING);
+            next.put("status", "DISMISSED".equals(decided.get().status()) ? ChatMediaScan.RELEASED : ChatMediaScan.BLOCKED);
+            next.put("decidedBy", decided.get().decidedBy());
+            next.put("decidedAt", (decided.get().decidedAt() == null ? clock.instant() : decided.get().decidedAt()).toString());
+            repository.updateScan(id, next);
+            log.info("Bỏ kết quả agent cho tin {}: KTV đã quyết định sự việc ({})", id, decided.get().status());
+            return;
+        }
         next.remove("claimedAtMs");
         next.put("scannedAt", clock.instant().toString());
         if (failure != null) {

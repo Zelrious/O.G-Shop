@@ -29,7 +29,13 @@ public final class ChatDtos {
         public Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media){this(id,senderId,type,content,createdAt,replyTo,offerId,media,null,null,null);}
         public Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media,String moderationStatus,String violationType){this(id,senderId,type,content,createdAt,replyTo,offerId,media,moderationStatus,violationType,null);}
     }
-    public record Messages(List<Message> items,Long nextBefore) {}
+    /**
+     * @param revokedIds ảnh của đối tác đã bị chặn (KTV/agent) trong hội thoại — client xóa khỏi bộ nhớ đệm kể cả ở trang
+     *                   lịch sử cũ đã tải, giải phóng blob và đóng lightbox (review PR #54). Chỉ có id, không có nội dung.
+     */
+    public record Messages(List<Message> items,Long nextBefore,List<Long> revokedIds) {
+        public Messages(List<Message> items,Long nextBefore){this(items,nextBefore,List.of());}
+    }
     public record Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,
                         Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,
                         long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee,List<Decision> allowedActions,boolean canCheckout,

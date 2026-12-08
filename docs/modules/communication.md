@@ -2,6 +2,10 @@
 
 ## Kiểm duyệt ảnh chat bằng agent — TASK-0150 / 2026-12-07
 
+- Sửa theo review PR #54 (2026-12-08):
+  - **Quyết định KTV là cuối cùng.** `syncImageScanAfterDecision` áp cả cho ảnh còn `PENDING`: xác nhận vi phạm → `BLOCKED`, bác → `RELEASED`; ghi `previousStatus`, bỏ `claimedAtMs`. Worker (`ChatMediaScanService.apply`) khóa hội thoại rồi mới khóa tin (cùng thứ tự với các lối KTV), bỏ kết quả agent nếu ảnh không còn `PENDING`. Dữ liệu cũ đã có hồ sơ KTV chốt mà ảnh còn `PENDING` thì áp theo quyết định đó, không mở hồ sơ mới.
+  - **Thu hồi ảnh đã tải.** `Messages.revokedIds` (detail, id ảnh đối tác đã bị chặn, tối đa 500) và đối soát theo khoảng id của trang (`messageMerge.ts`). Client xóa tin khỏi bộ nhớ đệm kể cả ở lịch sử đã phân trang; `PrivateAttachment` unmount nên blob được giải phóng và lightbox đóng. Lịch sử ngoài khoảng trang được giữ.
+  - **Chưa đọc cho ảnh giao muộn.** `ChatRepository.visibleSince` là thời điểm ảnh hiện cho người nhận: qua quét (`scannedAt`), tự giao sau 120 giây, hoặc KTV bác (`decidedAt`). `unread` tính cả tin có thời điểm này sau `last_read_at` dù id nhỏ hơn cursor. `read` không lùi cursor (`GREATEST`) nhưng luôn cập nhật `last_read_at` khi đọc tới tin mới nhất; client gửi lại khi số tin tăng mà tin mới nhất không đổi.
 - Mặc định tắt (`CHAT_MEDIA_SCAN_ENABLED=false`). Bật mà chưa có bean `ChatMediaInspector` (nhà cung cấp) thì ứng dụng dừng khởi động. Giai đoạn 1 chỉ ảnh; video, chú thích vẫn như cũ.
 - `ChatMediaInspector` (application) là cổng tới agent: nhận bytes ảnh + MIME, trả `Verdict(decision ALLOW/BLOCK/REVIEW, category, confidence, reason)`; không gửi mã người dùng/hội thoại. Category ngoài danh sách quy về `OTHER`, lý do cắt 300 ký tự.
 - Trạng thái nằm ở `messages.media_metadata.scan` (không thêm cột vì view `og_compat.messages` và trigger INSTEAD OF liệt kê cột cố định): `PENDING` → `CLEAN` / `REVIEW` / `UNSCANNED` / `BLOCKED`; KTV đổi thành `RELEASED` (bác nghi vấn) hoặc `BLOCKED` (xác nhận vi phạm). **V76** chỉ thêm index một phần `idx_messages_image_scan_pending`.

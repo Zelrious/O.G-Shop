@@ -95,7 +95,7 @@ public class ChatService {
             if(o.status().equals("PENDING")&&maySend){if(o.proposerId()==actor)actions.add(Decision.WITHDRAW);else{actions.add(Decision.REJECT);if(mayTrade&&snapshot){actions.add(Decision.ACCEPT);actions.add(Decision.COUNTER);}}}
             return o.forUi(o.status(),actions,mayBuy&&snapshot&&actor==c.buyer()&&o.status().equals("ACCEPTED")&&o.orderId()==null);
         }).toList();
-        return new Detail(summary(actor,c),p,new Messages(chronological,next),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant());
+        return new Detail(summary(actor,c),p,new Messages(chronological,next,repository.revokedImageIds(id,actor,500)),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant());
     }
     private Offer effective(Offer o){if("PENDING".equals(o.status())&&o.expiresAt()!=null&&!o.expiresAt().isAfter(clock.instant()))return new Offer(o.id(),o.conversationId(),o.proposerId(),o.parentId(),o.price(),"EXPIRED",o.createdAt(),o.expiresAt(),o.respondedAt(),o.respondedBy(),o.version(),o.productVersion(),o.orderId(),o.buyerFee(),o.sellerFee());return o;}
     public Conversation summary(long actor,Thread c){
