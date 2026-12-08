@@ -9,7 +9,10 @@ public final class ChatDtos {
     private ChatDtos(){}
     public record Start(@NotNull @Positive Long productId,Long orderId) {}
     public record Send(@NotNull UUID clientId,@NotBlank @Size(max=2000) String text,Long replyTo) {}
-    public record Read(@Positive long messageId) {}
+    /** {@code readMark}: mốc đọc lấy từ {@link Detail#readMark()} của lần tải người nhận đã xem; thiếu thì chỉ dời cursor. */
+    public record Read(@Positive long messageId,Instant readMark) {
+        public Read(long messageId){this(messageId,null);}
+    }
     public record Proposal(@NotNull UUID clientId,@NotNull @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
     public enum Decision { ACCEPT,REJECT,COUNTER,WITHDRAW }
     public record Decide(@NotNull UUID commandKey,@NotNull Decision action,@Min(0) long expectedVersion,
@@ -48,7 +51,13 @@ public final class ChatDtos {
     }
     public record Quota(int images,int videos,long bytes,int maxImages,int maxVideos,long maxBytes,String date) {}
     public record Detail(Conversation conversation,Product product,Messages messages,List<Offer> offers,
-                         long peerReadMessageId,boolean canSend,boolean canOffer,String restrictionReason,Quota quota,Instant serverTime) {}
+                         long peerReadMessageId,boolean canSend,boolean canOffer,String restrictionReason,Quota quota,Instant serverTime,
+                         Instant readMark) {
+        public Detail(Conversation conversation,Product product,Messages messages,List<Offer> offers,long peerReadMessageId,boolean canSend,
+                      boolean canOffer,String restrictionReason,Quota quota,Instant serverTime){
+            this(conversation,product,messages,offers,peerReadMessageId,canSend,canOffer,restrictionReason,quota,serverTime,null);
+        }
+    }
     public enum BlockScope { CHAT, PURCHASE, ALL }
     public record Block(long buyerId,String name,Instant blockedAt,String reason,String blockScope) {
         public Block(long buyerId,String name,Instant blockedAt,String reason){this(buyerId,name,blockedAt,reason,"ALL");}

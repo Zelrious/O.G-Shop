@@ -37,7 +37,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
   const [blockModalOpen, setBlockModalOpen] = useState(false), [blockMode, setBlockMode] = useState<'BLOCK' | 'UNBLOCK'>('BLOCK'), [blockScope, setBlockScope] = useState<BlockScope>('ALL'), [blockReason, setBlockReason] = useState(''), [blockBusy, setBlockBusy] = useState(false);
   const [dialog, setDialog] = useState<{ conversation: number; counter?: ChatOffer } | null>(null);
   const active = useRef(false), startKey = useRef('');
-  const actor = useRef(userId), selected = useRef(selectedId), log = useRef<HTMLDivElement>(null), editor = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null), atBottom = useRef(true), lastRead = useRef(0), lastReadCount = useRef(0);
+  const actor = useRef(userId), selected = useRef(selectedId), log = useRef<HTMLDivElement>(null), editor = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null), atBottom = useRef(true), lastRead = useRef(0), lastReadMark = useRef<string | null>(null);
   const focused = useRef(false);
   useLayoutEffect(() => { actor.current = userId; selected.current = selectedId; }, [userId, selectedId]);
   useEffect(() => () => { actor.current = 0; }, []);
@@ -64,7 +64,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, productId, orderId, refresh]);
   useEffect(() => {
-    setDialog(null); setFile(selectedId ? files.current.get(selectedId) ?? null : null); setSendError(null); setNotice(null); setReportedIds([]); setReportingId(null); atBottom.current = true; lastRead.current = 0; lastReadCount.current = 0; setDraft(selectedId ? drafts.current.get(selectedId) ?? '' : '');
+    setDialog(null); setFile(selectedId ? files.current.get(selectedId) ?? null : null); setSendError(null); setNotice(null); setReportedIds([]); setReportingId(null); atBottom.current = true; lastRead.current = 0; lastReadMark.current = null; setDraft(selectedId ? drafts.current.get(selectedId) ?? '' : '');
   }, [selectedId, userId, isActive, drafts, files]);
   useEffect(() => {
     const sync = () => { setBusy(!!selectedId && memory.sending.has(selectedId)); setDraft(selectedId ? drafts.current.get(selectedId) ?? '' : ''); setFile(selectedId ? files.current.get(selectedId) ?? null : null); };
@@ -81,7 +81,10 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
     void load(); const interval = window.setInterval(() => { if (!document.hidden && navigator.onLine) void load(); }, 2500); const visible = () => { if (!document.hidden) void load(); }; document.addEventListener('visibilitychange', visible); window.addEventListener('og-chat-updated', visible);
     return () => { ignore = true; controller.abort(); window.clearInterval(interval); document.removeEventListener('visibilitychange', visible); window.removeEventListener('og-chat-updated', visible); };
   }, [userId, selectedId, refresh, online, isActive]);
-  const markRead = useCallback(() => { if (!detail || !isActive || document.hidden || !atBottom.current) return; const id = detail.messages.items.at(-1)?.id, count = detail.messages.items.length; if (id && (id > lastRead.current || (id === lastRead.current && count > lastReadCount.current))) { lastRead.current = id; lastReadCount.current = count; void chatApi.read(detail.conversation.id, id).then(() => window.dispatchEvent(new Event('og-chat-updated'))).catch(() => { if (validAction(detail.conversation.id, userId)) { lastRead.current = 0; lastReadCount.current = 0; } }); } }, [detail, userId, validAction, isActive]);
+  // Xác nhận đọc gắn với mốc đọc (readMark) của đúng lần tải đang hiển thị: gửi khi có tin mới hơn cursor, hoặc server còn báo
+  // chưa đọc (ví dụ ảnh bị thu hồi rồi được KTV cho hiện lại mà không có tin mới). Mỗi mốc chỉ gửi một lần nên không lặp POST;
+  // ảnh giao sau mốc vẫn chưa đọc tới lần tải kế tiếp (review PR #54).
+  const markRead = useCallback(() => { if (!detail || !isActive || document.hidden || !atBottom.current) return; const id = detail.messages.items.at(-1)?.id, mark = detail.readMark ?? null; if (!id) return; const newer = id > lastRead.current, pending = detail.conversation.unread > 0 && mark !== null && mark !== lastReadMark.current; if (!newer && !pending) return; const conversation = detail.conversation.id; lastRead.current = Math.max(lastRead.current, id); lastReadMark.current = mark; void (mark ? chatApi.read(conversation, id, mark) : chatApi.read(conversation, id)).then(() => window.dispatchEvent(new Event('og-chat-updated'))).catch(() => { if (validAction(conversation, userId)) { lastRead.current = 0; lastReadMark.current = null; } }); }, [detail, userId, validAction, isActive]);
   const newestMessageId = detail?.messages.items.at(-1)?.id;
   useEffect(() => { if (log.current && atBottom.current) log.current.scrollTop = log.current.scrollHeight; }, [selectedId, newestMessageId]);
   useEffect(() => { markRead(); }, [markRead]);

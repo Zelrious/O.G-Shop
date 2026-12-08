@@ -29,11 +29,13 @@ public class ChatRepository {
     /** TASK-0150: ảnh đang chờ agent quét chỉ ẩn với người nhận trong khoảng này, sau đó vẫn giao (an toàn khi worker dừng). */
     public static final int SCAN_PENDING_GRACE_SECONDS=120;
     /** Ảnh người nhận chưa được thấy: bị chặn, hoặc đang chờ quét trong {@link #SCAN_PENDING_GRACE_SECONDS}. Khớp {@code ChatMediaScan.hiddenFromRecipient}. */
-    public static String hiddenFromRecipient(String alias){
+    public static String hiddenFromRecipient(String alias){return hiddenFromRecipient(alias,"CURRENT_TIMESTAMP");}
+    /** Như trên nhưng tính mốc tự giao theo biểu thức thời điểm {@code at} (mốc đọc của lần tải, review PR #54). */
+    public static String hiddenFromRecipient(String alias,String at){
         String a=alias==null||alias.isBlank()?"":alias+".";
         // COALESCE: ảnh không có trạng thái quét (gửi khi tắt tính năng) phải ra FALSE chứ không phải NULL, nếu không NOT(...) sẽ loại luôn ảnh đó.
         String status="COALESCE("+a+"media_metadata->'scan'->>'status','')";
-        return "("+a+"message_type='IMAGE' AND ("+status+"='BLOCKED' OR ("+status+"='PENDING' AND "+a+"created_at>CURRENT_TIMESTAMP-INTERVAL '"+SCAN_PENDING_GRACE_SECONDS+" seconds')))";
+        return "("+a+"message_type='IMAGE' AND ("+status+"='BLOCKED' OR ("+status+"='PENDING' AND "+a+"created_at>"+at+"-INTERVAL '"+SCAN_PENDING_GRACE_SECONDS+" seconds')))";
     }
     /**
      * Thời điểm ảnh có trạng thái quét bắt đầu hiện cho người nhận (null với tin thường): ảnh qua quét hoặc tự giao sau
@@ -44,18 +46,26 @@ public class ChatRepository {
         String a=alias==null||alias.isBlank()?"":alias+".";
         String scan=a+"media_metadata->'scan'";
         String grace="("+a+"created_at+INTERVAL '"+SCAN_PENDING_GRACE_SECONDS+" seconds')";
+        // visibleAt: giờ DB (clock_timestamp) lúc quyết định làm ảnh hiện ra, ghi khi đang giữ khóa hội thoại; bản ghi cũ dùng decidedAt/scannedAt.
+        String released="COALESCE(("+scan+"->>'visibleAt')::timestamptz,("+scan+"->>'decidedAt')::timestamptz)";
         return "(CASE WHEN "+a+"message_type<>'IMAGE' OR "+scan+"->>'status' IS NULL THEN NULL"
             +" WHEN "+scan+"->>'status'='PENDING' THEN "+grace
             +" WHEN "+scan+"->>'status'='RELEASED' THEN CASE WHEN "+scan+"->>'previousStatus'='PENDING'"
-            +" THEN LEAST(("+scan+"->>'decidedAt')::timestamptz,"+grace+") ELSE ("+scan+"->>'decidedAt')::timestamptz END"
-            +" ELSE LEAST(COALESCE(("+scan+"->>'scannedAt')::timestamptz,"+grace+"),"+grace+") END)";
+            +" THEN LEAST("+released+","+grace+") ELSE "+released+" END"
+            +" ELSE LEAST(COALESCE(("+scan+"->>'visibleAt')::timestamptz,("+scan+"->>'scannedAt')::timestamptz,"+grace+"),"+grace+") END)";
     }
-    public long unread(long actor,long conversation){return jdbc.queryForObject("""
+    public long unread(long actor,long conversation){return unread(actor,conversation,null);}
+    /** Số tin chưa đọc; {@code at} khác null thì tính ảnh tự giao theo mốc đọc của lần tải đó. */
+    public long unread(long actor,long conversation,Instant at){
+        List<Object> args=new ArrayList<>(List.of(actor,actor));String now="CURRENT_TIMESTAMP";
+        if(at!=null){now="?::timestamptz";args.add(Timestamp.from(at));}
+        if(conversation>0)args.add(conversation);
+        return jdbc.queryForObject("""
         SELECT count(*) FROM og_compat.messages m JOIN og_compat.conversation_user_state s USING(conversation_id)
         WHERE s.user_id=? AND m.sender_id<>? AND m.deleted_at IS NULL
         AND (m.message_id>COALESCE(s.last_read_message_id,0) OR
         """+visibleSince("m")+">COALESCE(s.last_read_at,'-infinity'::timestamptz))"+"""
-        AND NOT """+hiddenFromRecipient("m")+(conversation>0?" AND m.conversation_id=?":""),Long.class,conversation>0?new Object[]{actor,actor,conversation}:new Object[]{actor,actor});}
+        AND NOT """+hiddenFromRecipient("m",now)+(conversation>0?" AND m.conversation_id=?":""),Long.class,args.toArray());}
     /** Xem trước tin mới nhất mà {@code actor} được thấy. */
     public String preview(long id,long actor){return jdbc.query("SELECT CASE WHEN message_type='TEXT' THEN left(content,90) WHEN message_type='OFFER' THEN 'Đề nghị trả giá' WHEN message_type='IMAGE' THEN 'Hình ảnh' WHEN message_type='VIDEO' THEN 'Video' ELSE 'Cập nhật hội thoại' END FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("")+") ORDER BY message_id DESC LIMIT 1",(r,n)->r.getString(1),id,actor).stream().findFirst().orElse("");}
     public long create(long buyer,long seller,long product,String title,BigDecimal price,String thumbnail,Instant now){
@@ -93,10 +103,28 @@ public class ChatRepository {
         return out;
     }
     public long peerRead(long id,long actor){return jdbc.queryForObject("SELECT COALESCE(max(last_read_message_id),0) FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id<>?",Long.class,id,actor);}
-    public void read(long id,long actor,long message){
+    /**
+     * Mốc đọc của một lần tải hội thoại (review PR #54). Giữ khóa FOR KEY SHARE trên hội thoại tới hết transaction: quyết định
+     * làm ảnh hiện ra (agent, KTV) giữ FOR UPDATE nên hoặc đã commit trước mốc (có trong response, visibleAt &lt; mốc), hoặc phải
+     * chờ transaction này xong rồi mới ghi visibleAt = clock_timestamp() &gt; mốc. Vậy ảnh có trong response ⇔ visibleSince ≤ mốc.
+     */
+    public Instant readSnapshot(long id){
+        jdbc.query("SELECT conversation_id FROM public.conversations WHERE record_type='conversations' AND conversation_id=? FOR KEY SHARE",(r,n)->r.getLong(1),id);
+        return jdbc.queryForObject("SELECT clock_timestamp()",Timestamp.class).toInstant();
+    }
+    /**
+     * Xác nhận đọc. {@code seen} là mốc đọc của lần tải người nhận đã xem: chỉ ảnh hiện ra trước mốc đó mới thôi tính chưa đọc,
+     * nên xác nhận xuất phát từ dữ liệu cũ không xóa dấu của ảnh vừa giao sau đó. Không có mốc (client cũ) thì chỉ dời cursor.
+     * Cursor và last_read_at đều không lùi.
+     */
+    public void read(long id,long actor,long message,Instant seen){
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.messages WHERE conversation_id=? AND message_id=?)",Boolean.class,id,message)))throw new CommunicationException(400,"READ_CURSOR_INVALID","Tin nhắn không thuộc hội thoại.");
-        // Không lùi cursor; mở lại tới đúng tin mới nhất vẫn cập nhật last_read_at để xóa dấu chưa đọc của ảnh giao muộn.
-        jdbc.update("UPDATE og_compat.conversation_user_state SET last_read_message_id=GREATEST(COALESCE(last_read_message_id,0),?),last_read_at=CURRENT_TIMESTAMP WHERE conversation_id=? AND user_id=? AND COALESCE(last_read_message_id,0)<=?",message,id,actor,message);
+        Timestamp mark=seen==null?null:Timestamp.from(seen);
+        jdbc.update("""
+            UPDATE og_compat.conversation_user_state SET last_read_message_id=GREATEST(COALESCE(last_read_message_id,0),?),
+              last_read_at=CASE WHEN ?::timestamptz IS NULL THEN COALESCE(last_read_at,'-infinity'::timestamptz) ELSE GREATEST(COALESCE(last_read_at,'-infinity'::timestamptz),LEAST(?::timestamptz,clock_timestamp())) END
+            WHERE conversation_id=? AND user_id=? AND COALESCE(last_read_message_id,0)<=?
+            """,message,mark,mark,id,actor,message);
     }
     public record StoredMessage(long id,long conversation,long sender,String type,String content,Instant created,Long reply,Long offer,String object,Map<String,Object> metadata,String mediaStatus,Instant expires) {}
     private StoredMessage stored(ResultSet r,int n)throws SQLException{
@@ -121,7 +149,14 @@ public class ChatRepository {
     /** Id ảnh của đối tác đã bị chặn, để client thu hồi bản đã tải (review PR #54). */
     public List<Long> revokedImageIds(long id,long actor,int limit){return jdbc.query("SELECT message_id FROM og_compat.messages WHERE conversation_id=? AND sender_id<>? AND message_type='IMAGE' AND media_metadata->'scan'->>'status'='BLOCKED' ORDER BY message_id DESC LIMIT ?",(r,n)->r.getLong(1),id,actor,limit);}
     /** Tin {@code actor} được thấy: bỏ ảnh của đối tác đang chờ quét hoặc bị chặn (TASK-0150). */
-    public List<StoredMessage> visibleMessages(long id,long actor,Long before,int size){return jdbc.query("SELECT * FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("")+")"+(before==null?"":" AND message_id<?")+" ORDER BY message_id DESC LIMIT ?",this::stored,before==null?new Object[]{id,actor,size}:new Object[]{id,actor,before,size});}
+    public List<StoredMessage> visibleMessages(long id,long actor,Long before,int size){return visibleMessages(id,actor,before,size,null);}
+    /** Như trên, tính ảnh tự giao theo mốc đọc {@code at} để nội dung khớp đúng mốc trả cho client. */
+    public List<StoredMessage> visibleMessages(long id,long actor,Long before,int size,Instant at){
+        List<Object> args=new ArrayList<>(List.of(id,actor));String now="CURRENT_TIMESTAMP";
+        if(at!=null){now="?::timestamptz";args.add(Timestamp.from(at));}
+        if(before!=null)args.add(before);args.add(size);
+        return jdbc.query("SELECT * FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("",now)+")"+(before==null?"":" AND message_id<?")+" ORDER BY message_id DESC LIMIT ?",this::stored,args.toArray());
+    }
     /** Ảnh chờ agent quét, chưa có worker nhận hoặc lần nhận đã quá {@code claimedBeforeMs}. */
     public List<Long> pendingScans(long claimedBeforeMs,int limit){return jdbc.query("""
         SELECT message_id FROM public.messages WHERE record_type='messages' AND message_type='IMAGE' AND deleted_at IS NULL
@@ -129,7 +164,13 @@ public class ChatRepository {
           AND COALESCE((media_metadata->'scan'->>'claimedAtMs')::bigint,0)<?
         ORDER BY message_id LIMIT ?
         """,(r,n)->r.getLong(1),claimedBeforeMs,limit);}
-    public void updateScan(long id,Map<String,Object> scan){jdbc.update("UPDATE public.messages SET media_metadata=jsonb_set(COALESCE(media_metadata,'{}'::jsonb),'{scan}',?::jsonb,true) WHERE record_type='messages' AND message_id=?",encode(scan),id);}
+    /** Ghi trạng thái quét; ảnh chuyển từ ẩn (PENDING/BLOCKED) sang hiện được đóng {@code visibleAt} bằng giờ DB (xem {@link #readSnapshot}). */
+    public void updateScan(long id,Map<String,Object> scan){String json=encode(scan);jdbc.update("""
+        UPDATE public.messages SET media_metadata=jsonb_set(COALESCE(media_metadata,'{}'::jsonb),'{scan}',
+          ?::jsonb||CASE WHEN (?::jsonb->>'status') IN ('CLEAN','REVIEW','UNSCANNED','RELEASED')
+            AND COALESCE(media_metadata->'scan'->>'status','') IN ('PENDING','BLOCKED')
+            THEN jsonb_build_object('visibleAt',clock_timestamp()::text) ELSE '{}'::jsonb END,true)
+        WHERE record_type='messages' AND message_id=?""",json,json,id);}
     public List<StoredMessage> messages(long id,Long before,int size){return jdbc.query("SELECT * FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL"+(before==null?"":" AND message_id<?")+" ORDER BY message_id DESC LIMIT ?",this::stored,before==null?new Object[]{id,size}:new Object[]{id,before,size});}
     public long append(long conversation,long actor,UUID client,String type,String content,Long reply,Long offer,String object,Map<String,Object> metadata,Instant expires){
         long id=jdbc.queryForObject("""

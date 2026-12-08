@@ -9,7 +9,7 @@ export type OfferAction = 'ACCEPT' | 'REJECT' | 'COUNTER' | 'WITHDRAW';
 export interface ChatOffer { id: number; conversationId: number; proposerId: number; parentId: number | null; price: number; status: 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COUNTERED' | 'WITHDRAWN' | 'EXPIRED' | 'SUPERSEDED' | 'VOIDED'; createdAt: string; expiresAt: string | null; respondedAt: string | null; respondedBy: number | null; version: number; productVersion: number; orderId: number | null; buyerFee: number; sellerFee: number; allowedActions: OfferAction[]; canCheckout: boolean; closedAt?: string | null; closedReason?: OfferClosedReason | null }
 export interface ChatQuota { images: number; videos: number; bytes: number; maxImages: number; maxVideos: number; maxBytes: number; date: string }
 export type OfferClosedReason = 'SUPERSEDED_BY_NEW_OFFER' | 'SUPERSEDED_BY_ACCEPT' | 'SOLD_OUT' | 'LISTING_REMOVED' | 'LISTING_CHANGED';
-export interface ChatDetail { conversation: Conversation; product: ChatProduct; messages: { items: ChatMessage[]; nextBefore: number | null; revokedIds?: number[] }; offers: ChatOffer[]; peerReadMessageId: number; canSend: boolean; canOffer: boolean; restrictionReason: string | null; quota: ChatQuota; serverTime: string }
+export interface ChatDetail { conversation: Conversation; product: ChatProduct; messages: { items: ChatMessage[]; nextBefore: number | null; revokedIds?: number[] }; offers: ChatOffer[]; peerReadMessageId: number; canSend: boolean; canOffer: boolean; restrictionReason: string | null; quota: ChatQuota; serverTime: string; readMark?: string | null }
 export interface ProposalInput { clientId: string; price: number; expiresAt?: string }
 export interface DecisionInput { commandKey: string; action: OfferAction; expectedVersion: number; price?: number; expiresAt?: string }
 export type BlockScope = 'CHAT' | 'PURCHASE' | 'ALL';
@@ -35,7 +35,7 @@ export const chatApi = {
   async detail(id: number, before?: number, signal?: AbortSignal) { return result<ChatDetail>(await request('/chat/conversations/' + id + (before ? '?before=' + before : ''), { signal })); },
   send(id: number, clientId: string, text: string, replyTo?: number) { return post<ChatMessage>('/conversations/' + id + '/messages', { clientId, text, replyTo }); },
   reportMessage(conversationId: number, messageId: number, reason?: string) { return post<ReportMessageResult>('/conversations/' + conversationId + '/messages/' + messageId + '/report', { reason: reason ?? '' }); },
-  read(id: number, messageId: number) { return post<void>('/conversations/' + id + '/read', { messageId }); },
+  read(id: number, messageId: number, readMark?: string | null) { return post<void>('/conversations/' + id + '/read', readMark ? { messageId, readMark } : { messageId }); },
   propose(id: number, input: ProposalInput) { return post<ChatOffer>('/conversations/' + id + '/offers', input); },
   decide(id: number, input: DecisionInput) { return post<ChatOffer>('/offers/' + id + '/decision', input); },
   async media(id: number, clientId: string, file: File, caption = '') { const body = new FormData(); body.append('clientId', clientId); body.append('file', file); body.append('caption', caption); return result<ChatMessage>(await request('/chat/conversations/' + id + '/media', { method: 'POST', body })); },

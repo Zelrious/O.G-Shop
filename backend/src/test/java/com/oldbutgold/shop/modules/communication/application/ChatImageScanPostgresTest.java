@@ -323,12 +323,20 @@ class ChatImageScanPostgresTest {
         }
     }
 
+    /** Người nhận mở hội thoại: tải tin mới nhất rồi xác nhận đọc bằng mốc của chính lần tải đó (như frontend). */
+    Detail open(long actor) {
+        var d = chat.detail(actor, conversation, null, 50);
+        chat.read(actor, conversation, d.messages().items().getLast().id(), d.readMark());
+        return d;
+    }
+    long cursor(long actor) { return id("SELECT last_read_message_id FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?", conversation, actor); }
+    List<Long> ids(Detail d) { return d.messages().items().stream().map(Message::id).toList(); }
+
     @Test void reviewLaterTextMustNotMarkUnseenPendingImageRead() {
-        long latestBefore = chat.detail(seller, conversation, null, 50).messages().items().getLast().id();
-        chat.read(seller, conversation, latestBefore);
+        long latestBefore = open(seller).messages().items().getLast().id();
         var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
         var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Shop xem ảnh nhé", null));
-        chat.read(seller, conversation, text.id());
+        open(seller);
         assertThat(unreadFor(seller)).isZero();
 
         NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.98, "Ảnh sản phẩm"));
@@ -336,12 +344,12 @@ class ChatImageScanPostgresTest {
         assertThat(visibleTo(seller)).contains(sent.id());
         assertThat(unreadFor(seller)).isEqualTo(1);
 
-        // Mở lại hội thoại (đọc tới đúng tin mới nhất) mới xóa dấu; cursor không lùi nên các tin cũ không bị tính lại.
-        chat.read(seller, conversation, text.id());
+        // Mở lại hội thoại mới xóa dấu; cursor không lùi nên các tin cũ không bị tính lại.
+        var reopened = open(seller);
         assertThat(unreadFor(seller)).isZero();
-        assertThat(id("SELECT last_read_message_id FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?", conversation, seller)).isEqualTo(text.id());
-        chat.read(seller, conversation, latestBefore);
-        assertThat(id("SELECT last_read_message_id FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?", conversation, seller)).isEqualTo(text.id());
+        assertThat(cursor(seller)).isEqualTo(text.id());
+        chat.read(seller, conversation, latestBefore, reopened.readMark());
+        assertThat(cursor(seller)).isEqualTo(text.id());
         assertThat(unreadFor(seller)).isZero();
     }
 
@@ -349,27 +357,151 @@ class ChatImageScanPostgresTest {
         var blocked = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
         NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
         scans.scan(blocked.id());
-        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
-        chat.read(seller, conversation, text.id());
+        chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
+        open(seller);
         assertThat(unreadFor(seller)).isZero();
 
         ktvModeration.decide(report(blocked.id()), ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
         assertThat(unreadFor(seller)).isEqualTo(1);
-        chat.read(seller, conversation, text.id());
+        open(seller);
         assertThat(unreadFor(seller)).isZero();
     }
 
     @Test void graceDeliveredImageAfterLastReadIsUnreadUntilOpened() {
         // Ảnh chờ quét tự giao sau 120 giây, sau lần đọc gần nhất -> chưa đọc tới khi mở lại.
         var stalled = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
-        var text2 = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh 2", null));
-        chat.read(seller, conversation, text2.id());
+        chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh 2", null));
+        open(seller);
         j.update("UPDATE og_compat.conversation_user_state SET last_read_at=CURRENT_TIMESTAMP-INTERVAL '60 seconds' WHERE conversation_id=? AND user_id=?", conversation, seller);
         deliverByGrace(stalled.id());
         assertThat(visibleTo(seller)).contains(stalled.id());
         assertThat(unreadFor(seller)).isEqualTo(1);
-        chat.read(seller, conversation, text2.id());
+        open(seller);
         assertThat(unreadFor(seller)).isZero();
+    }
+
+    enum Delivery { AGENT_ALLOW, GRACE, KTV_RELEASE }
+
+    /**
+     * Re-review PR #54 (lỗi 1): GET detail chưa có ảnh N → ảnh N được giao → POST read xuất phát từ GET cũ.
+     * Xác nhận đó không được xóa dấu chưa đọc của ảnh N; chỉ lần tải có ảnh N mới xóa. Cursor không lùi, tin khác không bị tính lại.
+     */
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(Delivery.class)
+    void rereviewReadAckFromBeforeDeliveryMustNotConsumeLateImage(Delivery delivery) {
+        open(seller);
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        if (delivery == Delivery.KTV_RELEASE) {
+            NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
+            scans.scan(sent.id());
+        }
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin N+1", null));
+
+        var stale = chat.detail(seller, conversation, null, 50);
+        assertThat(ids(stale)).contains(text.id()).doesNotContain(sent.id());
+        assertThat(stale.conversation().unread()).isEqualTo(1);
+
+        switch (delivery) {
+            case AGENT_ALLOW -> { NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.98, "Ảnh sản phẩm")); scans.scan(sent.id()); }
+            // Mốc tự giao rơi ngay sau mốc đọc của lần GET cũ (1 µs), tức ảnh hiện ra giữa GET và POST read.
+            case GRACE -> j.update("UPDATE public.messages SET created_at=?::timestamptz+INTERVAL '1 microsecond'-make_interval(secs=>?) WHERE message_id=?",
+                java.sql.Timestamp.from(stale.readMark()), ChatRepository.SCAN_PENDING_GRACE_SECONDS, sent.id());
+            case KTV_RELEASE -> ktvModeration.decide(report(sent.id()), ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+        }
+        assertThat(visibleTo(seller)).contains(sent.id());
+
+        chat.read(seller, conversation, text.id(), stale.readMark());
+        assertThat(cursor(seller)).isEqualTo(text.id());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+
+        var fresh = open(seller);
+        assertThat(ids(fresh)).contains(sent.id(), text.id());
+        assertThat(unreadFor(seller)).isZero();
+        // Xác nhận cũ tới muộn không làm lùi cursor hay mốc đọc.
+        chat.read(seller, conversation, text.id(), stale.readMark());
+        assertThat(cursor(seller)).isEqualTo(text.id());
+        assertThat(unreadFor(seller)).isZero();
+    }
+
+    @Test void readWithoutMarkOnlyMovesCursor() {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
+        scans.scan(sent.id());
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
+        open(seller);
+        ktvModeration.decide(report(sent.id()), ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+        chat.read(seller, conversation, text.id());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+    }
+
+    void awaitLockWaiter() {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(20);
+        while (id("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'") == 0) {
+            if (System.nanoTime() > deadline) throw new AssertionError("Không thấy transaction nào chờ khóa hội thoại");
+            Thread.onSpinWait();
+        }
+    }
+
+    /** KTV đã khóa hội thoại và cho ảnh hiện lại nhưng chưa commit: GET detail phải chờ, rồi trả ảnh kèm mốc đọc phủ ảnh đó. */
+    @Test void detailWaitsForInFlightReleaseAndItsMarkCoversTheImage() throws Exception {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
+        scans.scan(sent.id());
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
+        open(seller);
+        long report = report(sent.id());
+        var decided = new java.util.concurrent.CountDownLatch(1);
+        var commit = new java.util.concurrent.CountDownLatch(1);
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var ktvTx = pool.submit(() -> new TransactionTemplate(manager).executeWithoutResult(s -> {
+                ktvModeration.decide(report, ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+                decided.countDown();
+                try { commit.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+            }));
+            decided.await(20, java.util.concurrent.TimeUnit.SECONDS);
+            var load = pool.submit(() -> chat.detail(seller, conversation, null, 50));
+            awaitLockWaiter();
+            assertThat(load.isDone()).isFalse();
+            commit.countDown();
+            ktvTx.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            var d = load.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(ids(d)).contains(sent.id());
+            chat.read(seller, conversation, text.id(), d.readMark());
+            assertThat(unreadFor(seller)).isZero();
+        } finally { commit.countDown(); pool.shutdownNow(); }
+    }
+
+    /** GET detail đang giữ mốc đọc thì quyết định KTV phải chờ; ảnh hiện ra sau mốc nên xác nhận bằng mốc đó không xóa dấu. */
+    @Test void releaseWaitsForInFlightDetailAndStaysUnreadForItsMark() throws Exception {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
+        scans.scan(sent.id());
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
+        open(seller);
+        long report = report(sent.id());
+        var loaded = new java.util.concurrent.CountDownLatch(1);
+        var finish = new java.util.concurrent.CountDownLatch(1);
+        var seen = new AtomicReference<Detail>();
+        var pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            var load = pool.submit(() -> new TransactionTemplate(manager).executeWithoutResult(s -> {
+                seen.set(chat.detail(seller, conversation, null, 50));
+                loaded.countDown();
+                try { finish.await(); } catch (InterruptedException e) { throw new IllegalStateException(e); }
+            }));
+            loaded.await(20, java.util.concurrent.TimeUnit.SECONDS);
+            var ktvTx = pool.submit(() -> ktvModeration.decide(report, ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy")));
+            awaitLockWaiter();
+            assertThat(ktvTx.isDone()).isFalse();
+            finish.countDown();
+            load.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            ktvTx.get(20, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(ids(seen.get())).doesNotContain(sent.id());
+            chat.read(seller, conversation, text.id(), seen.get().readMark());
+            assertThat(unreadFor(seller)).isEqualTo(1);
+            assertThat(ids(open(seller))).contains(sent.id());
+            assertThat(unreadFor(seller)).isZero();
+        } finally { finish.countDown(); pool.shutdownNow(); }
     }
 
     @Test void blockedPartnerImagesAreListedAsRevokedForRecipientOnly() {

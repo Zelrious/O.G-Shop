@@ -588,10 +588,12 @@ public class ChatModerationRepository {
             UPDATE public.messages
                SET media_metadata = jsonb_set(media_metadata, '{scan}',
                      ((media_metadata->'scan') - 'claimedAtMs') || jsonb_build_object('status', ?::text, 'decidedBy', ?::bigint,
-                       'decidedAt', ?::text, 'previousStatus', media_metadata->'scan'->>'status'), true)
+                       'decidedAt', ?::text, 'previousStatus', media_metadata->'scan'->>'status')
+                     -- Ảnh hiện lại: đóng giờ DB khi đang giữ khóa hội thoại (xem ChatRepository.readSnapshot).
+                     || CASE WHEN ?::text = 'RELEASED' THEN jsonb_build_object('visibleAt', clock_timestamp()::text) ELSE '{}'::jsonb END, true)
              WHERE record_type = 'messages' AND message_id = ? AND message_type = 'IMAGE'
                AND media_metadata->'scan'->>'status' IN """ + from,
-            target, ktvUserId, now.toString(), messageId);
+            target, ktvUserId, now.toString(), target, messageId);
     }
 
     public int applyDecision(long reportId, String action, int reputationPenalty, String decisionNote, long ktvUserId, Instant now) {

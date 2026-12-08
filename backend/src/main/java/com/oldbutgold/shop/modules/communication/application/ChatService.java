@@ -77,11 +77,12 @@ public class ChatService {
         if(order!=null){owned(actor,id,true);repository.linkOrder(id,order.id());}
         return detail(actor,id,null,50);
     }
-    @Transactional(readOnly=true) public Detail detail(long actor,long id,Long before,int size){
-        Thread c=owned(actor,id,false);Product p=product(c.product(),false);boolean send=true,trade=true;String why=null;
+    // Không readOnly: readSnapshot giữ khóa FOR KEY SHARE trên hội thoại để mốc đọc khớp đúng nội dung response (review PR #54).
+    @Transactional public Detail detail(long actor,long id,Long before,int size){
+        Thread c=owned(actor,id,false);Instant mark=repository.readSnapshot(id);Product p=product(c.product(),false);boolean send=true,trade=true;String why=null;
         try{requireSending(actor,c);}catch(AccessDeniedException|RegistrationException|CommunicationException e){send=false;why=e.getMessage();}
         try{requireNegotiation(c,p);}catch(AccessDeniedException|RegistrationException|CommunicationException e){trade=false;if(why==null)why=e.getMessage();}
-        int limit=Math.min(50,Math.max(1,size));var stored=repository.visibleMessages(id,actor,before,limit+1);boolean more=stored.size()>limit;
+        int limit=Math.min(50,Math.max(1,size));var stored=repository.visibleMessages(id,actor,before,limit+1,mark);boolean more=stored.size()>limit;
         var slice=stored.stream().limit(limit).map(m->message(m,actor)).toList();var chronological=new ArrayList<>(slice);Collections.reverse(chronological);
         Long next=more? slice.getLast().id():null;
         boolean purchase=true;try{requirePurchase(c,p);}catch(AccessDeniedException|RegistrationException|CommunicationException e){purchase=false;}
@@ -95,10 +96,11 @@ public class ChatService {
             if(o.status().equals("PENDING")&&maySend){if(o.proposerId()==actor)actions.add(Decision.WITHDRAW);else{actions.add(Decision.REJECT);if(mayTrade&&snapshot){actions.add(Decision.ACCEPT);actions.add(Decision.COUNTER);}}}
             return o.forUi(o.status(),actions,mayBuy&&snapshot&&actor==c.buyer()&&o.status().equals("ACCEPTED")&&o.orderId()==null);
         }).toList();
-        return new Detail(summary(actor,c),p,new Messages(chronological,next,repository.revokedImageIds(id,actor,500)),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant());
+        return new Detail(summary(actor,c,mark),p,new Messages(chronological,next,repository.revokedImageIds(id,actor,500)),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant(),mark);
     }
     private Offer effective(Offer o){if("PENDING".equals(o.status())&&o.expiresAt()!=null&&!o.expiresAt().isAfter(clock.instant()))return new Offer(o.id(),o.conversationId(),o.proposerId(),o.parentId(),o.price(),"EXPIRED",o.createdAt(),o.expiresAt(),o.respondedAt(),o.respondedBy(),o.version(),o.productVersion(),o.orderId(),o.buyerFee(),o.sellerFee());return o;}
-    public Conversation summary(long actor,Thread c){
+    public Conversation summary(long actor,Thread c){return summary(actor,c,null);}
+    private Conversation summary(long actor,Thread c,Instant mark){
         long peer=actor==c.buyer()?c.seller():c.buyer();
         String name=identity.displayName(peer);
         String avatar=identity.avatarUrl(peer);
@@ -106,7 +108,7 @@ public class ChatService {
         Optional<String> peerScope=repository.ownBlockScope(peer,actor);
         boolean blockedByMe=myScope.isPresent();
         boolean blockedByPeer=peerScope.isPresent();
-        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id(),actor),repository.unread(actor,c.id()),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
+        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id(),actor),repository.unread(actor,c.id(),mark),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
     }
     @Transactional(noRollbackFor = CommunicationException.class)
     public Message send(long actor,long id,Send request){
@@ -294,7 +296,9 @@ public class ChatService {
         }
         notices.enqueue("chat-message:"+message,c.id(),List.of(new PlatformNotificationFacade.Notice(peer,type,title,body,PlatformNotificationFacade.Destination.CONVERSATION,c.id(),message)));
     }
-    @Transactional public void read(long actor,long id,long message){owned(actor,id,true);repository.read(id,actor,message);}
+    @Transactional public void read(long actor,long id,long message){read(actor,id,message,null);}
+    /** Xác nhận đọc tới {@code message}; {@code readMark} là mốc đọc của lần tải người nhận đã xem ({@link Detail#readMark()}). */
+    @Transactional public void read(long actor,long id,long message,Instant readMark){owned(actor,id,true);repository.read(id,actor,message,readMark);}
     @Transactional(readOnly=true) public List<Block> blocks(long actor){identity.customer(actor);return repository.blocks(actor);}
     @Transactional(readOnly=true) public List<Map<String,Object>> searchBuyers(long actor,String query){identity.customer(actor);String q=query==null?"":query.strip();if(q.length()<2)return List.of();if(q.length()>100)throw problem(400,"CHAT_QUERY_INVALID","Từ khóa quá dài.");return repository.searchBuyers(actor,q);}
     @Transactional public List<Block> block(long actor,BlockInput request){

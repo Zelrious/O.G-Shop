@@ -6,9 +6,9 @@ Base `/api/v1/chat`; Bearer/cookie của Buyer/Seller. Server lấy actor từ J
 |---|---|
 | GET `/conversations?query=&page=0&size=20` | Hộp thư của actor, tìm theo tên món đồ, phân trang và unread; mỗi `Conversation` có `partnerName` và `partnerAvatarUrl` (null nếu đối tác chưa có ảnh hoặc tài khoản đã xoá, UI hiện chữ cái đầu). Tin nhắn văn bản/ảnh/video chỉ báo qua unread, không tạo thông báo chung; đề nghị trả giá vẫn tạo `OFFER_PROPOSED`/`OFFER_COUNTERED` (TASK-0140) |
 | POST `/conversations` | `{productId,orderId?}`; một conversation/product/buyer/seller, xác minh đơn thuộc actor nếu có |
-| GET `/conversations/{id}?before=&size=50` | Product context hiện tại, messages cursor, offers, quota, quyền canSend/canOffer và lý do |
+| GET `/conversations/{id}?before=&size=50` | Product context hiện tại, messages cursor (`revokedIds`: ảnh đối tác đã bị chặn), offers, quota, quyền canSend/canOffer và lý do; `readMark` là mốc đọc của đúng nội dung response, gửi lại khi xác nhận đọc |
 | POST `/conversations/{id}/messages` | `{clientId:UUID,text,replyTo?}`; tối đa2000 ký tự, retry cùng nội dung trả cùng message |
-| POST `/conversations/{id}/read` | `{messageId}`; chỉ message trong thread, cursor không giảm, trả204 |
+| POST `/conversations/{id}/read` | `{messageId, readMark?}`; chỉ message trong thread, cursor không giảm, trả204. `readMark` lấy từ `readMark` của GET detail đã hiển thị: chỉ ảnh hiện ra trước mốc đó thôi tính chưa đọc; thiếu thì chỉ dời cursor |
 | POST `/conversations/{id}/media` | Multipart clientId/file/caption; JPEG/PNG/WebP hoặc MP4; recheck quyền/quota sau provider I/O |
 | GET `/messages/{id}/media` | Bytes xác thực participant, no-store/nosniff;404 ngoài phạm vi,410 hết hạn,503 provider chưa sẵn sàng |
 | (TASK-0150) | Khi bật kiểm duyệt ảnh: ảnh mới ở trạng thái chờ quét; người nhận chưa thấy trong danh sách tin, số chưa đọc, xem trước và GET media trả404 cho tới khi agent cho qua (hoặc quá120 giây/agent lỗi). `Message.scanStatus` chỉ trả cho người gửi: `PENDING` (đang kiểm tra) hoặc `BLOCKED` (không hiển thị cho đối tác, đã chuyển KTV); trường khác null |
