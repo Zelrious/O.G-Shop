@@ -181,9 +181,9 @@ public class ChatRepository {
         return id;
     }
     public Quota quota(long conversation,long actor){
-        var values=jdbc.query("SELECT images_sent,videos_sent,total_bytes_sent,quota_date FROM og_compat.chat_media_daily_quotas WHERE conversation_id=? AND sender_id=? AND quota_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Saigon')::date",
+        var values=jdbc.query("SELECT images_sent,videos_sent,total_bytes_sent,quota_date FROM og_compat.chat_media_daily_quotas WHERE conversation_id=? AND sender_id=? AND quota_date=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date",
             (r,n)->new Quota(r.getInt(1),r.getInt(2),r.getLong(3),5,1,47185920L,r.getDate(4).toString()),conversation,actor);
-        return values.stream().findFirst().orElseGet(()->new Quota(0,0,0,5,1,47185920L,jdbc.queryForObject("SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Saigon')::date::text",String.class)));
+        return values.stream().findFirst().orElseGet(()->new Quota(0,0,0,5,1,47185920L,jdbc.queryForObject("SELECT (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text",String.class)));
     }
     public void consumeQuota(long conversation,long actor,String type,long bytes){
         Quota q=quota(conversation,actor);int images=q.images()+(type.equals("IMAGE")?1:0),videos=q.videos()+(type.equals("VIDEO")?1:0);
