@@ -96,7 +96,8 @@ public class ChatService {
             if(o.status().equals("PENDING")&&maySend){if(o.proposerId()==actor)actions.add(Decision.WITHDRAW);else{actions.add(Decision.REJECT);if(mayTrade&&snapshot){actions.add(Decision.ACCEPT);actions.add(Decision.COUNTER);}}}
             return o.forUi(o.status(),actions,mayBuy&&snapshot&&actor==c.buyer()&&o.status().equals("ACCEPTED")&&o.orderId()==null);
         }).toList();
-        return new Detail(summary(actor,c,mark),p,new Messages(chronological,next,repository.revokedImageIds(id,actor,500)),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant(),mark);
+        List<Long> unseen=chronological.isEmpty()?List.of():repository.unseenImageIds(id,actor,chronological.getFirst().id(),chronological.getLast().id(),mark);
+        return new Detail(summary(actor,c,mark),p,new Messages(chronological,next,repository.revokedImageIds(id,actor,500),unseen),history,repository.peerRead(id,actor),send,send&&trade,why,repository.quota(id,actor),clock.instant(),mark);
     }
     private Offer effective(Offer o){if("PENDING".equals(o.status())&&o.expiresAt()!=null&&!o.expiresAt().isAfter(clock.instant()))return new Offer(o.id(),o.conversationId(),o.proposerId(),o.parentId(),o.price(),"EXPIRED",o.createdAt(),o.expiresAt(),o.respondedAt(),o.respondedBy(),o.version(),o.productVersion(),o.orderId(),o.buyerFee(),o.sellerFee());return o;}
     public Conversation summary(long actor,Thread c){return summary(actor,c,null);}
@@ -298,7 +299,11 @@ public class ChatService {
     }
     @Transactional public void read(long actor,long id,long message){read(actor,id,message,null);}
     /** Xác nhận đọc tới {@code message}; {@code readMark} là mốc đọc của lần tải người nhận đã xem ({@link Detail#readMark()}). */
-    @Transactional public void read(long actor,long id,long message,Instant readMark){owned(actor,id,true);repository.read(id,actor,message,readMark);}
+    @Transactional public void read(long actor,long id,long message,Instant readMark){read(actor,id,message,readMark,null);}
+    /** Như trên; {@code from} là id nhỏ nhất của lần tải đó — chỉ ảnh giao muộn trong {@code from}..{@code message} được tính đã xem. */
+    @Transactional public void read(long actor,long id,long message,Instant readMark,Long from){
+        if(from!=null&&from>message)throw problem(400,"READ_RANGE_INVALID","Phạm vi xác nhận đọc không hợp lệ.");
+        owned(actor,id,true);repository.read(id,actor,message,readMark,from);}
     @Transactional(readOnly=true) public List<Block> blocks(long actor){identity.customer(actor);return repository.blocks(actor);}
     @Transactional(readOnly=true) public List<Map<String,Object>> searchBuyers(long actor,String query){identity.customer(actor);String q=query==null?"":query.strip();if(q.length()<2)return List.of();if(q.length()>100)throw problem(400,"CHAT_QUERY_INVALID","Từ khóa quá dài.");return repository.searchBuyers(actor,q);}
     @Transactional public List<Block> block(long actor,BlockInput request){

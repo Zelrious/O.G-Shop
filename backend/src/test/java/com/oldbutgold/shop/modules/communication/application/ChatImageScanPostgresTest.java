@@ -504,6 +504,124 @@ class ChatImageScanPostgresTest {
         } finally { finish.countDown(); pool.shutdownNow(); }
     }
 
+    /** Ảnh đang ẩn với người nhận (chờ quét hoặc bị agent chặn) rồi được giao theo {@code delivery}, sau khi người nhận đã đọc. */
+    void deliverLate(Delivery delivery, long imageId) {
+        switch (delivery) {
+            case AGENT_ALLOW -> { NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.98, "Ảnh sản phẩm")); scans.scan(imageId); }
+            // Mốc tự giao = bây giờ, tức sau lần đọc gần nhất.
+            case GRACE -> j.update("UPDATE public.messages SET created_at=clock_timestamp()-make_interval(secs=>?) WHERE message_id=?",
+                ChatRepository.SCAN_PENDING_GRACE_SECONDS, imageId);
+            case KTV_RELEASE -> ktvModeration.decide(report(imageId), ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+        }
+    }
+    void hideFromRecipient(Delivery delivery, long imageId) {
+        if (delivery == Delivery.KTV_RELEASE) { NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo")); scans.scan(imageId); }
+        // AGENT_ALLOW, GRACE: ảnh để nguyên PENDING (vừa gửi, chưa quá 120 giây).
+    }
+
+    /**
+     * Review cuối PR #54: ảnh giao lại nằm ngoài 50 tin mới nhất. Đọc trang mới nhất (có hoặc không gửi phạm vi) không được xóa dấu;
+     * chỉ khi người nhận tải trang lịch sử chứa ảnh và xác nhận đúng ảnh đó mới xóa. Cursor không lùi, tin khác không bị tính lại.
+     */
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(Delivery.class)
+    void finalReviewReadMarkMustNotAcknowledgeReleasedImageOutsideLoadedPage(Delivery delivery) {
+        var image = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        hideFromRecipient(delivery, image.id());
+        long last = 0;
+        for (int i = 1; i <= 50; i++) last = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin mới hơn số " + i, null)).id();
+        open(seller);
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+
+        deliverLate(delivery, image.id());
+        var latest = chat.detail(seller, conversation, null, 50);
+        assertThat(ids(latest)).hasSize(50).doesNotContain(image.id());
+        assertThat(latest.messages().nextBefore()).isNotNull();
+        assertThat(latest.conversation().unread()).isEqualTo(1);
+        assertThat(latest.messages().unseenIds()).isEmpty();
+
+        // Xác nhận trang mới nhất: kèm phạm vi của trang, và kiểu cũ không kèm phạm vi.
+        chat.read(seller, conversation, last, latest.readMark(), ids(latest).getFirst());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        chat.read(seller, conversation, last, latest.readMark());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        assertThat(cursor(seller)).isEqualTo(last);
+        // Làm mới trang mới nhất nhiều lần vẫn giữ dấu.
+        var again = open(seller);
+        assertThat(again.messages().unseenIds()).isEmpty();
+        assertThat(unreadFor(seller)).isEqualTo(1);
+
+        var history = chat.detail(seller, conversation, latest.messages().nextBefore(), 50);
+        assertThat(ids(history)).contains(image.id());
+        assertThat(history.messages().unseenIds()).containsExactly(image.id());
+        // Trang lịch sử tải trước khi ảnh hiện ra (mốc cũ) không xóa được dấu.
+        chat.read(seller, conversation, image.id(), latest.readMark().minusSeconds(3600), image.id());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+
+        chat.read(seller, conversation, image.id(), history.readMark(), image.id());
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+        chat.read(seller, conversation, image.id(), history.readMark(), image.id());
+        var after = open(seller);
+        assertThat(after.messages().unseenIds()).isEmpty();
+        assertThat(chat.detail(seller, conversation, latest.messages().nextBefore(), 50).messages().unseenIds()).isEmpty();
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+    }
+
+    /** Hai ảnh giao muộn nằm ở hai trang: xác nhận một ảnh không xóa dấu ảnh còn lại; ảnh trong trang mới nhất được xác nhận theo trang. */
+    @Test void lateImagesOnDifferentPagesAreAcknowledgedSeparately() {
+        var old = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        for (int i = 1; i <= 50; i++) chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin giữa số " + i, null));
+        var recent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        long last = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin cuối", null)).id();
+        open(seller);
+        assertThat(unreadFor(seller)).isZero();
+
+        NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.98, "Ảnh sản phẩm"));
+        scans.scan(old.id());
+        NEXT.set(new Verdict(Decision.ALLOW, "NONE", 0.98, "Ảnh sản phẩm"));
+        scans.scan(recent.id());
+        assertThat(unreadFor(seller)).isEqualTo(2);
+
+        var latest = chat.detail(seller, conversation, null, 50);
+        assertThat(latest.messages().unseenIds()).containsExactly(recent.id());
+        chat.read(seller, conversation, last, latest.readMark(), ids(latest).getFirst());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        assertThat(chat.detail(seller, conversation, null, 50).messages().unseenIds()).isEmpty();
+
+        var history = chat.detail(seller, conversation, latest.messages().nextBefore(), 50);
+        assertThat(history.messages().unseenIds()).containsExactly(old.id());
+        chat.read(seller, conversation, old.id(), history.readMark(), old.id());
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+    }
+
+    /** Ảnh đã xem bị thu hồi rồi giao lại: phải xem lại; xác nhận bằng mốc của lần trước không đủ. Phạm vi ngược bị từ chối. */
+    @Test void revokedThenReleasedImageMustBeSeenAgain() {
+        var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        var text = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin sau ảnh", null));
+        deliverByGrace(sent.id());
+        var first = open(seller);
+        assertThat(ids(first)).contains(sent.id());
+        assertThat(unreadFor(seller)).isZero();
+
+        NEXT.set(new Verdict(Decision.BLOCK, "CONTACT_INFO", 0.96, "Số Zalo"));
+        scans.scan(sent.id());
+        assertThat(visibleTo(seller)).doesNotContain(sent.id());
+        ktvModeration.decide(report(sent.id()), ktv, new ReportDecisionRequest("DISMISS", 0, null, "Ảnh hộp máy"));
+        assertThat(unreadFor(seller)).isEqualTo(1);
+
+        chat.read(seller, conversation, text.id(), first.readMark(), sent.id());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        var released = chat.detail(seller, conversation, null, 50);
+        assertThat(released.messages().unseenIds()).containsExactly(sent.id());
+        chat.read(seller, conversation, text.id(), released.readMark(), ids(released).getFirst());
+        assertThat(unreadFor(seller)).isZero();
+        assertThatThrownBy(() -> chat.read(seller, conversation, sent.id(), released.readMark(), text.id()))
+            .isInstanceOf(CommunicationException.class);
+    }
+
     @Test void blockedPartnerImagesAreListedAsRevokedForRecipientOnly() {
         var sent = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
         NEXT.set(new Verdict(Decision.REVIEW, "QR_CODE", 0.6, "Mã QR"));

@@ -134,10 +134,10 @@ describe('Negotiation and private chat', () => {
     vi.mocked(chatApi.mediaBlob).mockResolvedValue(new Blob(['image']));
     const partnerImage: ChatMessage = { id: 30, senderId: 2, type: 'IMAGE', content: '', createdAt: detail.serverTime, replyTo: null, offerId: null, media: { mime: 'image/png', bytes: 68, duration: null, available: true } };
     const text: ChatMessage = { ...partnerImage, id: 31, type: 'TEXT', content: 'Ảnh hộp máy đây', media: null };
-    const page = (items: ChatMessage[], unread: number, readMark: string, revokedIds: number[] = []): ChatDetail => ({ ...detail, conversation: { ...detail.conversation, unread }, messages: { items, nextBefore: null, revokedIds }, readMark });
+    const page = (items: ChatMessage[], unread: number, readMark: string, revokedIds: number[] = [], unseenIds: number[] = []): ChatDetail => ({ ...detail, conversation: { ...detail.conversation, unread }, messages: { items, nextBefore: null, revokedIds, unseenIds }, readMark });
     vi.mocked(chatApi.detail).mockResolvedValue(page([partnerImage, text], 2, 'mark-1'));
     render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
-    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 31, 'mark-1'));
+    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 31, 'mark-1', 30));
     vi.mocked(chatApi.detail).mockResolvedValue(page([partnerImage, text], 0, 'mark-2'));
     window.dispatchEvent(new Event('og-chat-updated'));
     await waitFor(() => expect(vi.mocked(chatApi.detail).mock.calls.length).toBeGreaterThan(2));
@@ -148,11 +148,11 @@ describe('Negotiation and private chat', () => {
     await waitFor(() => expect(screen.queryByAltText('Hình ảnh được gửi trong hội thoại')).not.toBeInTheDocument());
     expect(chatApi.read).toHaveBeenCalledTimes(1);
 
-    // KTV cho hiện lại: cùng tin mới nhất, cùng số lượng, nhưng server báo chưa đọc → gửi xác nhận với mốc của lần tải có ảnh.
-    vi.mocked(chatApi.detail).mockResolvedValue(page([partnerImage, text], 1, 'mark-4'));
+    // KTV cho hiện lại: cùng tin mới nhất, cùng số lượng, nhưng trang báo ảnh chưa xem → gửi xác nhận với mốc + phạm vi của lần tải có ảnh.
+    vi.mocked(chatApi.detail).mockResolvedValue(page([partnerImage, text], 1, 'mark-4', [], [30]));
     window.dispatchEvent(new Event('og-chat-updated'));
     expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
-    await waitFor(() => expect(chatApi.read).toHaveBeenLastCalledWith(3, 31, 'mark-4'));
+    await waitFor(() => expect(chatApi.read).toHaveBeenLastCalledWith(3, 31, 'mark-4', 30));
     expect(chatApi.read).toHaveBeenCalledTimes(2);
 
     // Cùng mốc được tải lại (kể cả khi còn báo chưa đọc) không lặp POST.
@@ -176,8 +176,54 @@ describe('Negotiation and private chat', () => {
       expect(chatApi.read).not.toHaveBeenCalled();
     } finally { hidden.mockRestore(); }
     document.dispatchEvent(new Event('visibilitychange'));
-    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 31, 'mark-2'));
+    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 31, 'mark-2', 30));
     expect(chatApi.read).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an image released outside the latest page unread and does not re-post read on every refresh (final review PR #54)', async () => {
+    const texts: ChatMessage[] = [41, 42, 43].map(id => ({ id, senderId: 2, type: 'TEXT', content: 'Tin mới ' + id, createdAt: detail.serverTime, replyTo: null, offerId: null, media: null }));
+    let mark = 0;
+    // Ảnh giao lại nằm ngoài trang mới nhất: tổng chưa đọc = 1 nhưng trang không có ảnh nào chưa xem.
+    vi.mocked(chatApi.detail).mockImplementation(async () => ({ ...detail, conversation: { ...detail.conversation, unread: 1 }, messages: { items: texts, nextBefore: 41, unseenIds: [] }, readMark: 'latest-' + (++mark) }));
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 43, 'latest-1', 41));
+    for (let i = 1; i <= 3; i++) { window.dispatchEvent(new Event('og-chat-updated')); await waitFor(() => expect(mark).toBeGreaterThan(i)); }
+    expect(chatApi.read).toHaveBeenCalledTimes(1);
+  });
+
+  it('acknowledges a late image on a history page only once it is actually in view, with that page mark (final review PR #54)', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:final54'), revokeObjectURL: vi.fn() }));
+    vi.mocked(chatApi.mediaBlob).mockResolvedValue(new Blob(['image']));
+    const latest: ChatMessage = { id: 60, senderId: 2, type: 'TEXT', content: 'Tin mới nhất', createdAt: detail.serverTime, replyTo: null, offerId: null, media: null };
+    const oldImage: ChatMessage = { ...latest, id: 7, type: 'IMAGE', content: '', media: { mime: 'image/png', bytes: 68, duration: null, available: true } };
+    const oldText: ChatMessage = { ...latest, id: 8, content: 'Tin cũ sau ảnh' };
+    vi.mocked(chatApi.detail).mockImplementation(async (_id: number, before?: number) => before
+      ? { ...detail, messages: { items: [oldImage, oldText], nextBefore: null, unseenIds: [7] }, readMark: 'history-1' }
+      : { ...detail, conversation: { ...detail.conversation, unread: 1 }, messages: { items: [latest], nextBefore: 60, unseenIds: [] }, readMark: 'latest-1' });
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 60, 'latest-1', 60));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xem tin cũ hơn' }));
+    expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
+    const log = screen.getByRole('log');
+    // jsdom không có bố cục: ảnh có kích thước 0, coi như chưa nằm trong khung xem → chưa xác nhận.
+    fireEvent.scroll(log);
+    expect(chatApi.read).toHaveBeenCalledTimes(1);
+
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100, left: 0, right: 100, height: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    try {
+      // Tab ẩn: không xác nhận dù ảnh nằm trong khung xem.
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      fireEvent.scroll(log);
+      hidden.mockRestore();
+      expect(chatApi.read).toHaveBeenCalledTimes(1);
+
+      fireEvent.scroll(log);
+      await waitFor(() => expect(chatApi.read).toHaveBeenLastCalledWith(3, 7, 'history-1', 7));
+      fireEvent.scroll(log);
+      window.dispatchEvent(new Event('og-chat-updated'));
+      await waitFor(() => expect(vi.mocked(chatApi.detail).mock.calls.filter(c => c[1] === undefined).length).toBeGreaterThan(1));
+      expect(chatApi.read).toHaveBeenCalledTimes(2);
+    } finally { rect.mockRestore(); }
   });
 
   it('keeps older history loaded through pagination and revokes only the blocked image there (review PR #54)', async () => {

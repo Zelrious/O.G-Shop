@@ -54,6 +54,15 @@ public class ChatRepository {
             +" THEN LEAST("+released+","+grace+") ELSE "+released+" END"
             +" ELSE LEAST(COALESCE(("+scan+"->>'visibleAt')::timestamptz,("+scan+"->>'scannedAt')::timestamptz,"+grace+"),"+grace+") END)";
     }
+    /**
+     * Người nhận đã xác nhận xem ảnh ở đúng lần hiện ra hiện tại (review PR #54, lỗi phân trang): {@code recipientSeenAt} lưu mốc
+     * {@link #visibleSince} của lần hiện ra đã được xem. Ảnh bị thu hồi rồi giao lại có mốc mới lớn hơn nên phải xem lại.
+     * Hội thoại chỉ có hai người nên người nhận của một ảnh là duy nhất.
+     */
+    public static String seenByRecipient(String alias){
+        String a=alias==null||alias.isBlank()?"":alias+".";
+        return "(COALESCE(("+a+"media_metadata->>'recipientSeenAt')::timestamptz,'-infinity'::timestamptz)>="+visibleSince(alias)+")";
+    }
     public long unread(long actor,long conversation){return unread(actor,conversation,null);}
     /** Số tin chưa đọc; {@code at} khác null thì tính ảnh tự giao theo mốc đọc của lần tải đó. */
     public long unread(long actor,long conversation,Instant at){
@@ -64,7 +73,7 @@ public class ChatRepository {
         SELECT count(*) FROM og_compat.messages m JOIN og_compat.conversation_user_state s USING(conversation_id)
         WHERE s.user_id=? AND m.sender_id<>? AND m.deleted_at IS NULL
         AND (m.message_id>COALESCE(s.last_read_message_id,0) OR
-        """+visibleSince("m")+">COALESCE(s.last_read_at,'-infinity'::timestamptz))"+"""
+        ("""+visibleSince("m")+">COALESCE(s.last_read_at,'-infinity'::timestamptz) AND NOT "+seenByRecipient("m")+"))"+"""
         AND NOT """+hiddenFromRecipient("m",now)+(conversation>0?" AND m.conversation_id=?":""),Long.class,args.toArray());}
     /** Xem trước tin mới nhất mà {@code actor} được thấy. */
     public String preview(long id,long actor){return jdbc.query("SELECT CASE WHEN message_type='TEXT' THEN left(content,90) WHEN message_type='OFFER' THEN 'Đề nghị trả giá' WHEN message_type='IMAGE' THEN 'Hình ảnh' WHEN message_type='VIDEO' THEN 'Video' ELSE 'Cập nhật hội thoại' END FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("")+") ORDER BY message_id DESC LIMIT 1",(r,n)->r.getString(1),id,actor).stream().findFirst().orElse("");}
@@ -112,19 +121,53 @@ public class ChatRepository {
         jdbc.query("SELECT conversation_id FROM public.conversations WHERE record_type='conversations' AND conversation_id=? FOR KEY SHARE",(r,n)->r.getLong(1),id);
         return jdbc.queryForObject("SELECT clock_timestamp()",Timestamp.class).toInstant();
     }
+    /** Xác nhận đọc kiểu cũ: phạm vi mặc định là trang mới nhất tại mốc {@code seen}. */
+    public void read(long id,long actor,long message,Instant seen){read(id,actor,message,seen,null);}
     /**
-     * Xác nhận đọc. {@code seen} là mốc đọc của lần tải người nhận đã xem: chỉ ảnh hiện ra trước mốc đó mới thôi tính chưa đọc,
-     * nên xác nhận xuất phát từ dữ liệu cũ không xóa dấu của ảnh vừa giao sau đó. Không có mốc (client cũ) thì chỉ dời cursor.
-     * Cursor và last_read_at đều không lùi.
+     * Xác nhận đọc (review PR #54). {@code seen} là mốc đọc của lần tải người nhận đã xem, {@code from}..{@code message} là phạm vi
+     * tin của lần tải đó (thiếu {@code from} thì lấy trang 50 tin mới nhất tại mốc). Ảnh giao muộn — hiện ra khi cursor đã vượt qua —
+     * chỉ được tính đã xem khi nằm trong phạm vi và hiện ra trước mốc; ảnh nằm ngoài trang vẫn giữ dấu chưa đọc vì {@code last_read_at}
+     * bị chặn trần ngay dưới mốc hiện ra sớm nhất của các ảnh chưa xem. Cursor và last_read_at không lùi.
+     * Không có mốc (client cũ) thì chỉ dời cursor.
      */
-    public void read(long id,long actor,long message,Instant seen){
+    public void read(long id,long actor,long message,Instant seen,Long from){
         if(!Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM og_compat.messages WHERE conversation_id=? AND message_id=?)",Boolean.class,id,message)))throw new CommunicationException(400,"READ_CURSOR_INVALID","Tin nhắn không thuộc hội thoại.");
         Timestamp mark=seen==null?null:Timestamp.from(seen);
-        jdbc.update("""
-            UPDATE og_compat.conversation_user_state SET last_read_message_id=GREATEST(COALESCE(last_read_message_id,0),?),
-              last_read_at=CASE WHEN ?::timestamptz IS NULL THEN COALESCE(last_read_at,'-infinity'::timestamptz) ELSE GREATEST(COALESCE(last_read_at,'-infinity'::timestamptz),LEAST(?::timestamptz,clock_timestamp())) END
-            WHERE conversation_id=? AND user_id=? AND COALESCE(last_read_message_id,0)<=?
-            """,message,mark,mark,id,actor,message);
+        if(mark!=null){
+            long lower=from!=null?from:latestPageFloor(id,actor,mark);
+            String v=visibleSince("m");
+            // Ảnh trong phạm vi đã xem, hoặc tin mới mà cursor vừa vượt qua (như tin chữ), hiện ra trước mốc và còn hiện lúc này.
+            jdbc.update("UPDATE public.messages p SET media_metadata=COALESCE(p.media_metadata,'{}'::jsonb)||jsonb_build_object('recipientSeenAt',x.v::text)"
+                +" FROM (SELECT m.message_id,"+v+" v FROM og_compat.messages m WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL AND m.message_id<=?"
+                +" AND (m.message_id>=? OR m.message_id>(SELECT COALESCE(max(last_read_message_id),0) FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?))"
+                +" AND "+v+"<=LEAST(?::timestamptz,clock_timestamp()) AND NOT "+hiddenFromRecipient("m")+" AND NOT "+seenByRecipient("m")+") x"
+                +" WHERE p.record_type='messages' AND p.message_id=x.message_id",id,actor,message,lower,id,actor,mark);
+        }
+        // Trần: ngay dưới mốc hiện ra sớm nhất của ảnh còn hiện mà người nhận chưa xem; ảnh đó vì vậy vẫn được tính chưa đọc.
+        String cap="(SELECT min("+visibleSince("m")+")-INTERVAL '1 microsecond' FROM og_compat.messages m WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL"
+            +" AND NOT "+hiddenFromRecipient("m")+" AND "+visibleSince("m")+">(SELECT COALESCE(max(last_read_at),'-infinity'::timestamptz) FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?)"
+            +" AND NOT "+seenByRecipient("m")+")";
+        jdbc.update("UPDATE og_compat.conversation_user_state SET last_read_message_id=GREATEST(COALESCE(last_read_message_id,0),?),"
+            +" last_read_at=CASE WHEN ?::timestamptz IS NULL THEN COALESCE(last_read_at,'-infinity'::timestamptz)"
+            +" ELSE GREATEST(COALESCE(last_read_at,'-infinity'::timestamptz),LEAST(?::timestamptz,clock_timestamp(),"+cap+")) END"
+            +" WHERE conversation_id=? AND user_id=?",message,mark,mark,id,actor,id,actor,id,actor);
+    }
+    /** Id nhỏ nhất của trang 50 tin mới nhất {@code actor} thấy tại mốc {@code mark}. */
+    private long latestPageFloor(long id,long actor,Timestamp mark){
+        Long floor=jdbc.queryForObject("SELECT min(message_id) FROM (SELECT message_id FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "
+            +hiddenFromRecipient("","?::timestamptz")+") ORDER BY message_id DESC LIMIT 50) t",Long.class,id,actor,mark);
+        return floor==null?Long.MAX_VALUE:floor;
+    }
+    /**
+     * Ảnh giao muộn của đối tác trong khoảng {@code low}..{@code high} mà {@code actor} chưa xem (cursor đã vượt qua, hiện ra sau
+     * lần đọc, chưa xác nhận). Client dùng để biết trang nào cần xác nhận đọc, tránh gửi lặp (review PR #54).
+     */
+    public List<Long> unseenImageIds(long id,long actor,long low,long high,Instant at){
+        Timestamp mark=Timestamp.from(at);
+        return jdbc.query("SELECT m.message_id FROM og_compat.messages m JOIN og_compat.conversation_user_state s ON s.conversation_id=m.conversation_id AND s.user_id=?"
+            +" WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL AND m.message_id BETWEEN ? AND ? AND m.message_id<=COALESCE(s.last_read_message_id,0)"
+            +" AND "+visibleSince("m")+">COALESCE(s.last_read_at,'-infinity'::timestamptz) AND NOT "+seenByRecipient("m")
+            +" AND NOT "+hiddenFromRecipient("m","?::timestamptz")+" ORDER BY m.message_id",(r,n)->r.getLong(1),actor,id,actor,low,high,mark);
     }
     public record StoredMessage(long id,long conversation,long sender,String type,String content,Instant created,Long reply,Long offer,String object,Map<String,Object> metadata,String mediaStatus,Instant expires) {}
     private StoredMessage stored(ResultSet r,int n)throws SQLException{

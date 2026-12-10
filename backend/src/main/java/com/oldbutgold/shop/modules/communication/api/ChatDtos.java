@@ -10,8 +10,10 @@ public final class ChatDtos {
     public record Start(@NotNull @Positive Long productId,Long orderId) {}
     public record Send(@NotNull UUID clientId,@NotBlank @Size(max=2000) String text,Long replyTo) {}
     /** {@code readMark}: mốc đọc lấy từ {@link Detail#readMark()} của lần tải người nhận đã xem; thiếu thì chỉ dời cursor. */
-    public record Read(@Positive long messageId,Instant readMark) {
-        public Read(long messageId){this(messageId,null);}
+    /** {@code fromMessageId}: id nhỏ nhất của lần tải đó; thiếu thì coi như trang 50 tin mới nhất tại {@code readMark}. */
+    public record Read(@Positive long messageId,Instant readMark,@Positive Long fromMessageId) {
+        public Read(long messageId){this(messageId,null,null);}
+        public Read(long messageId,Instant readMark){this(messageId,readMark,null);}
     }
     public record Proposal(@NotNull UUID clientId,@NotNull @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
     public enum Decision { ACCEPT,REJECT,COUNTER,WITHDRAW }
@@ -36,8 +38,10 @@ public final class ChatDtos {
      * @param revokedIds ảnh của đối tác đã bị chặn (KTV/agent) trong hội thoại — client xóa khỏi bộ nhớ đệm kể cả ở trang
      *                   lịch sử cũ đã tải, giải phóng blob và đóng lightbox (review PR #54). Chỉ có id, không có nội dung.
      */
-    public record Messages(List<Message> items,Long nextBefore,List<Long> revokedIds) {
-        public Messages(List<Message> items,Long nextBefore){this(items,nextBefore,List.of());}
+    /** {@code unseenIds}: ảnh giao muộn trong trang này mà người xem chưa xác nhận đã xem (review PR #54). */
+    public record Messages(List<Message> items,Long nextBefore,List<Long> revokedIds,List<Long> unseenIds) {
+        public Messages(List<Message> items,Long nextBefore){this(items,nextBefore,List.of(),List.of());}
+        public Messages(List<Message> items,Long nextBefore,List<Long> revokedIds){this(items,nextBefore,revokedIds,List.of());}
     }
     public record Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,
                         Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,
