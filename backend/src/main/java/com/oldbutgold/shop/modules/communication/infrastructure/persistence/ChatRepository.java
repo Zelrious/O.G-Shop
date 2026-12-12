@@ -125,8 +125,8 @@ public class ChatRepository {
     public void read(long id,long actor,long message,Instant seen){read(id,actor,message,seen,null);}
     /**
      * Xác nhận đọc (review PR #54). {@code seen} là mốc đọc của lần tải người nhận đã xem, {@code from}..{@code message} là phạm vi
-     * tin của lần tải đó (thiếu {@code from} thì lấy trang 50 tin mới nhất tại mốc). Ảnh giao muộn — hiện ra khi cursor đã vượt qua —
-     * chỉ được tính đã xem khi nằm trong phạm vi và hiện ra trước mốc; ảnh nằm ngoài trang vẫn giữ dấu chưa đọc vì {@code last_read_at}
+     * tin của lần tải đó (thiếu {@code from} thì lấy trang 50 tin mới nhất tại mốc). Ảnh có trạng thái quét — kể cả ảnh
+     * có id lớn hơn cursor cũ — chỉ được tính đã xem khi nằm trong phạm vi và hiện ra trước mốc; ảnh nằm ngoài trang vẫn giữ dấu chưa đọc vì {@code last_read_at}
      * bị chặn trần ngay dưới mốc hiện ra sớm nhất của các ảnh chưa xem. Cursor và last_read_at không lùi.
      * Không có mốc (client cũ) thì chỉ dời cursor.
      */
@@ -136,12 +136,13 @@ public class ChatRepository {
         if(mark!=null){
             long lower=from!=null?from:latestPageFloor(id,actor,mark);
             String v=visibleSince("m");
-            // Ảnh trong phạm vi đã xem, hoặc tin mới mà cursor vừa vượt qua (như tin chữ), hiện ra trước mốc và còn hiện lúc này.
+            // Chỉ ảnh nằm trong phạm vi from..message của lần tải, hiện ra trước mốc và còn hiện lúc này. Ảnh có id lớn hơn cursor cũ
+            // nhưng nằm ngoài trang (con trỏ còn đứng trước ảnh) không được tính đã xem: người nhận chưa tải nó (review cuối PR #54).
             jdbc.update("UPDATE public.messages p SET media_metadata=COALESCE(p.media_metadata,'{}'::jsonb)||jsonb_build_object('recipientSeenAt',x.v::text)"
                 +" FROM (SELECT m.message_id,"+v+" v FROM og_compat.messages m WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL AND m.message_id<=?"
-                +" AND (m.message_id>=? OR m.message_id>(SELECT COALESCE(max(last_read_message_id),0) FROM og_compat.conversation_user_state WHERE conversation_id=? AND user_id=?))"
+                +" AND m.message_id>=?"
                 +" AND "+v+"<=LEAST(?::timestamptz,clock_timestamp()) AND NOT "+hiddenFromRecipient("m")+" AND NOT "+seenByRecipient("m")+") x"
-                +" WHERE p.record_type='messages' AND p.message_id=x.message_id",id,actor,message,lower,id,actor,mark);
+                +" WHERE p.record_type='messages' AND p.message_id=x.message_id",id,actor,message,lower,mark);
         }
         // Trần: ngay dưới mốc hiện ra sớm nhất của ảnh còn hiện mà người nhận chưa xem; ảnh đó vì vậy vẫn được tính chưa đọc.
         String cap="(SELECT min("+visibleSince("m")+")-INTERVAL '1 microsecond' FROM og_compat.messages m WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL"

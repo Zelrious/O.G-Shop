@@ -569,6 +569,53 @@ class ChatImageScanPostgresTest {
         assertThat(cursor(seller)).isEqualTo(last);
     }
 
+    /**
+     * Review cuối PR #54 trên f1fc74f (biến thể con trỏ đứng trước ảnh): người nhận đã đọc tới tin ngay trước ảnh; ảnh bị ẩn; có thêm
+     * 50 tin trong lúc người nhận chưa mở lại; ảnh được giao muộn; người nhận mở trang mới nhất (không có ảnh) và xác nhận trang đó.
+     * Ảnh có id lớn hơn cursor cũ nhưng nằm ngoài trang không được tính đã xem: unread giữ 1 cho tới khi trang lịch sử chứa ảnh được
+     * xác nhận. Cursor không lùi; gửi lại read của trang mới nhất (có hoặc không kèm phạm vi) không xóa dấu.
+     */
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(Delivery.class)
+    void finalReviewImageOutsidePageWhenCursorHasNotAdvancedPastIt(Delivery delivery) {
+        long before = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin trước ảnh", null)).id();
+        open(seller);
+        assertThat(cursor(seller)).isEqualTo(before);
+        assertThat(unreadFor(seller)).isZero();
+
+        var image = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        hideFromRecipient(delivery, image.id());
+        long last = 0;
+        for (int i = 1; i <= 50; i++) last = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin mới hơn số " + i, null)).id();
+        deliverLate(delivery, image.id());
+
+        var latest = chat.detail(seller, conversation, null, 50);
+        assertThat(ids(latest)).hasSize(50).doesNotContain(image.id());
+        assertThat(ids(latest).getFirst()).isGreaterThan(image.id());
+        assertThat(latest.conversation().unread()).isEqualTo(51);
+        assertThat(latest.messages().unseenIds()).isEmpty();
+
+        chat.read(seller, conversation, last, latest.readMark(), ids(latest).getFirst());
+        assertThat(cursor(seller)).isEqualTo(last);
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        chat.read(seller, conversation, last, latest.readMark());
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        var again = open(seller);
+        assertThat(again.messages().unseenIds()).isEmpty();
+        assertThat(unreadFor(seller)).isEqualTo(1);
+        assertThat(cursor(seller)).isEqualTo(last);
+
+        var history = chat.detail(seller, conversation, latest.messages().nextBefore(), 50);
+        assertThat(ids(history)).contains(image.id(), before);
+        assertThat(history.messages().unseenIds()).containsExactly(image.id());
+        chat.read(seller, conversation, image.id(), history.readMark(), image.id());
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+        assertThat(chat.detail(seller, conversation, latest.messages().nextBefore(), 50).messages().unseenIds()).isEmpty();
+        open(seller);
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+    }
+
     /** Hai ảnh giao muộn nằm ở hai trang: xác nhận một ảnh không xóa dấu ảnh còn lại; ảnh trong trang mới nhất được xác nhận theo trang. */
     @Test void lateImagesOnDifferentPagesAreAcknowledgedSeparately() {
         var old = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
