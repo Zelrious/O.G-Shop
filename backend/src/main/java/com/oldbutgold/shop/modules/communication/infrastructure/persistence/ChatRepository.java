@@ -160,13 +160,15 @@ public class ChatRepository {
         return floor==null?Long.MAX_VALUE:floor;
     }
     /**
-     * Ảnh giao muộn của đối tác trong khoảng {@code low}..{@code high} mà {@code actor} chưa xem (cursor đã vượt qua, hiện ra sau
-     * lần đọc, chưa xác nhận). Client dùng để biết trang nào cần xác nhận đọc, tránh gửi lặp (review PR #54).
+     * Ảnh giao muộn của đối tác trong khoảng {@code low}..{@code high} mà {@code actor} chưa xem (hiện ra sau
+     * lần đọc, chưa xác nhận), bất kể {@code last_read_message_id} đã vượt qua hay chưa. Client dùng để biết
+     * trang nào cần xác nhận đọc (kể cả khi mở trang lịch sử trước khi {@code POST /read} trang mới nhất hoàn tất),
+     * tránh gửi lặp (review PR #54).
      */
     public List<Long> unseenImageIds(long id,long actor,long low,long high,Instant at){
         Timestamp mark=Timestamp.from(at);
         return jdbc.query("SELECT m.message_id FROM og_compat.messages m JOIN og_compat.conversation_user_state s ON s.conversation_id=m.conversation_id AND s.user_id=?"
-            +" WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL AND m.message_id BETWEEN ? AND ? AND m.message_id<=COALESCE(s.last_read_message_id,0)"
+            +" WHERE m.conversation_id=? AND m.sender_id<>? AND m.deleted_at IS NULL AND m.message_id BETWEEN ? AND ?"
             +" AND "+visibleSince("m")+">COALESCE(s.last_read_at,'-infinity'::timestamptz) AND NOT "+seenByRecipient("m")
             +" AND NOT "+hiddenFromRecipient("m","?::timestamptz")+" ORDER BY m.message_id",(r,n)->r.getLong(1),actor,id,actor,low,high,mark);
     }

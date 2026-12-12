@@ -66,8 +66,12 @@ const TYPE_OPTIONS: SelectOption[] = [
   { value: 'USER_REPORTED', label: 'Người dùng báo cáo' },
   { value: 'IMAGE_CONTACT_INFO', label: 'Ảnh chứa thông tin liên hệ' },
   { value: 'IMAGE_QR_CODE', label: 'Ảnh chứa mã QR' },
+  { value: 'IMAGE_EXTERNAL_LINK', label: 'Ảnh chứa liên kết ngoài sàn' },
   { value: 'IMAGE_NUDITY', label: 'Ảnh khỏa thân / nhạy cảm' },
+  { value: 'IMAGE_VIOLENCE', label: 'Ảnh bạo lực' },
   { value: 'IMAGE_PROHIBITED_ITEM', label: 'Ảnh hàng cấm' },
+  { value: 'IMAGE_IDENTITY_DOCUMENT', label: 'Ảnh giấy tờ tùy thân' },
+  { value: 'IMAGE_OTHER', label: 'Ảnh nghi vi phạm khác' },
   { value: 'IMAGE_SCAN_UNAVAILABLE', label: 'Ảnh chưa quét được' },
 ];
 

@@ -272,6 +272,26 @@ describe('Negotiation and private chat', () => {
     } finally { frame.mockRestore(); layout.restore(); }
   });
 
+  it('acknowledges a history unseen image when older history is loaded before latest page read completes (review PR #54)', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    let layout: ReturnType<typeof fakeLayout> | null = null;
+    try {
+      historyFixture();
+      const log = await screen.findByRole('log');
+      layout = fakeLayout(log, { loaded: true });
+      expect(await screen.findByText('Tin mới nhất')).toBeInTheDocument();
+      expect(chatApi.read).not.toHaveBeenCalled();
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Xem tin cũ hơn' }));
+      expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
+      expect(historyAcks()).toHaveLength(0);
+    } finally { hidden.mockRestore(); }
+    try {
+      layout!.scrollTo(0);
+      await waitFor(() => expect(historyAcks()).toEqual([[3, 7, 'history-1', 7]]));
+    } finally { layout?.restore(); }
+  });
+
   it('keeps older history loaded through pagination and revokes only the blocked image there (review PR #54)', async () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:review54-old'), revokeObjectURL: vi.fn() }));
     vi.mocked(chatApi.mediaBlob).mockResolvedValue(new Blob(['image']));

@@ -1,6 +1,6 @@
 # Project Backlog
 
-## TASK-0150 — Kiểm duyệt ảnh chat bằng agent / chưa commit
+## TASK-0150 — Kiểm duyệt ảnh chat bằng agent / PR #54
 
 - [x] Lõi: cổng `ChatMediaInspector`, trạng thái quét, worker, ẩn ảnh với người nhận, hồ sơ KTV, KTV giao lại/ẩn ảnh, V76, giao diện người gửi và nhãn KTV.
 - [x] Adapter Claude `ClaudeChatMediaInspector` (RestClient, thu nhỏ ảnh + bỏ EXIF, structured output, timeout, khóa qua `ANTHROPIC_API_KEY`).
@@ -8,6 +8,7 @@
 - [x] Thử trên app thật với Gemini (3 ảnh mẫu, đúng cả 3).
 - [x] Thử Ollama `gemma3:4b` (Vulkan; CUDA lỗi do driver cũ): sản phẩm và liên hệ đúng, ảnh QR lọt vì ALLOW + category QR_CODE.
 - [x] Coi ALLOW kèm category vi phạm là REVIEW (vẫn giao + KTV MEDIUM).
+- [x] Sửa theo các vòng review PR #54: quyết định KTV là cuối cùng, thu hồi ảnh/blob/lightbox, `readMark` + xác nhận đọc theo phạm vi trang (`fromMessageId`), kiểm tra đủ ngưỡng hiển thị trang lịch sử, `unseenImageIds` không phụ thuộc cursor, và đủ 9 bộ lọc ảnh ở trang KTV.
 - [ ] Giai đoạn 2: quét video.
 - [ ] Cập nhật Báo cáo Google Docs (UC18/UC56 kiểm duyệt ảnh).
 

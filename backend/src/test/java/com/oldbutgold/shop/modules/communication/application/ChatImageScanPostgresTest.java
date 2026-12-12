@@ -616,6 +616,37 @@ class ChatImageScanPostgresTest {
         assertThat(cursor(seller)).isEqualTo(last);
     }
 
+    /**
+     * Tải trang lịch sử trước khi POST /read của trang mới nhất hoàn tất (cursor vẫn đứng trước ảnh):
+     * unseenIds của trang lịch sử vẫn phải trả về ảnh chưa xem để client ghi nhận đúng khi người nhận xem ảnh.
+     */
+    @org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.EnumSource(Delivery.class)
+    void historyPageReportsUnseenScannedImageEvenBeforeLatestPageIsRead(Delivery delivery) {
+        long before = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin trước ảnh", null)).id();
+        open(seller);
+        assertThat(cursor(seller)).isEqualTo(before);
+        assertThat(unreadFor(seller)).isZero();
+
+        var image = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
+        hideFromRecipient(delivery, image.id());
+        long last = 0;
+        for (int i = 1; i <= 50; i++) last = chat.send(buyer, conversation, new Send(UUID.randomUUID(), "Tin mới hơn số " + i, null)).id();
+        deliverLate(delivery, image.id());
+
+        var latest = chat.detail(seller, conversation, null, 50);
+        var history = chat.detail(seller, conversation, latest.messages().nextBefore(), 50);
+        assertThat(cursor(seller)).isEqualTo(before);
+        assertThat(history.messages().unseenIds()).containsExactly(image.id());
+
+        chat.read(seller, conversation, last, latest.readMark(), ids(latest).getFirst());
+        assertThat(cursor(seller)).isEqualTo(last);
+        assertThat(unreadFor(seller)).isEqualTo(1);
+
+        chat.read(seller, conversation, image.id(), history.readMark(), image.id());
+        assertThat(unreadFor(seller)).isZero();
+        assertThat(cursor(seller)).isEqualTo(last);
+    }
+
     /** Hai ảnh giao muộn nằm ở hai trang: xác nhận một ảnh không xóa dấu ảnh còn lại; ảnh trong trang mới nhất được xác nhận theo trang. */
     @Test void lateImagesOnDifferentPagesAreAcknowledgedSeparately() {
         var old = media.send(buyer, conversation, UUID.randomUUID(), image(), "");
