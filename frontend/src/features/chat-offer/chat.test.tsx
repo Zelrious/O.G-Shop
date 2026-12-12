@@ -191,7 +191,25 @@ describe('Negotiation and private chat', () => {
     expect(chatApi.read).toHaveBeenCalledTimes(1);
   });
 
-  it('acknowledges a late image on a history page only once it is actually in view, with that page mark (final review PR #54)', async () => {
+  // Bố cục giả cho jsdom: mỗi tin cao 100px xếp dọc trong khung log cao 400px; scrollTop/scrollHeight của log là thật theo DOM.
+  const fakeLayout = (log: HTMLElement, state: { loaded: boolean }) => {
+    let top = 0;
+    Object.defineProperty(log, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    Object.defineProperty(log, 'scrollHeight', { configurable: true, get: () => log.querySelectorAll('[data-message-id]').length * 100 });
+    const rect = (t: number, h: number) => ({ top: t, bottom: t + h, left: 0, right: 100, height: h, width: 100, x: 0, y: t, toJSON: () => ({}) } as DOMRect);
+    const box = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === log) return rect(0, 400);
+      const row = this.closest('[data-message-id]');
+      if (this.tagName !== 'IMG' || !row) return rect(0, 0);
+      const index = [...log.querySelectorAll('[data-message-id]')].indexOf(row);
+      return rect(index * 100 - top, 100);
+    });
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockImplementation(() => state.loaded);
+    const natural = vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockImplementation(() => state.loaded ? 100 : 0);
+    return { scrollTo: (v: number) => { top = v; fireEvent.scroll(log); }, restore: () => { box.mockRestore(); complete.mockRestore(); natural.mockRestore(); } };
+  };
+  const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const historyFixture = () => {
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:final54'), revokeObjectURL: vi.fn() }));
     vi.mocked(chatApi.mediaBlob).mockResolvedValue(new Blob(['image']));
     const latest: ChatMessage = { id: 60, senderId: 2, type: 'TEXT', content: 'Tin mới nhất', createdAt: detail.serverTime, replyTo: null, offerId: null, media: null };
@@ -201,29 +219,57 @@ describe('Negotiation and private chat', () => {
       ? { ...detail, messages: { items: [oldImage, oldText], nextBefore: null, unseenIds: [7] }, readMark: 'history-1' }
       : { ...detail, conversation: { ...detail.conversation, unread: 1 }, messages: { items: [latest], nextBefore: 60, unseenIds: [] }, readMark: 'latest-1' });
     render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+  };
+  const historyAcks = () => vi.mocked(chatApi.read).mock.calls.filter(c => c[1] === 7);
+
+  it('acknowledges a late image on a history page only once it is really seen: loaded, at least half in view, for 500 ms, with that page mark (final review PR #54)', async () => {
+    historyFixture();
     await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 60, 'latest-1', 60));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xem tin cũ hơn' }));
-    expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
-    const log = screen.getByRole('log');
-    // jsdom không có bố cục: ảnh có kích thước 0, coi như chưa nằm trong khung xem → chưa xác nhận.
-    fireEvent.scroll(log);
-    expect(chatApi.read).toHaveBeenCalledTimes(1);
-
-    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({ top: 0, bottom: 100, left: 0, right: 100, height: 100, width: 100, x: 0, y: 0, toJSON: () => ({}) } as DOMRect);
+    const log = screen.getByRole('log'), state = { loaded: true }, layout = fakeLayout(log, state);
     try {
-      // Tab ẩn: không xác nhận dù ảnh nằm trong khung xem.
-      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-      fireEvent.scroll(log);
-      hidden.mockRestore();
-      expect(chatApi.read).toHaveBeenCalledTimes(1);
-
-      fireEvent.scroll(log);
-      await waitFor(() => expect(chatApi.read).toHaveBeenLastCalledWith(3, 7, 'history-1', 7));
-      fireEvent.scroll(log);
+      fireEvent.click(await screen.findByRole('button', { name: 'Xem tin cũ hơn' }));
+      expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
+      // Ảnh (cao 100px) chỉ lộ 2px ở mép trên khung: không tính là đã xem.
+      layout.scrollTo(98); await pause(700);
+      expect(historyAcks()).toHaveLength(0);
+      // Lộ 60px (đạt ngưỡng 50%) nhưng cuộn đi sau 200ms, trước 500ms: không gửi.
+      layout.scrollTo(40); await pause(200); layout.scrollTo(250); await pause(700);
+      expect(historyAcks()).toHaveLength(0);
+      // Nằm trọn trong khung nhưng ảnh chưa tải xong: không gửi.
+      state.loaded = false; layout.scrollTo(0); await pause(700);
+      expect(historyAcks()).toHaveLength(0);
+      // Tab ẩn: không gửi dù ảnh đã tải và nằm trong khung.
+      state.loaded = true; const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+      layout.scrollTo(1); await pause(700); hidden.mockRestore();
+      expect(historyAcks()).toHaveLength(0);
+      // Ảnh tải xong, đạt ngưỡng và giữ trên 500ms: gửi đúng một lần với mốc của trang lịch sử.
+      layout.scrollTo(0); await pause(300);
+      expect(historyAcks()).toHaveLength(0);
+      await waitFor(() => expect(historyAcks()).toEqual([[3, 7, 'history-1', 7]]));
+      layout.scrollTo(10); await pause(700);
       window.dispatchEvent(new Event('og-chat-updated'));
       await waitFor(() => expect(vi.mocked(chatApi.detail).mock.calls.filter(c => c[1] === undefined).length).toBeGreaterThan(1));
-      expect(chatApi.read).toHaveBeenCalledTimes(2);
-    } finally { rect.mockRestore(); }
+      expect(historyAcks()).toHaveLength(1);
+    } finally { layout.restore(); }
+  });
+
+  it('restores the scroll position after loading older messages before judging what is seen, even if animation frames never run (final review PR #54)', async () => {
+    historyFixture();
+    await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 60, 'latest-1', 60));
+    const log = screen.getByRole('log'), layout = fakeLayout(log, { loaded: true });
+    // Mô phỏng cửa sổ bị thu nhỏ: trình duyệt không chạy requestAnimationFrame.
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    try {
+      layout.scrollTo(0);
+      fireEvent.click(await screen.findByRole('button', { name: 'Xem tin cũ hơn' }));
+      expect(await screen.findByAltText('Hình ảnh được gửi trong hội thoại')).toBeInTheDocument();
+      // Trang cũ (2 tin, 200px) được chèn phía trên; vị trí cuộn giữ nguyên tin đang xem nên ảnh nằm ngoài khung.
+      expect(log.scrollTop).toBe(200);
+      await pause(800);
+      expect(historyAcks()).toHaveLength(0);
+      layout.scrollTo(0);
+      await waitFor(() => expect(historyAcks()).toEqual([[3, 7, 'history-1', 7]]));
+    } finally { frame.mockRestore(); layout.restore(); }
   });
 
   it('keeps older history loaded through pagination and revokes only the blocked image there (review PR #54)', async () => {
