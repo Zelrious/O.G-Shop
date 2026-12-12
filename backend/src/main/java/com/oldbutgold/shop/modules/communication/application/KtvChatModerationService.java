@@ -321,6 +321,10 @@ public class KtvChatModerationService {
                 "Hồ sơ kiểm duyệt #" + reportId + " đã được xử lý trước đó.");
         }
 
+        if (report.flaggedMessageId() != null) {
+            repository.syncImageScanAfterDecision(report.flaggedMessageId(), decision.dismissed(), ktvUserId, now);
+        }
+
         if (!siblingPendingIds.isEmpty()) {
             String targetStatus = decision.dismissed() ? "DISMISSED" : "RESOLVED";
             repository.syncPendingReportsFromDecision(
@@ -434,6 +438,7 @@ public class KtvChatModerationService {
             "chat-moderation-sanction:msg:" + actualConvId + ":" + offenderId + ":" + messageId,
             offenderId, ktvUserId, decision, now
         );
+        repository.syncImageScanAfterDecision(messageId, decision.dismissed(), ktvUserId, now);
         return getDetail(primaryReportId);
     }
 
@@ -526,6 +531,7 @@ public class KtvChatModerationService {
                     try {
                         checkAndSyncExistingIncidentDecision(incidentReports, r.flaggedMessageId(), now);
                         undecidedPendingIds.add(r.reportId());
+                        targetMessageIds.add(r.flaggedMessageId());
                     } catch (AlreadyDecidedSyncException syncedEx) {
                         lastSyncConflict = syncedEx;
                     }
@@ -562,6 +568,9 @@ public class KtvChatModerationService {
         if (resolvedCount == 0) {
             throw new CommunicationException(409, "REPORT_ALREADY_DECIDED",
                 "Các hồ sơ hoặc tin nhắn đã chọn đều đã được xử lý trước đó.");
+        }
+        for (Long mId : targetMessageIds) {
+            repository.syncImageScanAfterDecision(mId, decision.dismissed(), ktvUserId, now);
         }
 
         String batchAnchor = !effectiveReportIds.isEmpty() ? "r" + effectiveReportIds.getFirst()

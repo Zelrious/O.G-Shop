@@ -9,7 +9,12 @@ public final class ChatDtos {
     private ChatDtos(){}
     public record Start(@NotNull @Positive Long productId,Long orderId) {}
     public record Send(@NotNull UUID clientId,@NotBlank @Size(max=2000) String text,Long replyTo) {}
-    public record Read(@Positive long messageId) {}
+    /** {@code readMark}: mốc đọc lấy từ {@link Detail#readMark()} của lần tải người nhận đã xem; thiếu thì chỉ dời cursor. */
+    /** {@code fromMessageId}: id nhỏ nhất của lần tải đó; thiếu thì coi như trang 50 tin mới nhất tại {@code readMark}. */
+    public record Read(@Positive long messageId,Instant readMark,@Positive Long fromMessageId) {
+        public Read(long messageId){this(messageId,null,null);}
+        public Read(long messageId,Instant readMark){this(messageId,readMark,null);}
+    }
     public record Proposal(@NotNull UUID clientId,@NotNull @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
     public enum Decision { ACCEPT,REJECT,COUNTER,WITHDRAW }
     public record Decide(@NotNull UUID commandKey,@NotNull Decision action,@Min(0) long expectedVersion,
@@ -24,10 +29,20 @@ public final class ChatDtos {
     }
     public record Conversations(List<Conversation> items,int page,int size,long total,long unread) {}
     public record Media(String mime,long bytes,Double duration,boolean available) {}
-    public record Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media,String moderationStatus,String violationType) {
-        public Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media){this(id,senderId,type,content,createdAt,replyTo,offerId,media,null,null);}
+    /** {@code scanStatus}: chỉ trả cho người gửi khi ảnh đang chờ agent quét ({@code PENDING}) hoặc bị chặn ({@code BLOCKED}); còn lại null (TASK-0150). */
+    public record Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media,String moderationStatus,String violationType,String scanStatus) {
+        public Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media){this(id,senderId,type,content,createdAt,replyTo,offerId,media,null,null,null);}
+        public Message(long id,long senderId,String type,String content,Instant createdAt,Long replyTo,Long offerId,Media media,String moderationStatus,String violationType){this(id,senderId,type,content,createdAt,replyTo,offerId,media,moderationStatus,violationType,null);}
     }
-    public record Messages(List<Message> items,Long nextBefore) {}
+    /**
+     * @param revokedIds ảnh của đối tác đã bị chặn (KTV/agent) trong hội thoại — client xóa khỏi bộ nhớ đệm kể cả ở trang
+     *                   lịch sử cũ đã tải, giải phóng blob và đóng lightbox (review PR #54). Chỉ có id, không có nội dung.
+     */
+    /** {@code unseenIds}: ảnh giao muộn trong trang này mà người xem chưa xác nhận đã xem (review PR #54). */
+    public record Messages(List<Message> items,Long nextBefore,List<Long> revokedIds,List<Long> unseenIds) {
+        public Messages(List<Message> items,Long nextBefore){this(items,nextBefore,List.of(),List.of());}
+        public Messages(List<Message> items,Long nextBefore,List<Long> revokedIds){this(items,nextBefore,revokedIds,List.of());}
+    }
     public record Offer(long id,long conversationId,long proposerId,Long parentId,BigDecimal price,String status,
                         Instant createdAt,Instant expiresAt,Instant respondedAt,Long respondedBy,long version,
                         long productVersion,Long orderId,BigDecimal buyerFee,BigDecimal sellerFee,List<Decision> allowedActions,boolean canCheckout,
@@ -40,7 +55,13 @@ public final class ChatDtos {
     }
     public record Quota(int images,int videos,long bytes,int maxImages,int maxVideos,long maxBytes,String date) {}
     public record Detail(Conversation conversation,Product product,Messages messages,List<Offer> offers,
-                         long peerReadMessageId,boolean canSend,boolean canOffer,String restrictionReason,Quota quota,Instant serverTime) {}
+                         long peerReadMessageId,boolean canSend,boolean canOffer,String restrictionReason,Quota quota,Instant serverTime,
+                         Instant readMark) {
+        public Detail(Conversation conversation,Product product,Messages messages,List<Offer> offers,long peerReadMessageId,boolean canSend,
+                      boolean canOffer,String restrictionReason,Quota quota,Instant serverTime){
+            this(conversation,product,messages,offers,peerReadMessageId,canSend,canOffer,restrictionReason,quota,serverTime,null);
+        }
+    }
     public enum BlockScope { CHAT, PURCHASE, ALL }
     public record Block(long buyerId,String name,Instant blockedAt,String reason,String blockScope) {
         public Block(long buyerId,String name,Instant blockedAt,String reason){this(buyerId,name,blockedAt,reason,"ALL");}
