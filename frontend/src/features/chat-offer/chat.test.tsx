@@ -274,7 +274,7 @@ describe('Negotiation and private chat', () => {
 
   it('acknowledges a history unseen image when older history is loaded before latest page read completes (review PR #54)', async () => {
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-    let layout: ReturnType<typeof fakeLayout> | null = null;
+    let layout: ReturnType<typeof fakeLayout> | undefined;
     try {
       historyFixture();
       const log = await screen.findByRole('log');
