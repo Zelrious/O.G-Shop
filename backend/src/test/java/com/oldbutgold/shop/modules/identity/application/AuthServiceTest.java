@@ -71,8 +71,14 @@ class AuthServiceTest {
                 "Buyer", null, now);
         when(users.findByEmail("buyer@ogshop.vn")).thenReturn(Optional.of(user));
         assertThatThrownBy(() -> service.authenticatePassword("buyer@ogshop.vn", "WrongPassword"))
-                .isInstanceOf(BadCredentialsException.class);
+                .isInstanceOf(InvalidLoginCredentialsException.class);
         verifyNoInteractions(tokenService);
+    }
+
+    @Test void loginRejectsUnknownEmailWithSameGenericFailure() {
+        when(users.findByEmail("ghost@ogshop.vn")).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> service.authenticatePassword("ghost@ogshop.vn", "AnyPassword123@"))
+                .isInstanceOf(InvalidLoginCredentialsException.class);
     }
 
     @Test void legacySixCharacterPasswordCanStillLogin() {

@@ -30,7 +30,7 @@ public final class ProfileDtos {
             @Size(max = 120, message = "Họ và tên tối đa 120 ký tự")
             String fullName,
 
-            @Pattern(regexp = "^(0|\\+84)[3|5|7|8|9][0-9]{8}$|^$", message = "Số điện thoại không hợp lệ")
+            @Pattern(regexp = "^(0|\\+84)[35789][0-9]{8}$|^$", message = "Số điện thoại không hợp lệ")
             String phoneNumber,
 
             @Size(max = 500, message = "Đường dẫn ảnh đại diện tối đa 500 ký tự")
@@ -133,7 +133,7 @@ public final class ProfileDtos {
             String recipientName,
 
             @NotBlank(message = "Số điện thoại không được để trống")
-            @Pattern(regexp = "^(0|\\+84)[3|5|7|8|9][0-9]{8}$", message = "Số điện thoại người nhận không hợp lệ")
+            @Pattern(regexp = "^(0|\\+84)[35789][0-9]{8}$", message = "Số điện thoại người nhận không hợp lệ")
             String phoneNumber,
 
             @NotBlank(message = "Tỉnh/Thành phố không được để trống")
@@ -167,7 +167,7 @@ public final class ProfileDtos {
             String recipientName,
 
             @NotBlank(message = "Số điện thoại không được để trống")
-            @Pattern(regexp = "^(0|\\+84)[3|5|7|8|9][0-9]{8}$", message = "Số điện thoại người nhận không hợp lệ")
+            @Pattern(regexp = "^(0|\\+84)[35789][0-9]{8}$", message = "Số điện thoại người nhận không hợp lệ")
             String phoneNumber,
 
             @NotBlank(message = "Tỉnh/Thành phố không được để trống")

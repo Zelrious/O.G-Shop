@@ -171,7 +171,8 @@ public class CatalogService {
             }
 
             if (query != null && !query.isBlank()) {
-                predicates.add(cb.like(cb.lower(root.get("title")), "%" + query.trim().toLowerCase() + "%"));
+                predicates.add(cb.like(cb.lower(root.get("title")),
+                        "%" + com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query.trim().toLowerCase()) + "%", '\\'));
             }
             if (filterCategoryIds != null && !filterCategoryIds.isEmpty()) {
                 predicates.add(cb.or(

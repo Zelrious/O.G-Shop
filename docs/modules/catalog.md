@@ -1,5 +1,9 @@
 # Catalog Module
 
+## TASK-0154 — Tìm kiếm escape ký tự đại diện (2026-12-14)
+
+- `CatalogService.searchProducts` escape `%`, `_`, `\` trong `query` bằng helper dùng chung `shared/persistence/SqlLikePatterns.escape` (ký tự thoát `\`), nên `query=%` không còn trả mọi tin.
+
 ## Một định nghĩa "tin mở bán công khai" — TASK-0152 / 2026-12-09
 
 - `ProductEntity.isPubliclyListed()` = `ACTIVE` + chưa xóa + có `public_revision_id`. Tìm kiếm, chi tiết, gợi ý (heuristic + ngữ nghĩa), mua ngay (`DefaultCatalogCommerceFacade.getActiveProduct` và `getProductForCheckoutLock`) và hồ sơ người bán công khai đều dùng điều kiện này, khớp với giỏ hàng/thanh toán nhóm vốn đã đòi phiên bản công khai.

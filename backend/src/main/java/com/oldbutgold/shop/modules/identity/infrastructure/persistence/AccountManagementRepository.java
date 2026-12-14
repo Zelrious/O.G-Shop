@@ -33,11 +33,13 @@ public class AccountManagementRepository {
         """,Boolean.class,id)); }
     public void lockCommand(String key) { jdbc.queryForObject("SELECT pg_advisory_xact_lock(hashtextextended(?,28))",Object.class,"account-command:"+key); }
     public List<State> search(String query,String status,String role,int page,int size) {
+        String like=com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query);
         return jdbc.query(SELECT+CUSTOMER+filters()+" ORDER BY u.user_id DESC LIMIT ? OFFSET ?",this::map,
-            query,query,query,status,status,role,role,size,(long)page*size);
+            like,like,like,status,status,role,role,size,(long)page*size);
     }
     public long count(String query,String status,String role) {
-        return jdbc.queryForObject("SELECT count(*) FROM public.users u WHERE "+CUSTOMER+filters(),Long.class,query,query,query,status,status,role,role);
+        String like=com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query);
+        return jdbc.queryForObject("SELECT count(*) FROM public.users u WHERE "+CUSTOMER+filters(),Long.class,like,like,like,status,status,role,role);
     }
     private String filters() { return """
         AND (u.full_name ILIKE '%'||?||'%' OR u.email ILIKE '%'||?||'%' OR coalesce(u.phone_number,'') ILIKE '%'||?||'%')

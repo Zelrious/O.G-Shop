@@ -164,7 +164,7 @@ public class ChatModerationRepository {
     private void appendFilters(StringBuilder sql, List<Object> params, String query, String status,
                                String severity, String type, Boolean hasPenalty, Integer minViolationScore) {
         if (query != null && !query.isBlank()) {
-            String wildcard = "%" + query.trim() + "%";
+            String wildcard = "%" + com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query.trim()) + "%";
             sql.append(" AND (u.full_name ILIKE ? OR u.email ILIKE ? OR r.flagged_content ILIKE ?)");
             params.add(wildcard);
             params.add(wildcard);

@@ -33,6 +33,8 @@ public class AdminDashboardService {
         }
     }
 
+    static final java.time.Duration CUTOFF_CLOCK_SKEW = java.time.Duration.ofMinutes(5);
+
     private record ReportWindow(
             String timezone,
             ZoneId zoneId,
@@ -76,7 +78,12 @@ public class AdminDashboardService {
 
         Instant fromInstant = effectiveFrom.atStartOfDay(zoneId).toInstant();
         Instant toExclusiveInstant = effectiveTo.plusDays(1).atStartOfDay(zoneId).toInstant();
-        Instant effectiveCutoff = requestedCutoffAt != null ? requestedCutoffAt : clock.instant();
+        Instant now = clock.instant();
+        // Dung sai nhỏ cho lệch đồng hồ giữa máy chủ ứng dụng và CSDL; xa hơn thì báo cáo không còn tái lập được.
+        if (requestedCutoffAt != null && requestedCutoffAt.isAfter(now.plus(CUTOFF_CLOCK_SKEW))) {
+            throw new IllegalArgumentException("Thời điểm tổng hợp (cutoffAt) không được ở tương lai.");
+        }
+        Instant effectiveCutoff = requestedCutoffAt != null ? requestedCutoffAt : now;
         return new ReportWindow(
                 effectiveTz, zoneId, effectiveFrom, effectiveTo,
                 fromInstant, toExclusiveInstant, effectiveCutoff, effectiveGranularity

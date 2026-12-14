@@ -278,7 +278,15 @@ class EmailRegistrationPostgresTest {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"legacy@example.invalid\",\"password\":\"short6\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.user.sellerApprovalRequired").value(false));
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.reward_ledger WHERE user_id=?",Long.class,legacyId)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history'",Integer.class)).isEqualTo(48);
+        // TASK-0154: DB nâng cấp từ V24 phải có đúng tập bảng như DB migrate sạch (thay cho số đếm cứng 48).
+        String tables="SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history' ORDER BY table_name";
+        String clean="ogshop_registration_clean_"+UUID.randomUUID().toString().replace("-","");
+        root.execute("CREATE DATABASE "+clean);
+        try {
+            Flyway.configure().dataSource(source(clean)).defaultSchema("public").schemas("public")
+                    .callbacks(new LegacyModerationHistoryCallback()).load().migrate();
+            assertThat(jdbc.queryForList(tables,String.class)).isEqualTo(new JdbcTemplate(source(clean)).queryForList(tables,String.class));
+        } finally { root.execute("DROP DATABASE "+clean+" WITH (FORCE)"); }
     }
     @Test void maliciousOriginOrInvalidSellerCannotSendEmail() throws Exception {
         http.perform(post("/api/v1/auth/register").header("Origin","https://untrusted.example.invalid")

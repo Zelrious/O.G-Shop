@@ -145,7 +145,9 @@ public class AdminDashboardController {
     private ResponseEntity<byte[]> createCsvResponse(String filename, byte[] content) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.parseMediaType("text/csv; charset=UTF-8"));
-        headers.setContentDispositionFormData("attachment", filename);
+        headers.setContentDisposition(org.springframework.http.ContentDisposition.attachment()
+                .filename(filename, java.nio.charset.StandardCharsets.UTF_8)
+                .build());
         return ResponseEntity.ok()
                 .headers(headers)
                 .body(content);

@@ -1,5 +1,11 @@
 # Identity Module
 
+## TASK-0154 — Thông báo đăng nhập sai và định dạng SĐT (2026-12-14)
+
+- Đăng nhập sai email/mật khẩu ném `InvalidLoginCredentialsException` (con của `BadCredentialsException`) → 401 `AUTHENTICATION_FAILED` "Email hoặc mật khẩu không đúng." (BR-UC03-01). Lỗi phiên (`restoreSession`, `currentUser`) vẫn "Phiên đăng nhập không hợp lệ.".
+- Regex SĐT trong `ProfileDtos` là `^(0|\+84)[35789][0-9]{8}$` (trước dùng `[3|5|7|8|9]` nên nhận cả `|`). `GET /api/v1/profile/phone/check-availability` trả `INVALID_FORMAT` cho số sai định dạng trước khi tra trùng.
+- Tìm tài khoản của KTV (`AccountManagementRepository`) và chọn người nhận voucher (`DefaultVoucherIdentityFacade`) escape từ khóa bằng `SqlLikePatterns.escape`. `AdminKtvRepository` đã escape sẵn từ trước.
+
 ## Đổi mật khẩu và số điện thoại — TASK-0152 / 2026-12-08
 
 - `PUT /profile/password` với mật khẩu hiện tại sai trả **400** `INVALID_INPUT` "Mật khẩu hiện tại không chính xác." (trước: 401 `AUTHENTICATION_FAILED`, làm frontend coi là hết phiên và đăng xuất). 401 chỉ dành cho phiên không hợp lệ.

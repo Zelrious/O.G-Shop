@@ -1,5 +1,14 @@
 # Project Backlog
 
+## TASK-0154 — Sửa lỗi TB/Thấp từ tổng kiểm thử (nhóm A) / đã commit
+
+- [x] #1, #2, #5, #6, #13, #14, #15, chặn KTV/Admin gọi API người bán.
+- [ ] Chốt nhóm B: #8 tin hết hàng (đặc tả vs `CATALOG_API.md`), #9 số lượng tin, #12 đề nghị giá vượt giá niêm yết.
+- [x] Escape LIKE ở các ô tìm kiếm KTV/Admin/chat/escrow còn lại (`SqlLikePatterns`).
+- [x] Sửa fixture `ChatOfferPostgresTest`, `VouchersPostgresTest`; chạy lại 11 bộ tạo tin/mua hàng khác (đạt).
+- [x] Cập nhật ca theo thời migration lỗi thời (DatabaseExpansion, AuthFlows, EmailRegistration) sang bất biến so với DB migrate sạch.
+- [ ] Thử TASK-0154 trên app thật.
+
 ## TASK-0152 — Sửa lỗi mức Cao từ tổng kiểm thử / đã commit
 
 - [x] #3 Đổi mật khẩu sai mật khẩu hiện tại → 400.

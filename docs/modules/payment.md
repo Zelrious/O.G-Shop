@@ -1,5 +1,9 @@
 # Payment Module
 
+## Tìm kiếm escrow KTV escape ký tự đại diện — TASK-0154 / 2026-12-14
+
+- `KtvEscrowRepository.findAllEscrowOrders` escape từ khóa bằng `SqlLikePatterns.escape` trước khi ghép `%…%`.
+
 ## Phiếu thanh toán đủ dòng giảm giá và tên cửa hàng — TASK-0137 / 2026-12-05
 
 - `PaymentDtos.PaymentInfoResponse` thêm (chỉ thêm, tương thích ngược) `shippingDiscount`, `pointsDiscount` (= `points_discount_amount + points_shipping_discount_amount`), `sellerName`.

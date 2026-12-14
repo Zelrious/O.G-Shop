@@ -97,6 +97,10 @@ public class SecurityConfig {
                         .requestMatchers("/api/v1/ktv/**").hasRole("KTV")
                         .requestMatchers("/api/v1/commerce/vouchers/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/commerce/cart", "/api/v1/commerce/cart/**").hasAnyRole("BUYER","SELLER")
+                        // Màn người bán chỉ dành cho khách hàng; không đòi riêng SELLER vì role nằm trong JWT
+                        // (sống 2 giờ) nên người bán vừa được duyệt sẽ bị chặn tới khi token làm mới.
+                        // Dữ liệu vẫn lọc theo sellerId ở OrderManagementService.
+                        .requestMatchers("/api/v1/commerce/seller/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/account/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/chat/**").hasAnyRole("BUYER","SELLER")
                         .requestMatchers("/api/v1/profile/security/2fa", "/api/v1/profile/security/2fa/**").hasAnyRole("BUYER", "SELLER")

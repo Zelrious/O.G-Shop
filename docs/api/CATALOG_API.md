@@ -75,7 +75,7 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `query` | string | Không | null | Từ khóa tìm kiếm trong tiêu đề sản phẩm (không phân biệt hoa thường). |
+| `query` | string | Không | null | Từ khóa tìm kiếm trong tiêu đề sản phẩm (không phân biệt hoa thường). `%`, `_`, `\` được tìm đúng nghĩa đen (TASK-0154). |
 | `categoryId` | number | Không | null | Lọc theo bất kỳ danh mục đã gắn cho sản phẩm. |
 | `condition` | string | Không | null | Lọc theo tình trạng sản phẩm (`LIKE_NEW`, `GOOD`, `FAIR`, `POOR`, `FOR_PARTS`). |
 | `minPrice` | number | Không | null | Giá niêm yết tối thiểu (VND). Phải `<= maxPrice`. |

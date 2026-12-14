@@ -172,11 +172,18 @@ public class ProfileService {
             String message
     ) {}
 
+    // Cùng định dạng với ProfileDtos (đầu số di động VN 03/05/07/08/09, có thể +84).
+    private static final java.util.regex.Pattern VN_PHONE_PATTERN =
+            java.util.regex.Pattern.compile("^(0|\\+84)[35789][0-9]{8}$");
+
     public PhoneAvailabilityResult checkPhoneAvailability(long userId, String phoneNumber) {
         if (phoneNumber == null || phoneNumber.isBlank()) {
             return new PhoneAvailabilityResult(false, "INVALID_FORMAT", "Số điện thoại không được để trống.");
         }
         String trimmed = phoneNumber.trim();
+        if (!VN_PHONE_PATTERN.matcher(trimmed).matches()) {
+            return new PhoneAvailabilityResult(false, "INVALID_FORMAT", "Số điện thoại không hợp lệ.");
+        }
         UserEntity user = getUserOrThrow(userId);
         String currentPhone = user.getPhoneNumber() != null ? user.getPhoneNumber().trim() : "";
         if (trimmed.equals(currentPhone)) {

@@ -1,5 +1,9 @@
 # Communication Module
 
+## Tìm kiếm escape ký tự đại diện — TASK-0154 / 2026-12-14
+
+- `ChatRepository.list/count` (tìm hội thoại theo tên tin), `searchBuyers` (người bán tìm người mua để chặn) và `ChatModerationRepository` (KTV lọc hồ sơ vi phạm) escape từ khóa bằng `SqlLikePatterns.escape`; `%`/`_` không còn khớp mọi dòng. PostgreSQL dùng `\` làm ký tự thoát mặc định của LIKE/ILIKE nên SQL không đổi.
+
 ## Kiểm duyệt ảnh chat bằng agent — TASK-0150 / 2026-12-07
 
 - Mặc định tắt (`CHAT_MEDIA_SCAN_ENABLED=false`). Bật mà chưa có bean `ChatMediaInspector` (nhà cung cấp) thì ứng dụng dừng khởi động. Giai đoạn 1 chỉ ảnh; video, chú thích vẫn như cũ.

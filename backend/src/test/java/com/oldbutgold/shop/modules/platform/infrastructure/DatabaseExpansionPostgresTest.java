@@ -9,6 +9,7 @@ import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.support.TransactionTemplate;
 import java.math.BigDecimal;
+import java.util.Comparator;
 import java.util.UUID;
 import java.util.concurrent.*;
 import java.util.function.Supplier;
@@ -156,7 +157,14 @@ class DatabaseExpansionPostgresTest {
         var start=new CountDownLatch(1);
         try(var pool=Executors.newFixedThreadPool(2)){Callable<Boolean> task=()->{start.await();try{action.run();return true;}catch(DataAccessException e){return false;}};var a=pool.submit(task);var b=pool.submit(task);start.countDown();return(a.get(20,TimeUnit.SECONDS)?1:0)+(b.get(20,TimeUnit.SECONDS)?1:0);}
     }
-    @Test void cleanMigrationsValidate() {flyway(ds,null).validate();assertThat(id("SELECT max(version::int) FROM public.flyway_schema_history WHERE success")).isEqualTo(36);assertThat(id("SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename<>'flyway_schema_history'")).isEqualTo(48);}
+    // TASK-0154: không đếm cứng phiên bản/số bảng (lỗi thời mỗi khi thêm migration); DB sạch phải tới migration mới nhất.
+    @Test void cleanMigrationsValidate() {
+        var flyway=flyway(ds,null);flyway.validate();
+        assertThat(flyway.info().pending()).isEmpty();
+        var latest=java.util.Arrays.stream(flyway.info().all()).map(m->m.getVersion()).max(Comparator.naturalOrder()).orElseThrow();
+        assertThat(flyway.info().current().getVersion()).isEqualTo(latest);
+        assertThat(id("SELECT count(*) FROM public.flyway_schema_history WHERE NOT success")).isZero();
+    }
     @Test void accountDeadlineCompensationRequiresCanonicalOrderAndConfirmedExactOutage() {
         Checkout checkout=checkout(listing(2,50000),1);paid(checkout);deliver(checkout);
         long target=returnCase(checkout);
@@ -281,7 +289,15 @@ class DatabaseExpansionPostgresTest {
     }
     @Test void rewardLedgerSerializesDeductions()throws Exception {
         long p=id("INSERT INTO reward_policies(policy_code,point_value,policy_snapshot,created_by) VALUES(?,1,'{}',?) RETURNING policy_id",key(),admin);j.update("INSERT INTO reward_accounts(user_id) VALUES(?)",buyer);j.update("INSERT INTO reward_ledger(entry_id,user_id,policy_id,entry_type,points_delta,actor_id,reason,command_key) VALUES(?,?,?,'CORRECTION',10,?,'Test seed',?)",uuid(),buyer,p,admin,key());
-        assertThat(race(()->j.update("INSERT INTO reward_ledger(entry_id,user_id,policy_id,entry_type,points_delta,actor_id,reason,command_key) VALUES(?,?,?,'CORRECTION',-7,?,'Test deduction',?)",uuid(),buyer,p,admin,key()))).isEqualTo(1);assertThat(id("SELECT balance FROM reward_accounts WHERE user_id=?",buyer)).isEqualTo(3);rejected(()->j.update("UPDATE reward_accounts SET balance=100 WHERE user_id=?",buyer));rejected(()->j.update("DELETE FROM reward_ledger WHERE user_id=?",buyer));
+        assertThat(race(()->j.update("INSERT INTO reward_ledger(entry_id,user_id,policy_id,entry_type,points_delta,actor_id,reason,command_key) VALUES(?,?,?,'CORRECTION',-7,?,'Test deduction',?)",uuid(),buyer,p,admin,key()))).isEqualTo(1);assertThat(id("SELECT balance FROM reward_accounts WHERE user_id=?",buyer)).isEqualTo(3);
+        rejected(()->j.update("UPDATE reward_accounts SET balance=100 WHERE user_id=?",buyer));
+        // Sổ xu chỉ ghi thêm: bảng gốc chặn xóa/sửa; xóa qua view og_compat là thao tác rỗng (0 dòng), sổ không đổi.
+        long ledgerRows=id("SELECT count(*) FROM public.reward_ledger WHERE user_id=?",buyer);
+        assertThat(j.update("DELETE FROM reward_ledger WHERE user_id=?",buyer)).isZero();
+        rejected(()->j.update("DELETE FROM public.reward_ledger WHERE user_id=?",buyer));
+        rejected(()->j.update("UPDATE public.reward_ledger SET points_delta=999 WHERE user_id=?",buyer));
+        assertThat(id("SELECT count(*) FROM public.reward_ledger WHERE user_id=?",buyer)).isEqualTo(ledgerRows);
+        assertThat(id("SELECT balance FROM reward_accounts WHERE user_id=?",buyer)).isEqualTo(3);
     }
     @Test void restrictionsKeepLoginForOpenObligations() {
         checkout(listing(2,50000),1);rejected(()->j.update("INSERT INTO account_restrictions(restriction_id,user_id,scope,imposed_by,reason,source_key) VALUES(?,?,'LOGIN',?,'Test',?)",uuid(),buyer,ktv,key()));j.update("INSERT INTO account_restrictions(restriction_id,user_id,scope,imposed_by,reason,source_key) VALUES(?,?,'NEW_TRANSACTIONS',?,'Test',?)",uuid(),buyer,ktv,key());rejected(()->checkout(listing(2,50000),1));
@@ -374,8 +390,15 @@ class DatabaseExpansionPostgresTest {
                 // Compare every original source field preserved from V21.
                 String row = switch (table) {
                     case "users" -> "(to_jsonb(t)-'credential_version')";
+                    // V46 thêm request_id (liên kết yêu cầu bổ sung bằng chứng).
+                    case "case_evidence" -> "(to_jsonb(t)-'request_id')";
                     case "addresses" -> "(to_jsonb(t)-'ghn_province_id'-'ghn_district_id'-'ghn_ward_code')";
-                    case "orders" -> "(to_jsonb(t)-'shipping_ghn_province_id'-'shipping_ghn_district_id'-'shipping_ghn_ward_code')";
+                    // V58 thêm points_shipping_discount_amount (xu trừ phí vận chuyển).
+                    case "orders" -> "(to_jsonb(t)-'shipping_ghn_province_id'-'shipping_ghn_district_id'-'shipping_ghn_ward_code'-'points_shipping_discount_amount')";
+                    // V51 reward_policy_id, V48 expires_at, V60 allow_public_avatar.
+                    case "checkout_groups" -> "(to_jsonb(t)-'reward_policy_id')";
+                    case "reward_ledger" -> "(to_jsonb(t)-'expires_at')";
+                    case "seller_profiles" -> "(to_jsonb(t)-'allow_public_avatar')";
                     case "shipments" -> "(to_jsonb(t)-'client_order_code'-'shipping_fee'-'expected_delivery_at'-'raw_ghn_status'-'created_at'-'claim_token'-'claim_expires_at'-'incident_notes'-'admin_review_required'-'next_reconciliation_at'-'reconciliation_attempts')";
                     default -> "to_jsonb(t)";
                 };
@@ -384,7 +407,9 @@ class DatabaseExpansionPostgresTest {
             assertThat(id("SELECT count(*) FROM public.users WHERE credential_version<>0")).isZero();
             assertThat(j.queryForObject("SELECT u.google_subject=e.provider_subject FROM public.users u JOIN og_compat.external_identities e ON e.user_id=u.user_id AND e.provider='GOOGLE' WHERE u.user_id=?",Boolean.class,buyer)).isTrue();
             assertThat(j.queryForList("SELECT version,checksum FROM public.flyway_schema_history WHERE version::int<=21 ORDER BY installed_rank")).isEqualTo(checksums);
-            assertThat(id("SELECT count(*) FROM pg_tables WHERE schemaname='public' AND tablename<>'flyway_schema_history'")).isEqualTo(48);
+            // TASK-0154: DB nâng cấp từ V21 phải có đúng tập bảng như DB migrate sạch (thay cho số đếm cứng 48).
+            String tablesSql="SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename<>'flyway_schema_history' ORDER BY tablename";
+            assertThat(j.queryForList(tablesSql,String.class)).isEqualTo(new JdbcTemplate(previousData).queryForList(tablesSql,String.class));
             assertThat(id("SELECT count(*) FROM pg_namespace WHERE nspname='_og70_v21'")).isZero();
             assertThat(id("SELECT reward_balance FROM public.users WHERE user_id=?",buyer)).isEqualTo(10);
             assertThat(j.queryForObject("SELECT email_2fa_enabled FROM public.users WHERE user_id=?",Boolean.class,buyer)).isTrue();
