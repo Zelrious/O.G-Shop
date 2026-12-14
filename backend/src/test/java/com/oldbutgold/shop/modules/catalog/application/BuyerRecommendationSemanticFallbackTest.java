@@ -243,6 +243,7 @@ class BuyerRecommendationSemanticFallbackTest {
         );
         setField(entity, "id", id);
         setField(entity, "status", ProductEntity.STATUS_ACTIVE);
+        entity.setPublicRevisionId(id);
         return entity;
     }
 

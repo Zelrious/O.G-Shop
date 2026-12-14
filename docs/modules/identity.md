@@ -1,5 +1,10 @@
 # Identity Module
 
+## Đổi mật khẩu và số điện thoại — TASK-0152 / 2026-12-08
+
+- `PUT /profile/password` với mật khẩu hiện tại sai trả **400** `INVALID_INPUT` "Mật khẩu hiện tại không chính xác." (trước: 401 `AUTHENTICATION_FAILED`, làm frontend coi là hết phiên và đăng xuất). 401 chỉ dành cho phiên không hợp lệ.
+- `ProfileService.updateProfile`: mọi số mới khác số đang lưu đều cần quick face auth (đã eKYC) hoặc OTP email, kể cả khi tài khoản đang để trống số (BR-UC05-02). Xóa số vẫn không cần xác thực. Trước đây có thể xóa số rồi đặt số mới mà không cần OTP. [Task](../progress/active/TASK-0152-qa-high-priority-fixes.md)
+
 ## Gói 1 Đợt 1B: API Quản Lý Tài Khoản KTV (`UC66`) — TASK-0130 / 2026-12-02
 
 - `AdminKtvAccountController` / `AdminKtvAccountService` / `AdminKtvRepository` / `AdminKtvDtos`: cung cấp bộ endpoint chỉ dành cho `ADMIN` (`/api/v1/admin/ktv-accounts/**`: `GET`, `POST`, `PUT /{userId}`, `POST /{userId}/status`, `POST /{userId}/reset-password`), đồng thời khai báo khóa `.hasRole("ADMIN")` tại `SecurityConfig`.

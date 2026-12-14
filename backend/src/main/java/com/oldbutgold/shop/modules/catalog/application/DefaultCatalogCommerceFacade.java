@@ -36,6 +36,7 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
     @Transactional(readOnly = true)
     public Optional<CommerceProductSummary> getActiveProduct(long productId) {
         return productRepository.findByIdAndStatusAndDeletedAtIsNull(productId, ProductEntity.STATUS_ACTIVE)
+                .filter(ProductEntity::isPubliclyListed)
                 .map(product -> {
                     String thumb = findThumbnail(productId);
                     return new CommerceProductSummary(
@@ -60,6 +61,9 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
             throw new ProductStateConflictException(
                     "Sản phẩm đang ở trạng thái '" + product.getStatus() + "' và không thể đặt mua."
             );
+        }
+        if (!product.isPubliclyListed()) {
+            throw new ProductStateConflictException("Tin này chưa được mở bán công khai nên chưa thể đặt mua.");
         }
 
         String thumb = findThumbnail(productId);

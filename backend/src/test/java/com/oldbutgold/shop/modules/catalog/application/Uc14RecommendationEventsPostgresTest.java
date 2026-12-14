@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserEntity;
@@ -135,6 +136,7 @@ class Uc14RecommendationEventsPostgresTest {
                     Timestamp.from(now), Timestamp.from(now));
             jdbc.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                     productId, categoryId);
+            PublicRevisionTestFixture.publish(jdbc, productId);
             createdProducts.add(productId);
             return productId;
         });

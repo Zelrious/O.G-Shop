@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.communication.application.NegotiatedCheckoutFacade;
@@ -161,6 +162,9 @@ class Uc14BuyerRecommendationsPostgresTest {
                         "INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                         productId, cid
                 );
+            }
+            if ("ACTIVE".equals(status)) {
+                PublicRevisionTestFixture.publish(jdbc, productId);
             }
             return productId;
         });
@@ -442,6 +446,10 @@ class Uc14BuyerRecommendationsPostgresTest {
                 SELECT product_id, category_id FROM og_compat.products
                 WHERE seller_id = ? AND title LIKE 'Target Weak %' ON CONFLICT DO NOTHING
                 """, seller);
+        for (Long weakId : jdbc.queryForList(
+                "SELECT product_id FROM og_compat.products WHERE seller_id = ? AND title LIKE 'Target Weak %'", Long.class, seller)) {
+            PublicRevisionTestFixture.publish(jdbc, weakId);
+        }
         });
         for (int i = 0; i < 14; i++) {
             createProduct(noiseSeller, List.of(catNoise), "Noise " + floodKw + " " + i, "Desc", "ACTIVE", now.minusSeconds(60 + i), false);

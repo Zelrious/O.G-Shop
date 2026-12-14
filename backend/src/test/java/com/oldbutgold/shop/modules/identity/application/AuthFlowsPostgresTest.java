@@ -122,7 +122,7 @@ class AuthFlowsPostgresTest {
     @Test void passwordChangeRevokesOldBearerAndCookieOnlyOnSuccess() {
         String first=flows.login(email,"Password123@",requester).session().accessToken();
         String second=flows.login(email,"Password123@",requester).session().accessToken();
-        assertThatThrownBy(()->profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("wrong","NewPassword123@"))).isInstanceOf(org.springframework.security.authentication.BadCredentialsException.class);
+        assertThatThrownBy(()->profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("wrong","NewPassword123@"))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Mật khẩu hiện tại không chính xác");
         assertThatThrownBy(()->profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("Password123@","Password123@"))).isInstanceOf(IllegalArgumentException.class);
         assertThat(decoder.decode(first)).isNotNull();
         profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("Password123@","NewPassword123@"));

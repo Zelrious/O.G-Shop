@@ -63,6 +63,7 @@ class CatalogServiceTest {
         );
         setField(product, "id", 500L);
         setField(product, "status", ProductEntity.STATUS_ACTIVE);
+        product.setPublicRevisionId(900L);
     }
 
     @Test
@@ -126,6 +127,18 @@ class CatalogServiceTest {
         assertThat(item.seller().displayName()).isEqualTo("Người bán A");
         assertThat(item.seller().trustLabel()).isEqualTo("Người bán MVP");
         assertThat(item.category().slug()).isEqualTo("electronics");
+    }
+
+    @Test
+    void getProductDetail_hidesActiveListingWithoutPublicRevision() {
+        // Tin LEGACY chưa qua duyệt mới: giỏ hàng không nhận thì trang chi tiết cũng không được bán.
+        product.setPublicRevisionId(null);
+        when(productRepository.findByIdAndStatusAndDeletedAtIsNull(500L, "ACTIVE"))
+                .thenReturn(Optional.of(product));
+
+        assertThatThrownBy(() -> catalogService.getProductDetail(500L))
+                .isInstanceOf(ProductNotFoundException.class);
+        assertThat(product.isPubliclyListed()).isFalse();
     }
 
     @Test

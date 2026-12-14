@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.commerce.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.catalog.application.CatalogCommerceFacade;
@@ -481,11 +482,12 @@ class Uc36CartUnavailableNotificationsPostgresTest {
                 RETURNING product_id
                 """, Long.class, seller, catId, title + " " + UUID.randomUUID().toString().substring(0, 6));
             jdbc.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES(?, ?)", pid, catId);
+            PublicRevisionTestFixture.publish(jdbc, pid);
             return pid;
         });
     }
 
-    /** Seeds a cart row directly: this fixture has no published revision, which the add-to-cart flow requires. */
+    /** Seeds a cart row directly, bypassing the add-to-cart flow (its checks are not under test here). */
     private void putInCart(long userId, long productId) {
         Long cartId = jdbc.queryForObject("""
             INSERT INTO og_compat.carts(user_id) VALUES (?) RETURNING cart_id

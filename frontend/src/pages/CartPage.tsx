@@ -8,8 +8,8 @@ const CONDITION_MAP: Record<string, string> = {
   LIKE_NEW: 'Như mới',
   GOOD: 'Khá tốt',
   FAIR: 'Chấp nhận được',
-  POOR: 'Cũ',
-  VINTAGE: 'Đồ cổ',
+  POOR: 'Có hao mòn',
+  FOR_PARTS: 'Lấy linh kiện',
 };
 
 export const CART_CHECKOUT_SELECTION_KEY = 'og_cart_checkout_selection';

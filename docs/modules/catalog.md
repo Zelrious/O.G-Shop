@@ -1,5 +1,13 @@
 # Catalog Module
 
+## Một định nghĩa "tin mở bán công khai" — TASK-0152 / 2026-12-09
+
+- `ProductEntity.isPubliclyListed()` = `ACTIVE` + chưa xóa + có `public_revision_id`. Tìm kiếm, chi tiết, gợi ý (heuristic + ngữ nghĩa), mua ngay (`DefaultCatalogCommerceFacade.getActiveProduct` và `getProductForCheckoutLock`) và hồ sơ người bán công khai đều dùng điều kiện này, khớp với giỏ hàng/thanh toán nhóm vốn đã đòi phiên bản công khai.
+- Lý do: tin LEGACY chưa qua duyệt mới (chỉ có phiên bản `LEGACY_MIGRATION`; V16 ghi rõ không là bằng chứng nội dung khi thanh toán) trước đây hiện ở tìm kiếm và mua ngay được nhưng thêm vào giỏ bị từ chối.
+- Hợp đồng đổi: mua ngay tin ACTIVE chưa có phiên bản công khai nay bị từ chối (409 `ProductStateConflictException`, không tạo đơn). Tin LEGACY vẫn mua ngay được nếu đã có phiên bản công khai.
+- Test Postgres tạo tin bằng SQL phải gọi `shared.testsupport.PublicRevisionTestFixture.publish(jdbc, productId)` để có phiên bản công khai hợp lệ (đủ chuỗi nộp duyệt → KTV duyệt → đánh giá phí → thu phí nếu có).
+- Dữ liệu dev: 14 tin seed `[TEST P01…]` không còn công khai cho tới khi được gửi duyệt lại. Báo cáo admin UC80 không đổi. [Task](../progress/active/TASK-0152-qa-high-priority-fixes.md)
+
 ## Đo lượt hiển thị và lượt bấm của gợi ý — TASK-0146 / 2026-12-06
 
 - Bảng `public.recommendation_events` lưu mỗi món theo `request_id`, nơi hiển thị, nguồn, vị trí và người xem. V74 phân biệt danh sách API đã gửi (`SERVED`) với lượt hiển thị đã được giao diện xác nhận (`IMPRESSION`). Khóa duy nhất `(request_id, product_id, event_type)` ngăn ghi trùng lượt bấm.

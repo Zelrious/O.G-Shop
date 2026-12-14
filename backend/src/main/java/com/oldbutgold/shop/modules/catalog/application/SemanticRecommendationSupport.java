@@ -198,7 +198,7 @@ public class SemanticRecommendationSupport {
     ) {
         String vectorLiteral = toVectorLiteral(queryVector);
         StringBuilder where = new StringBuilder(
-                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.seller_id <> ? AND e.model_name = ?");
+                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.seller_id <> ? AND e.model_name = ?");
         List<Object> args = new ArrayList<>();
         args.add(vectorLiteral);
         args.add(viewerId);

@@ -377,6 +377,15 @@ public class ProductEntity {
     public boolean isRequiresBuyerEkyc() { return requiresBuyerEkyc; }
     public Instant getDeletedAt() { return deletedAt; }
     public Long getPublicRevisionId() { return publicRevisionId; }
+
+    /**
+     * Tin được công khai và bán khi đang ACTIVE, chưa xóa và đã có phiên bản công khai do KTV duyệt
+     * (V16: phiên bản LEGACY_MIGRATION không là bằng chứng nội dung khi thanh toán).
+     * Tìm kiếm, chi tiết, gợi ý, mua ngay và giỏ hàng phải dùng cùng định nghĩa này.
+     */
+    public boolean isPubliclyListed() {
+        return STATUS_ACTIVE.equals(status) && deletedAt == null && publicRevisionId != null;
+    }
     public void setPublicRevisionId(Long publicRevisionId) { this.publicRevisionId = publicRevisionId; }
     public String getWorkflowModel() { return workflowModel; }
     public void setWorkflowModel(String workflowModel) { this.workflowModel = workflowModel; }

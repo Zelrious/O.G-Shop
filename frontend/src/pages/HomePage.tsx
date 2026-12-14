@@ -576,7 +576,8 @@ export const HomePage: React.FC = () => {
               { key: 'LIKE_NEW', label: 'Như mới' },
               { key: 'GOOD', label: 'Khá tốt' },
               { key: 'FAIR', label: 'Chấp nhận được' },
-              { key: 'VINTAGE', label: 'Đồ cổ' },
+              { key: 'POOR', label: 'Có hao mòn' },
+              { key: 'FOR_PARTS', label: 'Lấy linh kiện' },
             ].map((cond) => (
               <button
                 key={cond.key}

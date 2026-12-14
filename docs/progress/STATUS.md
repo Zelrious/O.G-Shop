@@ -1,5 +1,10 @@
 # Project Status
 
+## Sửa lỗi mức Cao từ tổng kiểm thử — TASK-0152 / 2026-12-09
+
+- Đổi mật khẩu sai mật khẩu hiện tại trả 400 (không còn 401 làm đăng xuất); thêm số điện thoại khi tài khoản đang để trống số nay bắt buộc OTP; bộ lọc tình trạng ở trang chủ/header bỏ "Đồ cổ", thêm "Có hao mòn" và "Lấy linh kiện"; tin ACTIVE chưa có phiên bản công khai bị ẩn ở tìm kiếm/chi tiết/gợi ý/hồ sơ người bán và mua ngay trả 409 (khớp giỏ hàng).
+- Kiểm chứng: unit backend 1327/0 lỗi, `AuthFlowsPostgresTest` đạt, frontend tsc/eslint/vitest 436; 7 bộ Postgres có fixture tin không phiên bản nay dùng `PublicRevisionTestFixture` và đạt; toàn bộ backend 1858/0 lỗi (sau khi chạy lại 20 bộ bị V77 của phiên song song làm hỏng); đã thử cả 4 lỗi trên app thật. 14 tin seed `[TEST P…]` không còn công khai. #11 (hủy đơn đã thanh toán) tách TASK-0153. [Task](active/TASK-0152-qa-high-priority-fixes.md)
+
 ## Kiểm duyệt ảnh chat bằng agent (giai đoạn 1) — TASK-0150 / 2026-12-07
 
 - Ảnh gửi trong chat chờ agent AI quét trước khi người nhận thấy (tối đa 120 giây; agent lỗi thì vẫn giao và chuyển KTV). Agent chặn chắc chắn → ảnh ẩn với người nhận + hồ sơ KTV; nghi ngờ → vẫn giao + hồ sơ KTV. KTV bác nghi vấn thì ảnh được giao lại, xác nhận vi phạm thì ảnh bị ẩn. Mặc định tắt (`CHAT_MEDIA_SCAN_ENABLED`).

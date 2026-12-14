@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.catalog.infrastructure.embedding.EmbeddingClient;
@@ -235,6 +236,9 @@ class Uc14SemanticRecommendationsPostgresTest {
             jdbc.update(
                     "INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                     id, categoryId);
+            if ("ACTIVE".equals(status)) {
+                PublicRevisionTestFixture.publish(jdbc, id);
+            }
             return id;
         });
         createdProductIds.add(productId);

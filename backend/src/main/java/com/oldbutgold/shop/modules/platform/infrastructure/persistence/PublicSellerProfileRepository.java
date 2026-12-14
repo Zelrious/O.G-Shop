@@ -93,6 +93,7 @@ public class PublicSellerProfileRepository {
                 WHERE p.seller_id = ?
                   AND p.status = 'ACTIVE'
                   AND p.deleted_at IS NULL
+                  AND p.public_revision_id IS NOT NULL
                   AND COALESCE(p.quantity_available, p.quantity_total - p.quantity_held - p.quantity_sold - p.quantity_unavailable) > 0
                 """, Long.class, sellerId);
         return cnt != null ? cnt : 0L;
@@ -138,6 +139,7 @@ public class PublicSellerProfileRepository {
                 WHERE p.seller_id = ?
                   AND p.status = 'ACTIVE'
                   AND p.deleted_at IS NULL
+                  AND p.public_revision_id IS NOT NULL
                   AND COALESCE(p.quantity_available, p.quantity_total - p.quantity_held - p.quantity_sold - p.quantity_unavailable) > 0
                 ORDER BY\s""" + orderByClause + """
 

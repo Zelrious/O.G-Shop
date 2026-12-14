@@ -1,5 +1,14 @@
 # Project Backlog
 
+## TASK-0152 — Sửa lỗi mức Cao từ tổng kiểm thử / đã commit
+
+- [x] #3 Đổi mật khẩu sai mật khẩu hiện tại → 400.
+- [x] #4 Thêm số điện thoại khi đang trống phải có OTP.
+- [x] #16 Bộ lọc tình trạng theo enum backend.
+- [x] #10 Ẩn tin ACTIVE chưa có phiên bản công khai; mua ngay trả 409; fixture Postgres dùng `PublicRevisionTestFixture`.
+- [ ] Gửi duyệt lại (hoặc nạp lại) 14 tin seed `[TEST P01…P20]` nếu cần chúng hiện trên dev.
+- [x] #11 Hủy đơn đã thanh toán kèm hoàn tiền (UC82): làm ở TASK-0153.
+
 ## TASK-0150 — Kiểm duyệt ảnh chat bằng agent / chưa commit
 
 - [x] Lõi: cổng `ChatMediaInspector`, trạng thái quét, worker, ẩn ảnh với người nhận, hồ sơ KTV, KTV giao lại/ẩn ảnh, V76, giao diện người gửi và nhãn KTV.
