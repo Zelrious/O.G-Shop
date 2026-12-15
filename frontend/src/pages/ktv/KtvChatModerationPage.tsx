@@ -27,6 +27,15 @@ const VIOLATION_TYPE_LABELS: Record<string, string> = {
   OFF_PLATFORM_PAYMENT: 'Giao dịch / Cọc ngoài sàn',
   PII_LEAK: 'Rò rỉ CCCD / CMND',
   USER_REPORTED: 'Người dùng báo cáo',
+  IMAGE_CONTACT_INFO: 'Ảnh chứa thông tin liên hệ',
+  IMAGE_QR_CODE: 'Ảnh chứa mã QR',
+  IMAGE_EXTERNAL_LINK: 'Ảnh chứa liên kết ngoài sàn',
+  IMAGE_NUDITY: 'Ảnh khỏa thân / nhạy cảm',
+  IMAGE_VIOLENCE: 'Ảnh bạo lực',
+  IMAGE_PROHIBITED_ITEM: 'Ảnh hàng cấm',
+  IMAGE_IDENTITY_DOCUMENT: 'Ảnh giấy tờ tùy thân',
+  IMAGE_OTHER: 'Ảnh nghi vi phạm khác',
+  IMAGE_SCAN_UNAVAILABLE: 'Ảnh chưa quét được (agent lỗi)',
 };
 
 const STATUS_OPTIONS: SelectOption[] = [
@@ -55,6 +64,15 @@ const TYPE_OPTIONS: SelectOption[] = [
   { value: 'OFF_PLATFORM_PAYMENT', label: 'Giao dịch ngoài sàn' },
   { value: 'PII_LEAK', label: 'Rò rỉ CCCD / CMND' },
   { value: 'USER_REPORTED', label: 'Người dùng báo cáo' },
+  { value: 'IMAGE_CONTACT_INFO', label: 'Ảnh chứa thông tin liên hệ' },
+  { value: 'IMAGE_QR_CODE', label: 'Ảnh chứa mã QR' },
+  { value: 'IMAGE_EXTERNAL_LINK', label: 'Ảnh chứa liên kết ngoài sàn' },
+  { value: 'IMAGE_NUDITY', label: 'Ảnh khỏa thân / nhạy cảm' },
+  { value: 'IMAGE_VIOLENCE', label: 'Ảnh bạo lực' },
+  { value: 'IMAGE_PROHIBITED_ITEM', label: 'Ảnh hàng cấm' },
+  { value: 'IMAGE_IDENTITY_DOCUMENT', label: 'Ảnh giấy tờ tùy thân' },
+  { value: 'IMAGE_OTHER', label: 'Ảnh nghi vi phạm khác' },
+  { value: 'IMAGE_SCAN_UNAVAILABLE', label: 'Ảnh chưa quét được' },
 ];
 
 const PENALTY_OPTIONS: SelectOption[] = [

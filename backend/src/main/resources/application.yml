@@ -65,6 +65,43 @@ app:
     internal-token: ${EKYC_INTERNAL_TOKEN:ogshop_ekyc_internal_secret_token_secure_random_12345}
     connect-timeout: ${EKYC_CONNECT_TIMEOUT:PT5S}
     read-timeout: ${EKYC_READ_TIMEOUT:PT120S}
+  chat:
+    media-scan:
+      # TASK-0150: kiểm duyệt ảnh chat bằng agent. Mặc định tắt; bật cần chọn nhà cung cấp (CHAT_MEDIA_SCAN_PROVIDER).
+      enabled: ${CHAT_MEDIA_SCAN_ENABLED:false}
+      provider: ${CHAT_MEDIA_SCAN_PROVIDER:none}
+      block-threshold: ${CHAT_MEDIA_SCAN_BLOCK_THRESHOLD:0.8}
+      max-attempts: ${CHAT_MEDIA_SCAN_MAX_ATTEMPTS:2}
+      poll-ms: ${CHAT_MEDIA_SCAN_POLL_MS:2000}
+      claude:
+        # Dùng khi CHAT_MEDIA_SCAN_PROVIDER=claude. Khóa API chỉ đặt qua biến môi trường, không ghi vào repo.
+        api-key: ${ANTHROPIC_API_KEY:}
+        base-url: ${CHAT_MEDIA_SCAN_CLAUDE_BASE_URL:https://api.anthropic.com}
+        model: ${CHAT_MEDIA_SCAN_CLAUDE_MODEL:claude-opus-5-5}
+        effort: ${CHAT_MEDIA_SCAN_CLAUDE_EFFORT:low}
+        fallbacks: ${CHAT_MEDIA_SCAN_CLAUDE_FALLBACKS:default}
+        max-tokens: ${CHAT_MEDIA_SCAN_CLAUDE_MAX_TOKENS:4096}
+        max-dimension: ${CHAT_MEDIA_SCAN_CLAUDE_MAX_DIMENSION:1568}
+        connect-timeout: ${CHAT_MEDIA_SCAN_CLAUDE_CONNECT_TIMEOUT:5s}
+        read-timeout: ${CHAT_MEDIA_SCAN_CLAUDE_READ_TIMEOUT:40s}
+      gemini:
+        # Dùng khi CHAT_MEDIA_SCAN_PROVIDER=gemini. Gói miễn phí: Google có thể dùng dữ liệu gửi lên, chỉ thử với ảnh mẫu.
+        api-key: ${GEMINI_API_KEY:}
+        base-url: ${CHAT_MEDIA_SCAN_GEMINI_BASE_URL:https://generativelanguage.googleapis.com}
+        model: ${CHAT_MEDIA_SCAN_GEMINI_MODEL:gemini-3.5-flash}
+        max-tokens: ${CHAT_MEDIA_SCAN_GEMINI_MAX_TOKENS:4096}
+        max-dimension: ${CHAT_MEDIA_SCAN_GEMINI_MAX_DIMENSION:1568}
+        connect-timeout: ${CHAT_MEDIA_SCAN_GEMINI_CONNECT_TIMEOUT:5s}
+        read-timeout: ${CHAT_MEDIA_SCAN_GEMINI_READ_TIMEOUT:40s}
+      ollama:
+        # Dùng khi CHAT_MEDIA_SCAN_PROVIDER=ollama: mô hình thị giác chạy cục bộ, không cần khóa, ảnh không rời máy.
+        base-url: ${CHAT_MEDIA_SCAN_OLLAMA_BASE_URL:http://localhost:11434}
+        model: ${CHAT_MEDIA_SCAN_OLLAMA_MODEL:gemma3:4b}
+        max-tokens: ${CHAT_MEDIA_SCAN_OLLAMA_MAX_TOKENS:512}
+        max-dimension: ${CHAT_MEDIA_SCAN_OLLAMA_MAX_DIMENSION:1024}
+        keep-alive: ${CHAT_MEDIA_SCAN_OLLAMA_KEEP_ALIVE:30m}
+        connect-timeout: ${CHAT_MEDIA_SCAN_OLLAMA_CONNECT_TIMEOUT:3s}
+        read-timeout: ${CHAT_MEDIA_SCAN_OLLAMA_READ_TIMEOUT:50s}
   cloudinary:
     cloud-name: ${CLOUDINARY_CLOUD_NAME:}
     api-key: ${CLOUDINARY_API_KEY:}

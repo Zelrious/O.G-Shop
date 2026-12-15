@@ -47,6 +47,8 @@ app:
   chat:
     expiry-enabled: false
     cleanup-enabled: false
+    media-scan:
+      enabled: false
   notifications:
     dispatch-enabled: false
   registration:

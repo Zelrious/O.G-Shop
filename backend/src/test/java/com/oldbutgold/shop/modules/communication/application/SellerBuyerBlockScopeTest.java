@@ -205,7 +205,7 @@ class SellerBuyerBlockScopeTest {
         when(identity.displayName(2L)).thenReturn("Seller B");
         when(repo.ownBlockScope(1L, 2L)).thenReturn(Optional.empty());
         when(repo.ownBlockScope(2L, 1L)).thenReturn(Optional.of("ALL"));
-        when(repo.preview(10L)).thenReturn("Hi");
+        when(repo.preview(10L, 1L)).thenReturn("Hi");
         when(repo.unread(1L, 10L)).thenReturn(0L);
 
         var summary = chat.summary(1L, thread);

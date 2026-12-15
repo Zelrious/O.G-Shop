@@ -11,9 +11,21 @@ import { OfferCard } from './OfferCard';
 import { OfferDialog } from './OfferDialog';
 import { PrivateAttachment } from './PrivateAttachment';
 import { ChatAvatar } from './ChatAvatar';
+import { mergeMessagePage } from './messageMerge';
 import './chat.css';
 
 const statusLabels: Record<string, string> = { ACTIVE: 'Đang mở bán', RESERVED: 'Đang giữ cho đơn hàng', SOLD: 'Đã bán', HIDDEN: 'Đã ẩn', REJECTED: 'Ngừng bán', PENDING: 'Chờ kiểm duyệt', APPROVED_AWAITING_FEE: 'Chưa mở bán' };
+// Review cuối PR #54 (thử trên trình duyệt): ảnh lịch sử chỉ tính là "đã xem" khi ảnh đã tải xong, phần nằm trong khung xem
+// ít nhất SEEN_RATIO của min(chiều cao ảnh, chiều cao khung), và giữ như vậy ít nhất SEEN_DWELL_MS. Chạm mép khung vài px không tính.
+const SEEN_RATIO = 0.5, SEEN_DWELL_MS = 500;
+function imageSeenEnough(node: Element, view: DOMRect) {
+  const img = node.querySelector('img');
+  if (!img || !img.complete || img.naturalWidth === 0) return false;
+  const r = img.getBoundingClientRect();
+  if (r.height <= 0 || view.height <= 0) return false;
+  const visible = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
+  return visible >= SEEN_RATIO * Math.min(r.height, view.height);
+}
 export function ConversationWorkspace({ compact = false, initialQuery = '', isActive = true, onReady, returnTo: _returnTo = '/marketplace' }: { compact?: boolean; initialQuery?: string; isActive?: boolean; onReady?: (detail: ChatDetail) => void; returnTo?: string }) {
   void _returnTo;
   const { user } = useAuth(); const userId = user?.userId ?? 0;
@@ -36,7 +48,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
   const [blockModalOpen, setBlockModalOpen] = useState(false), [blockMode, setBlockMode] = useState<'BLOCK' | 'UNBLOCK'>('BLOCK'), [blockScope, setBlockScope] = useState<BlockScope>('ALL'), [blockReason, setBlockReason] = useState(''), [blockBusy, setBlockBusy] = useState(false);
   const [dialog, setDialog] = useState<{ conversation: number; counter?: ChatOffer } | null>(null);
   const active = useRef(false), startKey = useRef('');
-  const actor = useRef(userId), selected = useRef(selectedId), log = useRef<HTMLDivElement>(null), editor = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null), atBottom = useRef(true), lastRead = useRef(0);
+  const actor = useRef(userId), selected = useRef(selectedId), log = useRef<HTMLDivElement>(null), editor = useRef<HTMLTextAreaElement>(null), picker = useRef<HTMLInputElement>(null), atBottom = useRef(true), lastRead = useRef(0), lastReadMark = useRef<string | null>(null), historyUnseen = useRef(new Map<number, string>()), seenTimers = useRef(new Map<number, number>()), restoreScroll = useRef<{ conversation: number; height: number; firstId: number } | null>(null);
   const focused = useRef(false);
   useLayoutEffect(() => { actor.current = userId; selected.current = selectedId; }, [userId, selectedId]);
   useEffect(() => () => { actor.current = 0; }, []);
@@ -63,7 +75,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId, productId, orderId, refresh]);
   useEffect(() => {
-    setDialog(null); setFile(selectedId ? files.current.get(selectedId) ?? null : null); setSendError(null); setNotice(null); setReportedIds([]); setReportingId(null); atBottom.current = true; lastRead.current = 0; setDraft(selectedId ? drafts.current.get(selectedId) ?? '' : '');
+    setDialog(null); setFile(selectedId ? files.current.get(selectedId) ?? null : null); setSendError(null); setNotice(null); setReportedIds([]); setReportingId(null); atBottom.current = true; lastRead.current = 0; lastReadMark.current = null; historyUnseen.current = new Map(); for (const timer of seenTimers.current.values()) window.clearTimeout(timer); seenTimers.current.clear(); restoreScroll.current = null; setDraft(selectedId ? drafts.current.get(selectedId) ?? '' : '');
   }, [selectedId, userId, isActive, drafts, files]);
   useEffect(() => {
     const sync = () => { setBusy(!!selectedId && memory.sending.has(selectedId)); setDraft(selectedId ? drafts.current.get(selectedId) ?? '' : ''); setFile(selectedId ? files.current.get(selectedId) ?? null : null); };
@@ -76,16 +88,49 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
   useEffect(() => {
     if (!userId || !selectedId || !isActive) { setDetailLoading(false); return; }
     let ignore = false, fetching = false, initial = true; const controller = new AbortController(); setDetailLoading(true); setDetailError(null);
-    const load = async () => { if (fetching) return; fetching = true; try { const data = await chatApi.detail(selectedId, undefined, controller.signal); if (ignore) return; setDetailState(previous => { const same = previous?.owner === userId && previous.data.conversation.id === selectedId; const old = same ? previous.data.messages.items : []; const merged = new Map(old.map(m => [m.id, m])); data.messages.items.forEach(m => merged.set(m.id, m)); return { owner: userId, data: { ...data, messages: { items: Array.from(merged.values()).sort((a, b) => a.id - b.id), nextBefore: same ? previous.data.messages.nextBefore : data.messages.nextBefore } } }; }); setDetailError(null); setConnectionError(false); initial = false; } catch (e: unknown) { if (!ignore) { setConnectionError(true); if (initial) setDetailError(e instanceof Error ? e.message : 'Chưa tải được hội thoại.'); } } finally { fetching = false; if (!ignore) setDetailLoading(false); } };
+    const load = async () => { if (fetching) return; fetching = true; try { const data = await chatApi.detail(selectedId, undefined, controller.signal); if (ignore) return; setDetailState(previous => { const same = previous?.owner === userId && previous.data.conversation.id === selectedId; const old = same ? previous.data.messages.items : []; return { owner: userId, data: { ...data, messages: { items: mergeMessagePage(old, data.messages), nextBefore: same ? previous.data.messages.nextBefore : data.messages.nextBefore, unseenIds: data.messages.unseenIds, latestFrom: data.messages.items[0]?.id } } }; }); setDetailError(null); setConnectionError(false); initial = false; } catch (e: unknown) { if (!ignore) { setConnectionError(true); if (initial) setDetailError(e instanceof Error ? e.message : 'Chưa tải được hội thoại.'); } } finally { fetching = false; if (!ignore) setDetailLoading(false); } };
     void load(); const interval = window.setInterval(() => { if (!document.hidden && navigator.onLine) void load(); }, 2500); const visible = () => { if (!document.hidden) void load(); }; document.addEventListener('visibilitychange', visible); window.addEventListener('og-chat-updated', visible);
     return () => { ignore = true; controller.abort(); window.clearInterval(interval); document.removeEventListener('visibilitychange', visible); window.removeEventListener('og-chat-updated', visible); };
   }, [userId, selectedId, refresh, online, isActive]);
-  const markRead = useCallback(() => { if (!detail || !isActive || document.hidden || !atBottom.current) return; const id = detail.messages.items.at(-1)?.id; if (id && id > lastRead.current) { lastRead.current = id; void chatApi.read(detail.conversation.id, id).then(() => window.dispatchEvent(new Event('og-chat-updated'))).catch(() => { if (validAction(detail.conversation.id, userId)) lastRead.current = 0; }); } }, [detail, userId, validAction, isActive]);
+  // Xác nhận đọc gắn với mốc đọc (readMark) của đúng lần tải đang hiển thị: gửi khi có tin mới hơn cursor, hoặc server còn báo
+  // chưa đọc (ví dụ ảnh bị thu hồi rồi được KTV cho hiện lại mà không có tin mới). Mỗi mốc chỉ gửi một lần nên không lặp POST;
+  // ảnh giao sau mốc vẫn chưa đọc tới lần tải kế tiếp (review PR #54).
+  // Review cuối PR #54: xác nhận trang mới nhất gửi kèm phạm vi của trang (latestFrom); "còn ảnh cần xác nhận" lấy từ unseenIds của
+  // chính trang đó chứ không từ tổng unread, nên ảnh giao lại nằm ngoài trang không bị xóa dấu và không gây POST lặp mỗi lần làm mới.
+  const markRead = useCallback(() => { if (!detail || !isActive || document.hidden || !atBottom.current) return; const id = detail.messages.items.at(-1)?.id, mark = detail.readMark ?? null; if (!id) return; const unseen = detail.messages.unseenIds ? detail.messages.unseenIds.length > 0 : detail.conversation.unread > 0; const newer = id > lastRead.current, pending = unseen && mark !== null && mark !== lastReadMark.current; if (!newer && !pending) return; const conversation = detail.conversation.id, from = detail.messages.latestFrom; lastRead.current = Math.max(lastRead.current, id); lastReadMark.current = mark; void (mark ? chatApi.read(conversation, id, mark, from) : chatApi.read(conversation, id)).then(() => window.dispatchEvent(new Event('og-chat-updated'))).catch(() => { if (validAction(conversation, userId)) { lastRead.current = 0; lastReadMark.current = null; } }); }, [detail, userId, validAction, isActive]);
+  // Ảnh giao muộn ở trang lịch sử: chỉ xác nhận khi ảnh thực sự nằm trong khung xem (tab hiện, hội thoại đang mở), mỗi ảnh một lần
+  // với mốc đọc của chính lần tải trang chứa nó; lỗi mạng thì giữ lại để thử ở lần cuộn sau.
+  const ackSeenHistory = useCallback(() => {
+    const box = log.current; if (!detail || !isActive || document.hidden || !box || historyUnseen.current.size === 0) return;
+    const view = box.getBoundingClientRect(), conversation = detail.conversation.id, owner = userId, pending = historyUnseen.current, timers = seenTimers.current;
+    for (const id of [...pending.keys()]) {
+      const node = box.querySelector('[data-message-id="' + id + '"]');
+      if (!node || !imageSeenEnough(node, view)) { const timer = timers.get(id); if (timer !== undefined) { window.clearTimeout(timer); timers.delete(id); } continue; }
+      if (timers.has(id)) continue;
+      // Đạt ngưỡng: hẹn kiểm tra lại sau SEEN_DWELL_MS; cuộn lướt qua, ẩn tab hay đổi hội thoại thì không gửi.
+      timers.set(id, window.setTimeout(() => {
+        timers.delete(id);
+        const current = log.current, mark = pending.get(id);
+        if (mark === undefined || historyUnseen.current !== pending || !current || document.hidden || !validAction(conversation, owner)) return;
+        const again = current.querySelector('[data-message-id="' + id + '"]');
+        if (!again || !imageSeenEnough(again, current.getBoundingClientRect())) return;
+        pending.delete(id);
+        void chatApi.read(conversation, id, mark, id).then(() => window.dispatchEvent(new Event('og-chat-updated'))).catch(() => { if (validAction(conversation, owner) && historyUnseen.current === pending) pending.set(id, mark); });
+      }, SEEN_DWELL_MS));
+    }
+  }, [detail, userId, validAction, isActive]);
   const newestMessageId = detail?.messages.items.at(-1)?.id;
   useEffect(() => { if (log.current && atBottom.current) log.current.scrollTop = log.current.scrollHeight; }, [selectedId, newestMessageId]);
   useEffect(() => { markRead(); }, [markRead]);
+  // Khôi phục vị trí cuộn sau "Xem tin cũ hơn" ngay khi DOM có trang cũ, trước khi vẽ và trước mọi useEffect (kể cả ackSeenHistory),
+  // nên lần kiểm tra "đã xem" không bao giờ thấy trang cũ tạm nằm ở đầu khung (trước đây dùng requestAnimationFrame, có thể bị trễ).
+  useLayoutEffect(() => { const restore = restoreScroll.current, box = log.current; if (!restore || !box || detail?.conversation.id !== restore.conversation || !detail.messages.items.some(m => m.id === restore.firstId)) return; restoreScroll.current = null; box.scrollTop += box.scrollHeight - restore.height; }, [detail]);
+  useEffect(() => { ackSeenHistory(); }, [ackSeenHistory]);
+  // Ảnh tải xong khi đang nằm yên trong khung cũng phải được xét (sự kiện load không nổi bọt, nghe ở pha capture).
+  useEffect(() => { const box = log.current; if (!box) return; const onLoad = () => ackSeenHistory(); box.addEventListener('load', onLoad, true); return () => box.removeEventListener('load', onLoad, true); }, [ackSeenHistory]);
+  useEffect(() => { const timers = seenTimers.current; return () => { for (const timer of timers.values()) window.clearTimeout(timer); timers.clear(); }; }, []);
   useEffect(() => { if (detail && params.get('offer') === '1' && detail.canOffer) { setDialog({ conversation: detail.conversation.id }); const next = new URLSearchParams(params); next.delete('offer'); setParams(next, { replace: true }); } }, [detail, params, setParams]);
-  const loadOlder = async () => { if (!detail?.messages.nextBefore || olderLoading) return; const id = detail.conversation.id, owner = userId, height = log.current?.scrollHeight ?? 0; setOlderLoading(true); try { const data = await chatApi.detail(id, detail.messages.nextBefore); if (!validAction(id, owner)) return; atBottom.current = false; setDetailState(previous => { if (!previous || previous.owner !== owner || previous.data.conversation.id !== id) return previous; const merged = new Map(previous.data.messages.items.map(m => [m.id, m])); data.messages.items.forEach(m => merged.set(m.id, m)); return { owner, data: { ...previous.data, messages: { items: Array.from(merged.values()).sort((a, b) => a.id - b.id), nextBefore: data.messages.nextBefore } } }; }); window.requestAnimationFrame(() => { if (log.current && validAction(id, owner)) log.current.scrollTop += log.current.scrollHeight - height; }); } catch (e: unknown) { setSendError(e instanceof Error ? e.message : 'Chưa tải được tin cũ.'); } finally { setOlderLoading(false); } };
+  const loadOlder = async () => { if (!detail?.messages.nextBefore || olderLoading) return; const id = detail.conversation.id, owner = userId, height = log.current?.scrollHeight ?? 0; setOlderLoading(true); try { const data = await chatApi.detail(id, detail.messages.nextBefore); if (!validAction(id, owner)) return; atBottom.current = false; const firstId = data.messages.items[0]?.id; restoreScroll.current = firstId === undefined ? null : { conversation: id, height, firstId }; if (data.readMark) for (const unseen of data.messages.unseenIds ?? []) historyUnseen.current.set(unseen, data.readMark); setDetailState(previous => { if (!previous || previous.owner !== owner || previous.data.conversation.id !== id) return previous; const cursor = previous.data.messages.nextBefore ?? undefined; return { owner, data: { ...previous.data, messages: { ...previous.data.messages, items: mergeMessagePage(previous.data.messages.items, data.messages, cursor), nextBefore: data.messages.nextBefore } } }; }); } catch (e: unknown) { setSendError(e instanceof Error ? e.message : 'Chưa tải được tin cũ.'); } finally { setOlderLoading(false); } };
   const send = async () => {
     if (!detail || !isActive || active.current || memory.sending.has(detail.conversation.id) || !detail.canSend || !online || (!draft.trim() && !file)) return; const id = detail.conversation.id, owner = userId, text = draft.trim(), chosen = file;
     const signature = JSON.stringify({ id, text, file: chosen ? { name: chosen.name, size: chosen.size, lastModified: chosen.lastModified } : null }); const previous = client.current.get(id); if (previous?.signature !== signature || previous?.file !== (chosen ?? undefined)) client.current.set(id, { signature, id: crypto.randomUUID(), file: chosen ?? undefined }); const command = client.current.get(id)!;
@@ -217,7 +262,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
           </div>
         )}
         {detail.restrictionReason && <div className="og-chat-restriction"><Alert type="warning">{detail.restrictionReason} {detail.canSend ? <Link to={'/products/' + detail.conversation.productId}>Xem tình trạng món đồ</Link> : <Link to="/account/status">Xem tình trạng và hồ sơ cũ</Link>}</Alert></div>}
-        <div className="og-chat-log" role="log" aria-label="Lịch sử tin nhắn" aria-live="polite" ref={log} onScroll={() => { if (log.current) { atBottom.current = log.current.scrollHeight - log.current.scrollTop - log.current.clientHeight < 90; markRead(); } }}>
+        <div className="og-chat-log" role="log" aria-label="Lịch sử tin nhắn" aria-live="polite" ref={log} onScroll={() => { if (log.current) { atBottom.current = log.current.scrollHeight - log.current.scrollTop - log.current.clientHeight < 90; markRead(); ackSeenHistory(); } }}>
           {detail.messages.nextBefore && <div className="og-chat-load-older"><button className="og-button og-button--outline" disabled={olderLoading} onClick={() => void loadOlder()}>{olderLoading ? 'Đang tải...' : 'Xem tin cũ hơn'}</button></div>}
           {!detail.messages.items.length && <div className="og-chat-empty"><h3>Chào {detail.conversation.partnerName}</h3><p>Hỏi về tình trạng, phụ kiện hoặc cách nhận món đồ để giao dịch rõ ràng hơn.</p></div>}
           {detail.messages.items.map(m => {
@@ -225,12 +270,14 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
             const offer = m.offerId ? offers.get(m.offerId) : null;
             const isMasked = m.moderationStatus === 'MASKED' || m.content.includes('***');
             return (
-              <div key={m.id} className={'og-chat-message' + (mine ? ' og-chat-message--mine' : '') + (m.type === 'SYSTEM' ? ' og-chat-message--system' : '')}>
+              <div key={m.id} data-message-id={m.id} className={'og-chat-message' + (mine ? ' og-chat-message--mine' : '') + (m.type === 'SYSTEM' ? ' og-chat-message--system' : '')}>
                 <div className="og-chat-bubble-container">
                   <div className="og-chat-bubble">
                     {offer ? <OfferCard offer={offer} productId={detail.conversation.productId} sellerView={detail.conversation.role === 'SELLER'} onCounter={o => setDialog({ conversation: detail.conversation.id, counter: o })} onChanged={refreshThread} /> : m.type === 'IMAGE' || m.type === 'VIDEO' ? <><PrivateAttachment message={m} userId={userId} />{m.content && <p>{m.content}</p>}</> : <p>{m.content}</p>}
                   </div>
                   {isMasked && <span className="og-chat-masked-badge">[Đã ẩn thông tin liên hệ]</span>}
+                  {mine && m.scanStatus === 'PENDING' && <span className="og-chat-scan-status" role="status">Đang kiểm tra ảnh. Đối tác sẽ thấy ảnh sau khi kiểm tra xong.</span>}
+                  {mine && m.scanStatus === 'BLOCKED' && <span className="og-chat-scan-status og-chat-scan-status--blocked">Ảnh không hiển thị cho đối tác do nghi vi phạm chính sách trao đổi. Hồ sơ đã chuyển kiểm duyệt viên xem xét.</span>}
                 </div>
                 <small>
                   {mine ? 'Bạn' : m.type === 'SYSTEM' ? 'Cập nhật' : detail.conversation.partnerName} · {new Date(m.createdAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}{mine && m.id <= detail.peerReadMessageId ? ' · Đã xem' : ''}

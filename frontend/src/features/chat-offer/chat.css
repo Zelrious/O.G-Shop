@@ -59,6 +59,8 @@
 .og-chat-bubble-container { display: flex; flex-direction: column; max-width: min(86%, 500px); }
 .og-chat-message--mine .og-chat-bubble-container { align-items: flex-end; }
 .og-chat-bubble-container .og-chat-bubble { max-width: 100%; }
+.og-chat-scan-status { display: block; max-width: 280px; font-size: 12px; color: var(--og-color-text-muted, #64748b); margin-top: 3px; padding: 0 4px; }
+.og-chat-scan-status--blocked { color: var(--og-color-danger, #b91c1c); }
 .og-chat-masked-badge { display: inline-block; font-size: 11px; font-style: italic; color: var(--og-color-warning, #d97706); margin-top: 3px; padding: 0 4px; }
 .og-chat-log { flex: 1; min-height: 0; overflow: auto; padding: 22px; background: var(--og-color-background, #faf8f2); scroll-behavior: auto; }
 .og-chat-load-older { text-align: center; margin-bottom: 20px; }

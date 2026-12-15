@@ -1,5 +1,11 @@
 # Project Status
 
+## Kiểm duyệt ảnh chat bằng agent (giai đoạn 1) — TASK-0150 / 2026-12-07
+
+- Ảnh gửi trong chat chờ agent AI quét trước khi người nhận thấy (tối đa 120 giây; agent lỗi thì vẫn giao và chuyển KTV). Agent chặn chắc chắn → ảnh ẩn với người nhận + hồ sơ KTV; nghi ngờ → vẫn giao + hồ sơ KTV. KTV bác nghi vấn thì ảnh được giao lại, xác nhận vi phạm thì ảnh bị ẩn. Mặc định tắt (`CHAT_MEDIA_SCAN_ENABLED`).
+- V76 chỉ thêm index; trạng thái quét nằm trong `messages.media_metadata.scan`. Có 3 agent: `claude` (`ANTHROPIC_API_KEY`), `gemini` (`GEMINI_API_KEY`, gói miễn phí chỉ dùng ảnh mẫu), `ollama` (cục bộ, không khóa). Video chưa làm.
+- Kiểm chứng: unit `ChatMediaScanServiceTest` 10/10, adapter Claude 7/7, Gemini + Ollama 5/5 (HTTP giả lập); PostgreSQL `ChatImageScanPostgresTest`, `ChatOfferPostgresTest` 36/36, `Uc47` 4/4, `Uc56` 8/8, chặn 2 chiều 3/3; frontend vitest, lint, typecheck, build đạt. Thử thật với Gemini & Ollama `gemma3:4b` đạt (ALLOW + category vi phạm → REVIEW + hồ sơ MEDIUM), và đã thử trên trình duyệt với API/DB thật cho các luồng `readMark`/phân trang của PR #54. [Task](active/TASK-0150-chat-image-moderation-agent.md)
+
 ## Hiệu lực đề nghị giá không theo thời gian (UC19) — TASK-0149 / 2026-12-07
 
 - Đề nghị giá không còn hạn. Đề nghị mới thay đề nghị đang chờ (`SUPERSEDED`); giá chấp nhận mới thay giá chấp nhận cũ chưa dùng; đề nghị còn mở hết hiệu lực (`VOIDED`) khi hàng bán hết, tin bị gỡ hoặc đổi nội dung (so `content_revision`, nên người khác giữ hàng không còn làm hỏng giá); giới hạn 10 đề nghị/tài khoản/hội thoại/24 giờ. Migration V75 (V74 trên main đã dùng cho xác nhận lượt hiển thị gợi ý UC14). Tài liệu thay đổi yêu cầu: `docs/requirements/UC19_OFFER_VALIDITY_UPDATE.md`.
