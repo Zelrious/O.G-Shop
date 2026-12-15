@@ -1,5 +1,10 @@
 # Platform Module
 
+## Báo cáo Admin: cutoffAt và CSV — TASK-0154 / 2026-12-14
+
+- `AdminDashboardService.resolveWindow` từ chối (400) `cutoffAt` muộn hơn hiện tại quá 5 phút (`CUTOFF_CLOCK_SKEW`, bù lệch đồng hồ app/DB); không truyền thì mặc định là hiện tại.
+- CSV báo cáo dùng `Content-Disposition: attachment; filename=...` (trước: `form-data; name="attachment"`). Tiêu đề cột CSV nhật ký vẫn không dấu (chưa thuộc phạm vi).
+
 ## Thông báo đơn hàng K3 dùng outbox `ORDER_NOTIFICATION` — TASK-0134 / 2026-12-05
 
 - Không đổi platform: commerce gửi notice qua `Destination.ORDER_DETAIL` (reference `ORDER`, outbox `ORDER_NOTIFICATION`); điều hướng Buyer `/orders/{id}`, Seller `/seller/orders/{id}`.

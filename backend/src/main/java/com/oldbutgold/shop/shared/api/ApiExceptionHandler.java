@@ -45,6 +45,11 @@ public class ApiExceptionHandler {
         if (exception.retryAfter() > 0) headers.set("Retry-After", Long.toString(exception.retryAfter()));
         return new ResponseEntity<>(result.getBody(), headers, result.getStatusCode());
     }
+    @ExceptionHandler(com.oldbutgold.shop.modules.identity.application.InvalidLoginCredentialsException.class)
+    ResponseEntity<ApiError> invalidLogin(RuntimeException exception, HttpServletRequest request) {
+        return response(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "Email hoặc mật khẩu không đúng.", request, List.of());
+    }
+
     @ExceptionHandler(BadCredentialsException.class)
     ResponseEntity<ApiError> unauthorized(RuntimeException exception, HttpServletRequest request) {
         return response(HttpStatus.UNAUTHORIZED, "AUTHENTICATION_FAILED", "Phiên đăng nhập không hợp lệ.", request, List.of());

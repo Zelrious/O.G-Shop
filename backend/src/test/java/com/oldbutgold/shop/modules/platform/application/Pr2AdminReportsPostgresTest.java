@@ -321,10 +321,14 @@ class Pr2AdminReportsPostgresTest {
 
         // Empty future period returns 0 (never fake baseline!)
         var emptyReport = adminDashboardService.getRevenueReport(
-                LocalDate.of(2029, 1, 1), LocalDate.of(2029, 1, 31), "Asia/Ho_Chi_Minh", "MONTH", Instant.parse("2029-02-01T00:00:00Z")
+                LocalDate.of(2029, 1, 1), LocalDate.of(2029, 1, 31), "Asia/Ho_Chi_Minh", "MONTH", null
         );
         assertThat(emptyReport.totalFeeRevenueVnd()).isZero();
         assertThat(emptyReport.receiptCount()).isZero();
+        // TASK-0154: cutoffAt ở tương lai không tái lập được nên bị từ chối.
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adminDashboardService.getRevenueReport(
+                LocalDate.of(2029, 1, 1), LocalDate.of(2029, 1, 31), "Asia/Ho_Chi_Minh", "MONTH", Instant.parse("2029-02-01T00:00:00Z")
+        )).isInstanceOf(IllegalArgumentException.class);
 
         // HTTP & CSV parity
         byte[] csvBytes = mockMvc.perform(get("/api/v1/admin/dashboard/export/revenue")

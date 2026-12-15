@@ -73,12 +73,14 @@ class AuthFlowsPostgresTest {
     private void fails(String code,Runnable action) { assertThatThrownBy(action::run).isInstanceOfSatisfying(RegistrationException.class,e->assertThat(e.code()).isEqualTo(code)); }
     private String wrong() {return "000000".equals(codes.get(email))?"000001":"000000";}
     private String loginBody(String password) {return "{\"email\":\""+email+"\",\"password\":\""+password+"\"}";}
-    @Test void migrationPreservesV25AndCleanDatabaseReaches26With48Tables() {
+    // TASK-0154: so tập bảng với DB nâng cấp thay cho số đếm cứng (49 khi mới có V26), vốn lỗi thời mỗi khi thêm migration.
+    @Test void migrationPreservesV25AndCleanDatabaseMatchesUpgradedSchema() {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM public.users WHERE email='v25-preserved@example.invalid' AND credential_version=0",Integer.class)).isEqualTo(1);
         String clean="ogshop_auth_clean_test_"+UUID.randomUUID().toString().replace("-","");root.execute("CREATE DATABASE "+clean);
         try {
             Flyway.configure().dataSource(source(clean)).schemas("public").defaultSchema("public").callbacks(new LegacyModerationHistoryCallback()).load().migrate();
-            assertThat(new JdbcTemplate(source(clean)).queryForObject("SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'",Integer.class)).isEqualTo(49);
+            String tables="SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE' AND table_name<>'flyway_schema_history' ORDER BY table_name";
+            assertThat(new JdbcTemplate(source(clean)).queryForList(tables,String.class)).isEqualTo(jdbc.queryForList(tables,String.class));
         } finally {root.execute("DROP DATABASE "+clean+" WITH (FORCE)");}
     }
     @Test void password2faCannotIssueTokenCookieUntilOtpAndWrongAttemptsCommit() throws Exception {
@@ -122,7 +124,7 @@ class AuthFlowsPostgresTest {
     @Test void passwordChangeRevokesOldBearerAndCookieOnlyOnSuccess() {
         String first=flows.login(email,"Password123@",requester).session().accessToken();
         String second=flows.login(email,"Password123@",requester).session().accessToken();
-        assertThatThrownBy(()->profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("wrong","NewPassword123@"))).isInstanceOf(org.springframework.security.authentication.BadCredentialsException.class);
+        assertThatThrownBy(()->profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("wrong","NewPassword123@"))).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Mật khẩu hiện tại không chính xác");
         assertThatThrownBy(()->profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("Password123@","Password123@"))).isInstanceOf(IllegalArgumentException.class);
         assertThat(decoder.decode(first)).isNotNull();
         profile.changePassword(id,new ProfileDtos.ChangePasswordRequest("Password123@","NewPassword123@"));

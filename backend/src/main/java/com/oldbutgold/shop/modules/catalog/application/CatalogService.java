@@ -165,12 +165,14 @@ public class CatalogService {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(cb.equal(root.get("status"), ProductEntity.STATUS_ACTIVE));
             predicates.add(cb.isNull(root.get("deletedAt")));
+            predicates.add(cb.isNotNull(root.get("publicRevisionId")));
             if (!finalHiddenSellerIds.isEmpty()) {
                 predicates.add(cb.not(root.get("sellerId").in(finalHiddenSellerIds)));
             }
 
             if (query != null && !query.isBlank()) {
-                predicates.add(cb.like(cb.lower(root.get("title")), "%" + query.trim().toLowerCase() + "%"));
+                predicates.add(cb.like(cb.lower(root.get("title")),
+                        "%" + com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query.trim().toLowerCase()) + "%", '\\'));
             }
             if (filterCategoryIds != null && !filterCategoryIds.isEmpty()) {
                 predicates.add(cb.or(
@@ -269,6 +271,7 @@ public class CatalogService {
 
     public CatalogDtos.ProductDetailResponse getProductDetail(long productId, Long buyerId) {
         ProductEntity product = productRepository.findByIdAndStatusAndDeletedAtIsNull(productId, ProductEntity.STATUS_ACTIVE)
+                .filter(ProductEntity::isPubliclyListed)
                 .orElseThrow(ProductNotFoundException::new);
         if (buyerId != null && !Long.valueOf(product.getSellerId()).equals(buyerId) && negotiatedCheckoutFacade != null) {
             try {

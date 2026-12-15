@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.commerce.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.oldbutgold.shop.modules.commerce.application.CheckoutDtos.BuyNowRequest;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderEntity;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderRepository;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * Task 1.2 Verification Test on Real PostgreSQL:
@@ -93,6 +95,7 @@ class LegacyCheckoutPersistencePostgresTest {
                 sellerId
         );
         jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) SELECT ?, min(category_id) FROM og_compat.categories", p);
+        PublicRevisionTestFixture.publish(jdbcTemplate, p);
         return p;
     }
 
@@ -102,6 +105,31 @@ class LegacyCheckoutPersistencePostgresTest {
                 "VALUES (?, ?, ?, 'TP Ho Chi Minh', 'Quan 1', 'Phuong Ben Nghe', '123 Nguyen Hue', true, 201, 1442, '20101') RETURNING address_id",
                 userId, recipient, phone
         );
+    }
+
+    @Test
+    @DisplayName("TASK-0152: buyNow() rejects an ACTIVE legacy listing without a public revision and creates no order")
+    void buyNowRejectsListingWithoutPublicRevision() {
+        long buyerId = createUser("BUYER");
+        long sellerId = createUser("SELLER");
+        // Tin LEGACY chưa qua duyệt mới: ACTIVE nhưng không có public_revision_id.
+        long productId = queryForId(
+                "INSERT INTO og_compat.products(seller_id, category_id, title, description, listed_price, condition, status, workflow_model) " +
+                "VALUES (?, (SELECT min(category_id) FROM og_compat.categories), 'Legacy No Revision', 'Legacy QA fixture', 100000, 'GOOD', 'ACTIVE', 'LEGACY_V14') RETURNING product_id",
+                sellerId
+        );
+        jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) SELECT ?, min(category_id) FROM og_compat.categories", productId);
+        long buyerAddressId = createAddress(buyerId, "Buyer QA", "0900000001");
+        createAddress(sellerId, "Seller QA", "0900000002");
+
+        var request = new BuyNowRequest(productId, buyerAddressId, null, null, "LEGACY-NOREV-" + UUID.randomUUID());
+        assertThatThrownBy(() -> checkoutService.buyNow(buyerId, request))
+                .isInstanceOf(com.oldbutgold.shop.modules.catalog.application.ProductStateConflictException.class);
+
+        Long orders = jdbcTemplate.queryForObject("SELECT count(*) FROM og_compat.orders WHERE buyer_id = ?", Long.class, buyerId);
+        assertThat(orders).isZero();
+        String status = jdbcTemplate.queryForObject("SELECT status FROM og_compat.products WHERE product_id = ?", String.class, productId);
+        assertThat(status).isEqualTo("ACTIVE");
     }
 
     @Test

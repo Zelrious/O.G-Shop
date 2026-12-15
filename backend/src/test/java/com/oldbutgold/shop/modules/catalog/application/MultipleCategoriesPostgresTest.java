@@ -106,6 +106,17 @@ class MultipleCategoriesPostgresTest {
     }
 
     @Test
+    void searchTreatsLikeWildcardsLiterally() {
+        var product = sellerProducts.createProduct(sellerId, request(List.of(books), null, null));
+        activate(product.productId());
+        String title = "Category test " + sellerId;
+        assertThat(catalog.searchProducts(title, books, null, null, null, 0, 10, "newest").totalElements()).isEqualTo(1);
+        // Trước TASK-0154 '%' và '_' là ký tự đại diện nên khớp cả tin trên.
+        assertThat(catalog.searchProducts(title + "%", books, null, null, null, 0, 10, "newest").totalElements()).isZero();
+        assertThat(catalog.searchProducts("Category_test " + sellerId, books, null, null, null, 0, 10, "newest").totalElements()).isZero();
+    }
+
+    @Test
     void commitsMultipleCategoriesReplacesSelectionAndFiltersWithoutDuplicatePages() {
         var first = sellerProducts.createProduct(sellerId, request(List.of(electronics, books, electronics), null, null));
         assertThat(sellerProducts.getSellerProduct(sellerId, first.productId()).categories())

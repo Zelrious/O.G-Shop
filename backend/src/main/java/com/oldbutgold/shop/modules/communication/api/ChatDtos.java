@@ -15,10 +15,10 @@ public final class ChatDtos {
         public Read(long messageId){this(messageId,null,null);}
         public Read(long messageId,Instant readMark){this(messageId,readMark,null);}
     }
-    public record Proposal(@NotNull UUID clientId,@NotNull @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
+    public record Proposal(@NotNull UUID clientId,@NotNull @DecimalMin(value="1",message="Giá đề nghị phải từ 1đ trở lên.") @Digits(integer=15,fraction=0,message="Giá đề nghị phải là số nguyên đồng, tối đa 15 chữ số.") BigDecimal price,Instant expiresAt) {}
     public enum Decision { ACCEPT,REJECT,COUNTER,WITHDRAW }
     public record Decide(@NotNull UUID commandKey,@NotNull Decision action,@Min(0) long expectedVersion,
-                         @DecimalMin("1") @Digits(integer=15,fraction=0) BigDecimal price,Instant expiresAt) {}
+                         @DecimalMin(value="1",message="Giá đề nghị phải từ 1đ trở lên.") @Digits(integer=15,fraction=0,message="Giá đề nghị phải là số nguyên đồng, tối đa 15 chữ số.") BigDecimal price,Instant expiresAt) {}
     public record Conversation(long id,long buyerId,long sellerId,long productId,String title,String thumbnail,
                                String partnerName,String partnerAvatarUrl,String role,Instant lastActivity,String preview,long unread,
                                boolean blocked,boolean blockedByMe,String myBlockScope,boolean blockedByPeer) {

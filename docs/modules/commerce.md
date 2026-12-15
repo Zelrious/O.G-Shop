@@ -1,5 +1,9 @@
 # Commerce Module
 
+## API màn người bán chặn KTV/Admin — TASK-0154 / 2026-12-14
+
+- `SecurityConfig`: `/api/v1/commerce/seller/**` chỉ cho `BUYER`/`SELLER` (KTV/Admin 403). Không đòi riêng `SELLER` vì role nằm trong JWT sống 2 giờ, người bán vừa được duyệt sẽ bị chặn tới khi token làm mới; dữ liệu vẫn lọc theo `sellerId` trong `OrderManagementService`.
+
 ## Facade tín hiệu gợi ý cho catalog — TASK-0142 / 2026-12-06
 
 - `RecommendationSignalFacade` (`DefaultRecommendationSignalFacade` + `RecommendationSignalRepository`): `cartProducts(buyerId)` và `purchasedProducts(buyerId, since)` chỉ trả `productId` + thời điểm, tối đa 50 dòng; đơn `PAYMENT_PENDING`/`CANCELLED`/`REFUNDED`/`EXPIRED` không tính. Dùng bởi UC14 ở module catalog.

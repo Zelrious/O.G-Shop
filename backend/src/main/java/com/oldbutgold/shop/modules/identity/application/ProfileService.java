@@ -9,7 +9,6 @@ import com.oldbutgold.shop.modules.identity.infrastructure.persistence.RoleEntit
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerVerificationRepository;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserEntity;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserRepository;
-import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -75,7 +74,9 @@ public class ProfileService {
         UserEntity user = getUserOrThrow(userId);
         String currentPhone = user.getPhoneNumber() != null ? user.getPhoneNumber().trim() : "";
         String newPhone = request.phoneNumber() != null ? request.phoneNumber().trim() : "";
-        boolean isPhoneChanging = !currentPhone.isEmpty() && !newPhone.isEmpty() && !currentPhone.equals(newPhone);
+        // BR-UC05-02: mọi số mới (kể cả khi tài khoản đang để trống số) đều phải xác thực trước khi lưu.
+        // Xóa số (newPhone rỗng) không cần xác thực vì không đưa số mới nào vào tài khoản.
+        boolean isPhoneChanging = !newPhone.isEmpty() && !currentPhone.equals(newPhone);
 
         // Chặn trùng số điện thoại với tài khoản người dùng khác trên toàn hệ thống
         if (!newPhone.isEmpty() && !newPhone.equals(currentPhone)) {
@@ -171,11 +172,18 @@ public class ProfileService {
             String message
     ) {}
 
+    // Cùng định dạng với ProfileDtos (đầu số di động VN 03/05/07/08/09, có thể +84).
+    private static final java.util.regex.Pattern VN_PHONE_PATTERN =
+            java.util.regex.Pattern.compile("^(0|\\+84)[35789][0-9]{8}$");
+
     public PhoneAvailabilityResult checkPhoneAvailability(long userId, String phoneNumber) {
         if (phoneNumber == null || phoneNumber.isBlank()) {
             return new PhoneAvailabilityResult(false, "INVALID_FORMAT", "Số điện thoại không được để trống.");
         }
         String trimmed = phoneNumber.trim();
+        if (!VN_PHONE_PATTERN.matcher(trimmed).matches()) {
+            return new PhoneAvailabilityResult(false, "INVALID_FORMAT", "Số điện thoại không hợp lệ.");
+        }
         UserEntity user = getUserOrThrow(userId);
         String currentPhone = user.getPhoneNumber() != null ? user.getPhoneNumber().trim() : "";
         if (trimmed.equals(currentPhone)) {
@@ -228,7 +236,8 @@ public class ProfileService {
         UserEntity user = userRepository.findLockedById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy tài khoản."));
         if (!passwordEncoder.matches(request.currentPassword(), user.getPasswordHash())) {
-            throw new BadCredentialsException("Mật khẩu hiện tại không chính xác.");
+            // 400, không phải 401: phiên vẫn hợp lệ, frontend không được coi đây là hết phiên rồi đăng xuất.
+            throw new IllegalArgumentException("Mật khẩu hiện tại không chính xác.");
         }
         if (passwordEncoder.matches(request.newPassword(), user.getPasswordHash())) {
             throw new IllegalArgumentException("Mật khẩu mới không được trùng với mật khẩu cũ.");

@@ -1,5 +1,9 @@
 # Communication Module
 
+## Tìm kiếm escape ký tự đại diện — TASK-0154 / 2026-12-14
+
+- `ChatRepository.list/count` (tìm hội thoại theo tên tin), `searchBuyers` (người bán tìm người mua để chặn) và `ChatModerationRepository` (KTV lọc hồ sơ vi phạm) escape từ khóa bằng `SqlLikePatterns.escape`; `%`/`_` không còn khớp mọi dòng. PostgreSQL dùng `\` làm ký tự thoát mặc định của LIKE/ILIKE nên SQL không đổi.
+
 ## Kiểm duyệt ảnh chat bằng agent — TASK-0150 / 2026-12-07
 
 - Sửa theo review PR #54 (2026-12-08):

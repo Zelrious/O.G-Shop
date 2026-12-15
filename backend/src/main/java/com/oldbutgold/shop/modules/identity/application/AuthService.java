@@ -64,13 +64,13 @@ public class AuthService {
     public UserEntity authenticatePassword(String email, String password) {
         if (password == null || password.isBlank()
                 || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
-            throw new BadCredentialsException("Invalid credentials");
+            throw new InvalidLoginCredentialsException();
         }
         UserEntity user = users.findByEmail(normalizeEmail(email))
-                .orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
+                .orElseThrow(InvalidLoginCredentialsException::new);
         if (("UC83".equals(user.getIdentityWorkflow()) && user.getEmailVerifiedAt() == null)
                 || !passwordEncoder.matches(password, user.getPasswordHash())) {
-            throw new BadCredentialsException("Invalid credentials");
+            throw new InvalidLoginCredentialsException();
         }
         return user;
     }

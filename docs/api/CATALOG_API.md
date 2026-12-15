@@ -68,14 +68,14 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - **Quyền truy cập:** Công khai (Public).
 - **Mô tả:** Tìm kiếm, phân trang và sắp xếp các sản phẩm đang được mở bán công khai.
 - **Ràng buộc nghiệp vụ:**
-  - Chỉ trả về các sản phẩm có trạng thái `ACTIVE` và chưa bị xóa mềm (`deleted_at IS NULL`).
+  - Chỉ trả về các sản phẩm có trạng thái `ACTIVE`, chưa bị xóa mềm (`deleted_at IS NULL`) và đã có phiên bản công khai (`public_revision_id IS NOT NULL`). Tin LEGACY chưa qua quy trình duyệt mới không được công khai (TASK-0152); cùng điều kiện áp cho chi tiết, gợi ý, mua ngay, giỏ hàng và hồ sơ người bán công khai.
   - Tuyệt đối không trả về sản phẩm ở trạng thái `DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`, `REJECTED`.
 
 #### Query Parameters:
 
 | Parameter | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `query` | string | Không | null | Từ khóa tìm kiếm trong tiêu đề sản phẩm (không phân biệt hoa thường). |
+| `query` | string | Không | null | Từ khóa tìm kiếm trong tiêu đề sản phẩm (không phân biệt hoa thường). `%`, `_`, `\` được tìm đúng nghĩa đen (TASK-0154). |
 | `categoryId` | number | Không | null | Lọc theo bất kỳ danh mục đã gắn cho sản phẩm. |
 | `condition` | string | Không | null | Lọc theo tình trạng sản phẩm (`LIKE_NEW`, `GOOD`, `FAIR`, `POOR`, `FOR_PARTS`). |
 | `minPrice` | number | Không | null | Giá niêm yết tối thiểu (VND). Phải `<= maxPrice`. |
@@ -129,8 +129,8 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - **Mô tả:** Trả về toàn bộ thông tin chi tiết của một sản phẩm công khai.
 - **Ghi lượt xem (TASK-0142):** mặc định ghi một sự kiện `VIEW` cho người xem (hoặc khách). `track=false` dùng cho kiểm tra tình trạng (giỏ hàng, trước khi mở trang từ gợi ý) và không ghi. Cùng người xem với cùng món trong 10 phút chỉ ghi một lần, kể cả khi request đến song song.
 - **Ràng buộc nghiệp vụ:**
-  - Chỉ trả về sản phẩm nếu đang ở trạng thái `ACTIVE` và chưa bị xóa mềm.
-  - Nếu sản phẩm không tồn tại hoặc ở trạng thái khác (`DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`), trả về HTTP 404 `PRODUCT_NOT_FOUND`.
+  - Chỉ trả về sản phẩm nếu đang ở trạng thái `ACTIVE`, chưa bị xóa mềm và đã có phiên bản công khai.
+  - Nếu sản phẩm không tồn tại, ở trạng thái khác (`DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`) hoặc chưa có phiên bản công khai, trả về HTTP 404 `PRODUCT_NOT_FOUND`.
 
 #### Phản hồi thành công (HTTP 200 OK):
 

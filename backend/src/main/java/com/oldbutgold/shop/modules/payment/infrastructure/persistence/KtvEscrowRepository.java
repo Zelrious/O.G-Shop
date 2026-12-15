@@ -158,7 +158,7 @@ public class KtvEscrowRepository {
 
         if (searchQuery != null && !searchQuery.isBlank()) {
             String trimmed = searchQuery.trim();
-            String like = "%" + trimmed.toLowerCase(Locale.ROOT) + "%";
+            String like = "%" + com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(trimmed.toLowerCase(Locale.ROOT)) + "%";
             Long parsedOrderId = tryParseOrderId(trimmed);
             if (parsedOrderId != null) {
                 sql.append("""

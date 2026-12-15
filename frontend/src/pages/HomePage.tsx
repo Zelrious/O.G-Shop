@@ -367,7 +367,7 @@ export const HomePage: React.FC = () => {
               <span><Icon name="clock" /></span>
             </div>
             <div className="og-hero-trust-content">
-              <div className="og-hero-trust-title">48h kiểm tra hàng sau nhận</div>
+              <div className="og-hero-trust-title">3 ngày kiểm tra hàng sau nhận</div>
               <div className="og-hero-trust-desc">Thời gian trải nghiệm và khiếu nại minh bạch</div>
             </div>
           </div>
@@ -576,7 +576,8 @@ export const HomePage: React.FC = () => {
               { key: 'LIKE_NEW', label: 'Như mới' },
               { key: 'GOOD', label: 'Khá tốt' },
               { key: 'FAIR', label: 'Chấp nhận được' },
-              { key: 'VINTAGE', label: 'Đồ cổ' },
+              { key: 'POOR', label: 'Có hao mòn' },
+              { key: 'FOR_PARTS', label: 'Lấy linh kiện' },
             ].map((cond) => (
               <button
                 key={cond.key}

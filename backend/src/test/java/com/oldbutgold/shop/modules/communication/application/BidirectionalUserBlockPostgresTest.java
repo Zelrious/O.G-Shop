@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.communication.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.oldbutgold.shop.modules.catalog.application.CatalogService;
 import com.oldbutgold.shop.modules.catalog.application.ProductNotFoundException;
 import com.oldbutgold.shop.modules.commerce.application.CheckoutDtos.BuyNowRequest;
@@ -105,6 +106,7 @@ class BidirectionalUserBlockPostgresTest {
                     "INSERT INTO og_compat.product_categories(product_id, category_id) SELECT ?, min(category_id) FROM og_compat.categories",
                     pid
             );
+            PublicRevisionTestFixture.publish(jdbc, pid);
             return pid;
         });
     }

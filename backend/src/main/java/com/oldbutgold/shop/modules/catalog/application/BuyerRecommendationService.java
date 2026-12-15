@@ -224,6 +224,7 @@ public class BuyerRecommendationService {
         int limit = Math.min(Math.max(requestedLimit, 1), MAX_LIMIT);
         ProductEntity source = productRepository
                 .findByIdAndStatusAndDeletedAtIsNull(productId, ProductEntity.STATUS_ACTIVE)
+                .filter(ProductEntity::isPubliclyListed)
                 .orElse(null);
         if (source == null) {
             return new CatalogDtos.RecommendationResponse(List.of(), 0, CatalogDtos.RecommendationResponse.SIMILAR);
@@ -377,8 +378,7 @@ public class BuyerRecommendationService {
     private static boolean isRecommendable(ProductEntity product, long viewerId, Set<Long> blockedSellerIds,
                                            Set<Long> excludedProductIds) {
         return product != null
-                && ProductEntity.STATUS_ACTIVE.equals(product.getStatus())
-                && product.getDeletedAt() == null
+                && product.isPubliclyListed()
                 && product.getSellerId() != viewerId
                 && !blockedSellerIds.contains(product.getSellerId())
                 && !excludedProductIds.contains(product.getId());
@@ -391,7 +391,7 @@ public class BuyerRecommendationService {
     private List<ProductEntity> popularProducts(long buyerId, Set<Long> blockedSellerIds, Set<Long> excludedProductIds,
                                                 Instant now, int limit) {
         StringBuilder where = new StringBuilder(
-                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.seller_id <> ?");
+                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.seller_id <> ?");
         List<Object> args = new ArrayList<>();
         args.add(Timestamp.from(now.minus(POPULAR_WINDOW)));
         args.add(buyerId);
@@ -605,7 +605,7 @@ public class BuyerRecommendationService {
         }
 
         StringBuilder where = new StringBuilder(
-                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.seller_id <> ?");
+                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.seller_id <> ?");
         if (!blockedSellerIds.isEmpty()) {
             where.append(" AND p.seller_id NOT IN (")
                     .append(blockedSellerIds.stream().map(id -> "?").collect(Collectors.joining(",")))

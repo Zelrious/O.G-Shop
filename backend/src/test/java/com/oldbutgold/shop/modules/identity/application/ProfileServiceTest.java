@@ -13,7 +13,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.Clock;
@@ -85,6 +84,17 @@ class ProfileServiceTest {
     }
 
     @Test
+    @DisplayName("Kiểm tra SĐT khả dụng báo sai định dạng trước khi tra trùng (TASK-0154 #5)")
+    void checkPhoneAvailability_InvalidFormat_ReturnsInvalidFormat() {
+        for (String bad : new String[]{"abc", "0|12345678", "0123456789", "09012345678"}) {
+            ProfileService.PhoneAvailabilityResult result = profileService.checkPhoneAvailability(1L, bad);
+            assertThat(result.available()).as(bad).isFalse();
+            assertThat(result.reason()).as(bad).isEqualTo("INVALID_FORMAT");
+        }
+        org.mockito.Mockito.verifyNoInteractions(userRepository);
+    }
+
+    @Test
     @DisplayName("Đổi mật khẩu thất bại khi nhập sai mật khẩu hiện tại")
     void changePassword_WrongCurrentPassword_ThrowsException() {
         UserEntity user = new UserEntity("buyer@example.com", "correct_hash", "Nguyễn Văn A", "0901234567", clock.instant());
@@ -92,7 +102,7 @@ class ProfileServiceTest {
         when(passwordEncoder.matches("wrong_pass", "correct_hash")).thenReturn(false);
 
         assertThatThrownBy(() -> profileService.changePassword(1L, new ProfileDtos.ChangePasswordRequest("wrong_pass", "new_pass_123")))
-                .isInstanceOf(BadCredentialsException.class)
+                .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Mật khẩu hiện tại không chính xác");
     }
 
@@ -436,6 +446,42 @@ class ProfileServiceTest {
         assertThatThrownBy(() -> profileService.updateProfile(1L, request))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("yêu cầu nhập mã OTP");
+    }
+
+    @Test
+    @DisplayName("Thêm SĐT khi tài khoản đang để trống số vẫn phải có OTP (BR-UC05-02)")
+    void updateProfile_AddPhoneWhenEmpty_WithoutOtp_ThrowsException() {
+        UserEntity user = new UserEntity("buyer@example.com", "hash", "Nguyễn Văn C", null, clock.instant());
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(ekycRepository.findApprovedReferenceAsset(1L)).thenReturn(Optional.empty());
+
+        ProfileDtos.UpdateProfileRequest request = new ProfileDtos.UpdateProfileRequest(
+                "Nguyễn Văn C", "0909999777", null, null, null, null
+        );
+
+        assertThatThrownBy(() -> profileService.updateProfile(1L, request))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("yêu cầu nhập mã OTP");
+        assertThat(user.getPhoneNumber()).isNull();
+        verify(userRepository, never()).save(any(UserEntity.class));
+    }
+
+    @Test
+    @DisplayName("Xóa trống SĐT rồi đặt số mới không được bỏ qua OTP")
+    void updateProfile_ClearThenSetPhone_RequiresOtpForSecondStep() {
+        UserEntity user = new UserEntity("buyer@example.com", "hash", "Nguyễn Văn C", "0901234569", clock.instant());
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(ekycRepository.findApprovedReferenceAsset(1L)).thenReturn(Optional.empty());
+        when(userRepository.save(any(UserEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+        profileService.updateProfile(1L, new ProfileDtos.UpdateProfileRequest("Nguyễn Văn C", "", null, null, null, null));
+        assertThat(user.getPhoneNumber()).isNull();
+
+        assertThatThrownBy(() -> profileService.updateProfile(1L,
+                new ProfileDtos.UpdateProfileRequest("Nguyễn Văn C", "0909999777", null, null, null, null)))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("yêu cầu nhập mã OTP");
+        assertThat(user.getPhoneNumber()).isNull();
     }
 
     @Test

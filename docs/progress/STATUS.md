@@ -1,5 +1,16 @@
 # Project Status
 
+## Sửa lỗi mức TB/Thấp từ tổng kiểm thử (nhóm A) — TASK-0154 / 2026-12-14
+
+- Đăng nhập sai báo "Email hoặc mật khẩu không đúng." (lỗi phiên giữ thông báo cũ); regex SĐT `[35789]`, kiểm SĐT khả dụng báo sai định dạng; tìm kiếm escape `%`/`_`; giá đề nghị lẻ báo lỗi tiếng Việt; CSV báo cáo `attachment`, `cutoffAt` muộn hơn hiện tại quá 5 phút → 400; trang chủ "3 ngày kiểm tra hàng"; KTV/Admin gọi `/commerce/seller/**` → 403.
+- Đợt 2: helper `SqlLikePatterns` escape `%`/`_` cho mọi ô tìm kiếm còn lại (chat, kiểm duyệt chat, tài khoản KTV, voucher, escrow KTV). Đợt 3: sửa fixture `ChatOfferPostgresTest` (37/37) và `VouchersPostgresTest` (13/13, thêm `commandKey`) sau TASK-0152 #10; 11 bộ tạo tin/mua hàng khác đạt không cần sửa. Đợt 4: 5 ca test theo thời migration đổi từ số đếm cứng sang so với DB migrate sạch; xác nhận sổ xu vẫn chỉ ghi thêm ở bảng gốc — DatabaseExpansion 34/34, AuthFlows 19/19, EmailRegistration 12/12.
+- Kiểm chứng: unit backend 1896/0 lỗi; ca Postgres tìm hội thoại mới đạt; Postgres MultipleCategories 3/3, Pr2AdminReports 6/6, ChatOffer 37/37, Vouchers 13/13, DatabaseExpansion 34/34, AuthFlows 19/19, EmailRegistration 12/12; frontend tsc/eslint, vitest pages 118. Chưa thử app thật. [Task](active/TASK-0154-qa-medium-low-fixes.md)
+
+## Sửa lỗi mức Cao từ tổng kiểm thử — TASK-0152 / 2026-12-09
+
+- Đổi mật khẩu sai mật khẩu hiện tại trả 400 (không còn 401 làm đăng xuất); thêm số điện thoại khi tài khoản đang để trống số nay bắt buộc OTP; bộ lọc tình trạng ở trang chủ/header bỏ "Đồ cổ", thêm "Có hao mòn" và "Lấy linh kiện"; tin ACTIVE chưa có phiên bản công khai bị ẩn ở tìm kiếm/chi tiết/gợi ý/hồ sơ người bán và mua ngay trả 409 (khớp giỏ hàng).
+- Kiểm chứng: unit backend 1327/0 lỗi, `AuthFlowsPostgresTest` đạt, frontend tsc/eslint/vitest 436; 7 bộ Postgres có fixture tin không phiên bản nay dùng `PublicRevisionTestFixture` và đạt; toàn bộ backend 1858/0 lỗi (sau khi chạy lại 20 bộ bị V77 của phiên song song làm hỏng); đã thử cả 4 lỗi trên app thật. 14 tin seed `[TEST P…]` không còn công khai. #11 (hủy đơn đã thanh toán) tách TASK-0153. [Task](active/TASK-0152-qa-high-priority-fixes.md)
+
 ## Kiểm duyệt ảnh chat bằng agent (giai đoạn 1) — TASK-0150 / 2026-12-07
 
 - Ảnh gửi trong chat chờ agent AI quét trước khi người nhận thấy (tối đa 120 giây; agent lỗi thì vẫn giao và chuyển KTV). Agent chặn chắc chắn → ảnh ẩn với người nhận + hồ sơ KTV; nghi ngờ → vẫn giao + hồ sơ KTV. KTV bác nghi vấn thì ảnh được giao lại, xác nhận vi phạm thì ảnh bị ẩn. Mặc định tắt (`CHAT_MEDIA_SCAN_ENABLED`).

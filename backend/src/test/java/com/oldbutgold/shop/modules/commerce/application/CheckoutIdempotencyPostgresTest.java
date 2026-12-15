@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.commerce.application;
 
+import com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderEntity;
 import com.oldbutgold.shop.modules.commerce.infrastructure.persistence.OrderRepository;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
@@ -141,6 +142,7 @@ class CheckoutIdempotencyPostgresTest {
                     sellerId, categoryId, price
             );
             jdbcTemplate.update("INSERT INTO og_compat.product_categories(product_id, category_id) VALUES (?, ?)", pId, categoryId);
+            PublicRevisionTestFixture.publish(jdbcTemplate, pId);
             return pId;
         });
     }

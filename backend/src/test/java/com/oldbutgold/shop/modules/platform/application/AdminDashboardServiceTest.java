@@ -108,6 +108,20 @@ class AdminDashboardServiceTest {
     }
 
     @Test
+    void testFutureCutoffBeyondClockSkewIsRejectedButSmallSkewIsAccepted() {
+        java.time.Instant now = fixedNow;
+        assertThrows(IllegalArgumentException.class, () ->
+                service.getUsersReport(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10), "Asia/Ho_Chi_Minh", "MONTH",
+                        now.plus(java.time.Duration.ofHours(1))));
+        assertThrows(IllegalArgumentException.class, () ->
+                service.getRevenueReport(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10), "Asia/Ho_Chi_Minh", "MONTH",
+                        now.plus(java.time.Duration.ofDays(30))));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() ->
+                service.getUsersReport(LocalDate.of(2026, 11, 1), LocalDate.of(2026, 11, 10), "Asia/Ho_Chi_Minh", "MONTH",
+                        now.plusSeconds(60)));
+    }
+
+    @Test
     void testEscapeCsvNeutralizesFormulaInjectionAndQuotesSpecialChars() {
         assertEquals("", AdminDashboardService.escapeCsv(null));
         assertEquals("'=SUM(A1:A2)", AdminDashboardService.escapeCsv("=SUM(A1:A2)"));

@@ -23,9 +23,9 @@ public class ChatRepository {
         return jdbc.query("""
             SELECT c.* FROM public.conversations c WHERE c.record_type='conversations' AND ? IN(c.buyer_id,c.seller_id)
             AND c.product_title_snapshot ILIKE '%'||?||'%' ORDER BY c.last_activity_at DESC,c.conversation_id DESC LIMIT ? OFFSET ?
-            """,this::mapThread,actor,query,size,(long)page*size);
+            """,this::mapThread,actor,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query),size,(long)page*size);
     }
-    public long count(long actor,String query){return jdbc.queryForObject("SELECT count(*) FROM public.conversations WHERE record_type='conversations' AND ? IN(buyer_id,seller_id) AND product_title_snapshot ILIKE '%'||?||'%'",Long.class,actor,query);}
+    public long count(long actor,String query){return jdbc.queryForObject("SELECT count(*) FROM public.conversations WHERE record_type='conversations' AND ? IN(buyer_id,seller_id) AND product_title_snapshot ILIKE '%'||?||'%'",Long.class,actor,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query));}
     /** TASK-0150: ảnh đang chờ agent quét chỉ ẩn với người nhận trong khoảng này, sau đó vẫn giao (an toàn khi worker dừng). */
     public static final int SCAN_PENDING_GRACE_SECONDS=120;
     /** Ảnh người nhận chưa được thấy: bị chặn, hoặc đang chờ quét trong {@link #SCAN_PENDING_GRACE_SECONDS}. Khớp {@code ChatMediaScan.hiddenFromRecipient}. */
@@ -252,7 +252,7 @@ public class ChatRepository {
         WHERE u.user_id<>? AND u.deleted_at IS NULL AND (public.og_has_role(u.user_id,'BUYER') OR public.og_has_role(u.user_id,'SELLER'))
           AND NOT public.og_has_role(u.user_id,'KTV') AND NOT public.og_has_role(u.user_id,'ADMIN')
           AND (u.full_name ILIKE '%'||?||'%' OR u.user_id::text=?) ORDER BY u.user_id DESC LIMIT 20
-        """,seller,query,query);}
+        """,seller,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query),query);}
     public void logModeration(long conversationId, long senderId, String originalContent, String maskedContent, String violationType, String triggeredRule) {
         logModerationReturningId(conversationId, senderId, originalContent, maskedContent, violationType, triggeredRule);
     }
