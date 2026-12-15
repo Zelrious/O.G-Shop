@@ -82,6 +82,19 @@ class ChatOfferPostgresTest {
         var b=propose();assertThat(b.id()).isNotEqualTo(a.id());var history=chat.detail(buyer,conversation,null,50).offers();assertThat(history).extracting(Offer::status).containsExactly("SUPERSEDED","PENDING");assertThat(history.getFirst().closedReason()).isEqualTo("SUPERSEDED_BY_NEW_OFFER");assertThat(id("SELECT count(*) FROM public.offers WHERE conversation_id=? AND status='PENDING'",conversation)).isEqualTo(1);
         assertThatThrownBy(()->offers.decide(seller,a.id(),decide(Decision.ACCEPT,0))).isInstanceOf(CommunicationException.class).extracting(e->((CommunicationException)e).code()).isEqualTo("OFFER_SUPERSEDED");assertThat(offers.decide(seller,b.id(),decide(Decision.ACCEPT,0)).status()).isEqualTo("ACCEPTED");}
     @Test void counterChainCanBeAcceptedAndRetried(){var a=propose();var command=new Decide(UUID.randomUUID(),Decision.COUNTER,0,new BigDecimal("85000"),null);var b=offers.decide(seller,a.id(),command);assertThat(b.parentId()).isEqualTo(a.id());assertThat(offers.decide(seller,a.id(),command).id()).isEqualTo(b.id());var accept=decide(Decision.ACCEPT,0);var accepted=offers.decide(buyer,b.id(),accept);assertThat(offers.decide(buyer,b.id(),accept).id()).isEqualTo(accepted.id());assertThat(chat.detail(buyer,conversation,null,50).offers()).extracting(Offer::status).containsExactly("COUNTERED","ACCEPTED");assertThat(j.queryForObject("SELECT status FROM og_compat.products WHERE product_id=?",String.class,product)).isEqualTo("ACTIVE");}
+    /** TASK-0155 (#12, NEG-05): đề nghị và trả giá khác không vượt giá niêm yết 100.000đ của fixture; bằng giá vẫn nhận. */
+    @Test void offerAndCounterCannotExceedListedPrice(){
+        long before=id("SELECT count(*) FROM public.outbox_events");
+        assertThatThrownBy(()->offers.propose(buyer,conversation,new Proposal(UUID.randomUUID(),new BigDecimal("100001"),null)))
+                .isInstanceOf(CommunicationException.class).extracting(e->((CommunicationException)e).code()).isEqualTo("OFFER_PRICE_ABOVE_LISTED");
+        assertThat(chat.detail(buyer,conversation,null,50).offers()).isEmpty();
+        assertThat(id("SELECT count(*) FROM public.outbox_events")).isEqualTo(before);
+        var a=offers.propose(buyer,conversation,new Proposal(UUID.randomUUID(),new BigDecimal("100000"),null));
+        assertThat(a.status()).isEqualTo("PENDING");
+        assertThatThrownBy(()->offers.decide(seller,a.id(),new Decide(UUID.randomUUID(),Decision.COUNTER,0,new BigDecimal("120000"),null)))
+                .isInstanceOf(CommunicationException.class).extracting(e->((CommunicationException)e).code()).isEqualTo("OFFER_PRICE_ABOVE_LISTED");
+        assertThat(chat.detail(buyer,conversation,null,50).offers().getFirst().status()).isEqualTo("PENDING");
+    }
     @Test void invalidCounterRollsBackOldOfferAndOutbox(){var a=propose();long before=id("SELECT count(*) FROM public.outbox_events");assertThatThrownBy(()->offers.decide(seller,a.id(),new Decide(UUID.randomUUID(),Decision.COUNTER,0,BigDecimal.ZERO,null))).isInstanceOf(CommunicationException.class);assertThat(chat.detail(buyer,conversation,null,50).offers().getFirst().status()).isEqualTo("PENDING");assertThat(id("SELECT count(*) FROM public.outbox_events")).isEqualTo(before);}
     @Test void rejectAndWithdrawRequireCorrectActorAndVersion(){var a=propose();assertThatThrownBy(()->offers.decide(seller,a.id(),decide(Decision.WITHDRAW,0))).isInstanceOf(CommunicationException.class);assertThatThrownBy(()->offers.decide(seller,a.id(),decide(Decision.REJECT,9))).isInstanceOf(CommunicationException.class);assertThat(offers.decide(seller,a.id(),decide(Decision.REJECT,0)).status()).isEqualTo("REJECTED");var b=propose();assertThat(offers.decide(buyer,b.id(),decide(Decision.WITHDRAW,0)).status()).isEqualTo("WITHDRAWN");}
     // TASK-0149: chỉ đổi nội dung (content_revision) làm mất hiệu lực; version tăng do giữ hàng thì không.

@@ -1,9 +1,21 @@
 # Project Backlog
 
+## TASK-0156 — Số lượng khi đăng tin (#9) / chưa làm
+
+- [ ] Thêm số lượng vào `CreateOrUpdateProductRequest`, phiên bản tin và form đăng tin (DB đã có `quantity_total`/`quantity_held`/`quantity_sold`, trigger giữ hàng V17).
+- [ ] Bán một phần: tin còn `ACTIVE` tới khi hết; rà checkout, giỏ hàng, trả giá ("Cho 1 món"), phí đăng tin theo số lượng.
+- [ ] Cần duyệt phạm vi trước khi làm (BR-UC15-01, BR-UC12-04).
+
+## TASK-0155 — Trần giá đề nghị (#12) và tin hết hàng (#8) / đã commit
+
+- [x] #12 chặn đề nghị/trả giá khác vượt giá niêm yết (backend + `OfferDialog`).
+- [x] #8 tin hết hàng vẫn công khai kèm nhãn; mua/giỏ/trả giá chặn; gợi ý lọc còn hàng; `CATALOG_API.md`, `CHAT_OFFER_API.md`.
+- [ ] Thử trên app thật (sau khi xử lý migration V77 chưa commit của TASK-0153 để không áp vào DB dev).
+
 ## TASK-0154 — Sửa lỗi TB/Thấp từ tổng kiểm thử (nhóm A) / đã commit
 
 - [x] #1, #2, #5, #6, #13, #14, #15, chặn KTV/Admin gọi API người bán.
-- [ ] Chốt nhóm B: #8 tin hết hàng (đặc tả vs `CATALOG_API.md`), #9 số lượng tin, #12 đề nghị giá vượt giá niêm yết.
+- [x] Chốt nhóm B (2026-12-15): #12 và #8 làm ở TASK-0155; #9 tách TASK-0156.
 - [x] Escape LIKE ở các ô tìm kiếm KTV/Admin/chat/escrow còn lại (`SqlLikePatterns`).
 - [x] Sửa fixture `ChatOfferPostgresTest`, `VouchersPostgresTest`; chạy lại 11 bộ tạo tin/mua hàng khác (đạt).
 - [x] Cập nhật ca theo thời migration lỗi thời (DatabaseExpansion, AuthFlows, EmailRegistration) sang bất biến so với DB migrate sạch.

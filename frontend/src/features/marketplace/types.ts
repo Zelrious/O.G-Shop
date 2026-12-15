@@ -34,6 +34,8 @@ export interface ProductSummary {
   createdAt: string;
   agreedPrice?: number | null;
   acceptedOfferId?: number | null;
+  /** Tin vẫn công khai nhưng đã hết hàng: hiện nhãn "Hết hàng", không mua được. */
+  soldOut?: boolean;
 }
 
 export interface ProductDetail {
@@ -59,6 +61,8 @@ export interface ProductDetail {
   acceptedOfferId?: number | null;
   returnAllowed?: boolean | null;
   quantityAvailable?: number | null;
+  /** Tin vẫn công khai nhưng đã hết hàng: hiện nhãn "Hết hàng", khóa mua và trả giá. */
+  soldOut?: boolean;
 }
 
 export interface PageResponse<T> {

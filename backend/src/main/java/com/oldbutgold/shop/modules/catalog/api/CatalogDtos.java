@@ -113,7 +113,9 @@ public final class CatalogDtos {
             Instant createdAt,
             List<CategoryResponse> categories,
             BigDecimal agreedPrice,
-            Long acceptedOfferId
+            Long acceptedOfferId,
+            /** TASK-0155: tin công khai nhưng hết hàng; giao diện hiện nhãn "Hết hàng" và khóa mua. */
+            boolean soldOut
     ) {
         public static ProductSummaryResponse from(ProductEntity product,
                                                   List<CategoryEntity> categories,
@@ -142,7 +144,8 @@ public final class CatalogDtos {
                     product.getCreatedAt(),
                     categories.stream().map(CategoryResponse::from).toList(),
                     agreedPrice,
-                    acceptedOfferId
+                    acceptedOfferId,
+                    product.isSoldOut()
             );
         }
     }
@@ -169,7 +172,9 @@ public final class CatalogDtos {
             BigDecimal agreedPrice,
             Long acceptedOfferId,
             Boolean returnAllowed,
-            Integer quantityAvailable
+            Integer quantityAvailable,
+            /** TASK-0155: xem ProductSummaryResponse.soldOut. */
+            boolean soldOut
     ) {
         public static ProductDetailResponse from(ProductEntity product,
                                                  List<CategoryEntity> categories,
@@ -212,7 +217,9 @@ public final class CatalogDtos {
                     agreedPrice,
                     acceptedOfferId,
                     product.getReturnAllowed(),
-                    product.getQuantityAvailable()
+                    // Tin LEGACY đang giữ có thể chưa ghi quantity_held: khi hết hàng luôn báo 0 khả dụng.
+                    product.isSoldOut() ? Integer.valueOf(0) : product.getQuantityAvailable(),
+                    product.isSoldOut()
             );
         }
     }

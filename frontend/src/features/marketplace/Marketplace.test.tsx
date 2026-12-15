@@ -68,6 +68,22 @@ describe('ProductCard Component', () => {
     expect(screen.getByText(/Chưa có ảnh/)).toBeInTheDocument();
   });
 
+  it('shows a "Hết hàng" badge only for sold-out listings (TASK-0155)', () => {
+    const view = render(
+      <MemoryRouter>
+        <ProductCard product={{ ...mockProductSummary, soldOut: true }} />
+      </MemoryRouter>
+    );
+    expect(screen.getByTestId('product-card-sold-out')).toHaveTextContent('Hết hàng');
+    expect(screen.getByRole('link', { name: /hết hàng/ })).toBeInTheDocument();
+    view.rerender(
+      <MemoryRouter>
+        <ProductCard product={{ ...mockProductSummary, soldOut: false }} />
+      </MemoryRouter>
+    );
+    expect(screen.queryByTestId('product-card-sold-out')).not.toBeInTheDocument();
+  });
+
   it('renders agreed price, badge "Giá của bạn", and struck-through original price when agreedPrice exists', () => {
     const agreedProduct: ProductSummary = {
       ...mockProductSummary,
