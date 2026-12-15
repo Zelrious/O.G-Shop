@@ -124,6 +124,16 @@ export const ordersApi = {
     return handleResponse<OrderActionResponse>(res);
   },
 
+  /** UC30 4a / UC82: Người bán từ chối nhận đơn đã thanh toán (bắt buộc lý do). */
+  async rejectSellerOrder(orderId: number, reason: string): Promise<OrderActionResponse> {
+    const res = await authApi.authorizedFetch(`/commerce/seller/orders/${orderId}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    return handleResponse<OrderActionResponse>(res);
+  },
+
   async shipSellerOrder(orderId: number): Promise<OrderShipmentActionResponse> {
     const res = await authApi.authorizedFetch(`/commerce/seller/orders/${orderId}/ship`, {
       method: 'POST',

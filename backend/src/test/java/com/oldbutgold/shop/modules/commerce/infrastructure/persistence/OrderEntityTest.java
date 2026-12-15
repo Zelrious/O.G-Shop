@@ -206,4 +206,26 @@ class OrderEntityTest {
         assertThat(order.getStatus()).isEqualTo(OrderEntity.STATUS_COMPLETED);
         assertThat(order.getCompletedAt()).isEqualTo(completeTime);
     }
+
+    @Test
+    @DisplayName("TASK-0153: đơn LEGACY_V14 có hạn tiếp nhận = lúc đủ điều kiện thanh toán + 2 ngày; quá hạn chỉ tính khi còn PAID_HELD")
+    void legacyPaidOrderGetsSellerAcceptDeadline() {
+        OrderEntity order = createSampleOrder();
+        Instant tPay = Instant.parse("2026-10-18T10:05:00Z");
+        order.markPaidHeld(tPay);
+        assertThat(order.getSellerAcceptDueAt()).isEqualTo(tPay.plus(java.time.Duration.ofDays(2)));
+        assertThat(order.isSellerAcceptOverdue(tPay.plus(java.time.Duration.ofDays(2)))).isFalse();
+        assertThat(order.isSellerAcceptOverdue(tPay.plus(java.time.Duration.ofDays(2)).plusSeconds(1))).isTrue();
+        order.confirmBySeller(tPay.plusSeconds(60));
+        assertThat(order.isSellerAcceptOverdue(tPay.plus(java.time.Duration.ofDays(3)))).isFalse();
+    }
+
+    @Test
+    @DisplayName("TASK-0153: đơn UC83 không bị entity ghi đè hạn tiếp nhận (service ghi từ bằng chứng thanh toán)")
+    void uc83OrderDeadlineNotOverwritten() {
+        OrderEntity order = createSampleOrder();
+        order.setWorkflowModel("UC83");
+        order.markPaidHeld(Instant.parse("2026-10-18T10:05:00Z"));
+        assertThat(order.getSellerAcceptDueAt()).isNull();
+    }
 }

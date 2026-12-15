@@ -337,6 +337,26 @@ public class OrderEntity {
         }
         this.status = STATUS_PAID_HELD;
         this.updatedAt = now;
+        applyLegacySellerAcceptDeadline(now);
+    }
+
+    /** Hạn Người bán tiếp nhận đơn (BR-UC30-04): 2 ngày từ khi đủ điều kiện thanh toán. */
+    public static final java.time.Duration SELLER_ACCEPT_WINDOW = java.time.Duration.ofDays(2);
+
+    /**
+     * TASK-0153: đơn LEGACY_V14 trước đây không có hạn tiếp nhận nên không bao giờ tự hủy. Đơn UC83 do
+     * service ghi hạn từ bằng chứng thanh toán (trigger DB đòi đúng paid_confirmed_at + 2 ngày) nên không đụng tới.
+     */
+    private void applyLegacySellerAcceptDeadline(Instant eligibleAt) {
+        if (this.sellerAcceptDueAt == null && "LEGACY_V14".equals(this.workflowModel) && eligibleAt != null) {
+            this.sellerAcceptDueAt = eligibleAt.plus(SELLER_ACCEPT_WINDOW);
+        }
+    }
+
+    /** true khi đơn còn chờ tiếp nhận nhưng đã quá hạn tiếp nhận. */
+    public boolean isSellerAcceptOverdue(Instant now) {
+        return STATUS_PAID_HELD.equals(this.status) && this.sellerAcceptDueAt != null
+                && now != null && now.isAfter(this.sellerAcceptDueAt);
     }
 
     public void confirmBySeller(Instant now) {
@@ -374,6 +394,7 @@ public class OrderEntity {
         }
         this.status = STATUS_PAID_HELD;
         this.updatedAt = now;
+        applyLegacySellerAcceptDeadline(now);
     }
 
     public void cancelFromReview(String reason, Instant now) {

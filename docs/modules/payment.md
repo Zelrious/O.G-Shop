@@ -1,8 +1,17 @@
 # Payment Module
 
+
 ## Tìm kiếm escrow KTV escape ký tự đại diện — TASK-0154 / 2026-12-14
 
 - `KtvEscrowRepository.findAllEscrowOrders` escape từ khóa bằng `SqlLikePatterns.escape` trước khi ghép `%…%`.
+
+## Hoàn tiền khi hủy đơn đã thanh toán (UC82 → UC83) — TASK-0153 / 2026-12-09
+
+- `OrderCancellationRefundFacade` / `DefaultOrderCancellationRefundFacade` (`Propagation.MANDATORY`, caller đã khóa đơn và ghi `CANCELLED`). Xác nhận giả lập ngay trong transaction (`provider = INTERNAL_SIMULATED`, `provider_operation_id = SIM-CANCEL-{opId}`).
+- UC83: mỗi `order_fund_components` còn khả dụng → một `settlement_operation` `cause_type='CANCELLATION'`, `command_key = UC82:CANCEL:{orderId}:{componentId}` (unique): `GOODS_CASH`/`SHIPPING_CASH` → `REFUND_BUYER` cho Người mua (đúng bằng `confirmed_amount`), `PLATFORM_*` (phần giảm bằng xu/voucher nền tảng) → `RETURN_PLATFORM`. Trigger DB cộng `refunded_amount`. `LATE_PAYMENT_CASH` để luồng đối soát.
+- LEGACY_V14: `payments` `HELD → REFUNDED` toàn bộ (`refund_amount = amount`); đã `REFUNDED` thì bỏ qua. Dòng `payments` của đơn UC83 mua ngay cũng được chuyển, nhưng số tiền báo lấy từ settlement để không đếm hai lần.
+- Xu: trả đủ số xu đã trừ của đơn (bút toán `DEBIT_CHECKOUT` gắn đơn; đơn trong nhóm dùng `getCanonicalDebitedCoinsOrFailClosed`) trừ phần đã `CREDIT_REFUND`; khóa `users` trước khi tính; `command_key = UC82:CANCEL:COIN:{orderId}`; `expires_at` theo D-10. Đơn có giảm xu mà không thấy bút toán → dừng, không đoán. Voucher không cấp lại.
+- `SettlementReconciliationScheduler` không đụng op hủy (chỉ quét op có `case_decision_id`).
 
 ## Phiếu thanh toán đủ dòng giảm giá và tên cửa hàng — TASK-0137 / 2026-12-05
 

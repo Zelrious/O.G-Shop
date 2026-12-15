@@ -29,6 +29,14 @@ public class OrderExpiryScheduler {
         this.orderNotifications = orderNotifications;
     }
 
+    private OrderCancellationService orderCancellationService;
+
+    /** TASK-0153 BR-UC30-04: tự hủy đơn đã thanh toán khi Người bán quá hạn tiếp nhận. */
+    @Autowired(required = false)
+    public void setOrderCancellationService(OrderCancellationService orderCancellationService) {
+        this.orderCancellationService = orderCancellationService;
+    }
+
     @Autowired(required = false)
     public void setClock(Clock clock) {
         if (clock != null) this.clock = clock;
@@ -43,6 +51,16 @@ public class OrderExpiryScheduler {
             }
         } catch (Exception e) {
             log.error("OrderExpiryScheduler gặp lỗi khi dọn dẹp đơn quá hạn: {}", e.getMessage(), e);
+        }
+        if (orderCancellationService != null) {
+            try {
+                int overdue = orderCancellationService.cancelOverdueSellerAcceptance();
+                if (overdue > 0) {
+                    log.info("OrderExpiryScheduler: Đã tự động hủy và hoàn tiền {} đơn Người bán quá hạn tiếp nhận.", overdue);
+                }
+            } catch (Exception e) {
+                log.error("OrderExpiryScheduler gặp lỗi khi hủy đơn quá hạn tiếp nhận (UC82): {}", e.getMessage(), e);
+            }
         }
         if (orderNotifications != null) {
             try {

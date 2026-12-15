@@ -1,5 +1,13 @@
 # Project Backlog
 
+## TASK-0153 — Hủy đơn đã thanh toán kèm hoàn tiền (UC82) / đã commit
+
+- [x] Người mua hủy `PAID_HELD`, người bán từ chối nhận đơn, hệ thống tự hủy quá hạn tiếp nhận; hoàn tiền/xu idempotent, nhả hàng, UC39/UC40.
+- [x] V77 (index + backfill hạn đơn legacy), test Postgres đồng thời/idempotency, thử trên bản sao DB dev.
+- [ ] Hoàn tiền qua cổng thật (xác nhận bất đồng bộ) thay cho xác nhận giả lập.
+- [ ] UC82 phần còn lại (giao thất bại/hoàn hàng, hủy sau khi đã tiếp nhận, KTV hủy) làm ở TASK-0157. Tiền đến sau khi hủy (7a) đã có sẵn: IPN ghi hồ sơ đối soát và báo Admin, không mở lại đơn.
+- [ ] Cập nhật Báo cáo Google Docs (UC82, BR-UC30-04).
+
 ## TASK-0154 — Sửa lỗi TB/Thấp từ tổng kiểm thử (nhóm A) / đã commit
 
 - [x] #1, #2, #5, #6, #13, #14, #15, chặn KTV/Admin gọi API người bán.

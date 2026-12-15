@@ -4,6 +4,16 @@
 
 - `SecurityConfig`: `/api/v1/commerce/seller/**` chỉ cho `BUYER`/`SELLER` (KTV/Admin 403). Không đòi riêng `SELLER` vì role nằm trong JWT sống 2 giờ, người bán vừa được duyệt sẽ bị chặn tới khi token làm mới; dữ liệu vẫn lọc theo `sellerId` trong `OrderManagementService`.
 
+## Hủy đơn đã thanh toán và tự hủy khi quá hạn tiếp nhận (UC82, BR-UC30-04) — TASK-0153 / 2026-12-09
+
+- `OrderCancellationService.cancelPaidOrder(orderId, actor, actorId, reason)`: chỉ cho đơn `PAID_HELD` (Người bán chưa tiếp nhận). Khóa dòng đơn `FOR UPDATE` → kiểm quyền và trạng thái → `order.cancel` + `saveAndFlush` (trigger `settlement_operations` chỉ nhận `CANCELLATION` khi đơn đã `CANCELLED`) → `OrderCancellationRefundFacade` (payment) → `CatalogCommerceFacade.releaseProductReservation` (LEGACY: tin về `ACTIVE`; UC83: giữ hàng `FUNDED → RELEASED`) → UC39 `statusChanged(CANCELLED, lý do)` và UC40 `refundConfirmed(…, "UC82-CANCEL", tiền, xu)`.
+- Ba lối vào: Người mua `POST /api/v1/commerce/orders/{id}/cancel` (cùng endpoint cũ; đơn `PAID_HELD` nay đi luồng này), Người bán `POST /api/v1/commerce/seller/orders/{id}/reject` (mới, bắt buộc `reason`, lưu "Người bán từ chối nhận đơn: …"), hệ thống `OrderExpiryScheduler` gọi `cancelOverdueSellerAcceptance()` mỗi 60 giây (tối đa 100 đơn/lượt, mỗi đơn một transaction, kiểm lại hạn dưới khóa; lý do "Người bán quá 2 ngày chưa tiếp nhận đơn").
+- Đơn đã hủy gọi lại → trả "đã được hủy trước đó", không hoàn/nhả/báo lần hai. Đơn đã tiếp nhận trở đi → 409 (Người bán từ chối) hoặc 400 như cũ (Người mua). Hủy một đơn không đụng đơn khác cùng nhóm.
+- `OrderEntity.markPaidHeld`/`approveFromReview` ghi `seller_accept_due_at = lúc đủ điều kiện thanh toán + 2 ngày` cho đơn LEGACY_V14 (đơn UC83 do service ghi từ bằng chứng thanh toán như trước). `isSellerAcceptOverdue(now)`. `confirmSellerOrder` quá hạn → 409 thay cho lỗi trigger 500 (UC83).
+- `OrderDetailResponse` thêm `sellerAcceptDueAt` (chỉ thêm). Frontend: chi tiết đơn bán có nút "Từ chối nhận đơn" (hộp thoại nhập lý do) và dòng "Hạn tiếp nhận"; chi tiết đơn mua hiện hạn và nêu rõ hoàn cả xu.
+- Migration V77: backfill hạn cho đơn LEGACY `PAID_HELD` cũ = `GREATEST(paid_at + 2 ngày, lúc migrate + 2 ngày)` và index một phần `idx_orders_paid_held_seller_accept_due`.
+- Ngoài phạm vi: KTV hủy, hủy sau khi đã tiếp nhận/đang giao, tiền đến sau khi hủy (UC82 7a).
+
 ## Facade tín hiệu gợi ý cho catalog — TASK-0142 / 2026-12-06
 
 - `RecommendationSignalFacade` (`DefaultRecommendationSignalFacade` + `RecommendationSignalRepository`): `cartProducts(buyerId)` và `purchasedProducts(buyerId, since)` chỉ trả `productId` + thời điểm, tối đa 50 dòng; đơn `PAYMENT_PENDING`/`CANCELLED`/`REFUNDED`/`EXPIRED` không tính. Dùng bởi UC14 ở module catalog.

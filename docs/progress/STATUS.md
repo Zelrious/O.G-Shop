@@ -1,5 +1,10 @@
 # Project Status
 
+## Hủy đơn đã thanh toán kèm hoàn tiền, tự hủy khi người bán quá hạn (UC82) — TASK-0153 / 2026-12-09
+
+- Người mua hủy được đơn đã thanh toán trước khi người bán tiếp nhận; người bán có nút "Từ chối nhận đơn" (bắt buộc lý do); hệ thống tự hủy đơn người bán quá 2 ngày chưa tiếp nhận (BR-UC30-04). Cả ba hoàn tiền + xu đúng một lần (khóa dòng đơn + `command_key` duy nhất), nhả giữ hàng, gửi UC39/UC40. Người bán xác nhận sau hạn → 409 (trước: 500). V77: index quét + backfill hạn cho 39 đơn legacy = lúc migrate + 2 ngày. Hoàn tiền xác nhận giả lập.
+- Kiểm chứng: Postgres `Uc82PaidOrderCancellationPostgresTest` 6/6 (đồng thời 4 luồng, đua xác nhận/hủy, đua quét/hủy) + 13 bộ hồi quy thanh toán/đơn 0 lỗi; unit 1883/0 lỗi; frontend 437. App thật trên bản sao DB dev: V77 ban đầu hỏng với dữ liệu thật (index sau UPDATE có trigger deferred) — đã sửa thứ tự, áp lại sạch; hủy/từ chối/gọi lặp đúng. Chưa commit. [Task](active/TASK-0153-uc82-paid-order-cancellation.md)
+
 ## Sửa lỗi mức TB/Thấp từ tổng kiểm thử (nhóm A) — TASK-0154 / 2026-12-14
 
 - Đăng nhập sai báo "Email hoặc mật khẩu không đúng." (lỗi phiên giữ thông báo cũ); regex SĐT `[35789]`, kiểm SĐT khả dụng báo sai định dạng; tìm kiếm escape `%`/`_`; giá đề nghị lẻ báo lỗi tiếng Việt; CSV báo cáo `attachment`, `cutoffAt` muộn hơn hiện tại quá 5 phút → 400; trang chủ "3 ngày kiểm tra hàng"; KTV/Admin gọi `/commerce/seller/**` → 403.

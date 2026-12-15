@@ -468,6 +468,12 @@ export const BuyerOrderDetailView: React.FC<BuyerOrderDetailViewProps> = ({ orde
                 </button>
               )}
 
+              {order.status === 'PAID_HELD' && order.sellerAcceptDueAt && (
+                <p data-testid="seller-accept-due" style={{ margin: 0, fontSize: '0.82rem', color: 'var(--og-color-text-secondary)' }}>
+                  Người bán cần tiếp nhận trước {formatDate(order.sellerAcceptDueAt)}. Quá hạn, đơn tự hủy và bạn được hoàn tiền, xu.
+                </p>
+              )}
+
               {order.status === 'DELIVERED' && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{
@@ -811,7 +817,7 @@ export const BuyerOrderDetailView: React.FC<BuyerOrderDetailViewProps> = ({ orde
             </h3>
             <p style={{ color: 'var(--og-color-text-secondary)', fontSize: '0.88rem', margin: '0 0 16px' }}>
               {order.status === 'PAID_HELD'
-                ? 'Đơn hàng đã được Ký quỹ. Khi hủy, toàn bộ số tiền thanh toán sẽ được hoàn lại.'
+                ? 'Đơn hàng đã được Ký quỹ. Khi hủy, toàn bộ số tiền thanh toán được hoàn lại và xu đã dùng được trả về ví.'
                 : 'Đơn hàng sẽ bị hủy và sản phẩm sẽ được mở lại cho người mua khác.'}
             </p>
 

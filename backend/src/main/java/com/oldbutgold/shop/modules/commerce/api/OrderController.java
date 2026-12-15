@@ -125,6 +125,18 @@ public class OrderController {
         return ResponseEntity.ok(orderManagementService.confirmSellerOrder(sellerId, orderId));
     }
 
+    /** UC30 4a / UC82: Người bán từ chối nhận đơn đã thanh toán (bắt buộc lý do) → hủy và hoàn cho Người mua. */
+    @PostMapping("/seller/orders/{orderId}/reject")
+    public ResponseEntity<OrderManagementDtos.OrderActionResponse> rejectSellerOrder(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long orderId,
+            @RequestBody(required = false) OrderManagementDtos.CancelOrderRequest request
+    ) {
+        long sellerId = extractUserId(jwt);
+        String reason = request != null ? request.reason() : null;
+        return ResponseEntity.ok(orderManagementService.rejectSellerOrder(sellerId, orderId, reason));
+    }
+
     @PostMapping("/seller/orders/{orderId}/ship")
     public ResponseEntity<OrderManagementDtos.OrderShipmentActionResponse> shipSellerOrder(
             @AuthenticationPrincipal Jwt jwt,

@@ -16,6 +16,7 @@ vi.mock('./ordersApi', () => ({
     getSellerOrders: vi.fn(),
     getSellerOrderDetail: vi.fn(),
     confirmSellerOrder: vi.fn(),
+    rejectSellerOrder: vi.fn(),
     createShipment: vi.fn(),
     printWaybill: vi.fn(),
     getTracking: vi.fn(),
@@ -437,6 +438,46 @@ describe('SellerOrderDetailView Component with GHN', () => {
     expect(screen.getByText('Đã ký quỹ')).toBeInTheDocument();
     expect(nativeConfirm).not.toHaveBeenCalled();
     expect(nativeAlert).not.toHaveBeenCalled();
+  });
+
+  it('rejects a paid order with a required reason and shows the refund result (TASK-0153)', async () => {
+    vi.mocked(ordersApi.getSellerOrderDetail).mockResolvedValue({
+      ...mockDetail,
+      status: 'PAID_HELD',
+      sellerAcceptDueAt: '2026-12-11T10:00:00Z',
+    });
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'CHƯA_TẠO_VẬN_ĐƠN',
+      trackingNumber: null,
+    });
+    vi.mocked(ordersApi.rejectSellerOrder).mockResolvedValue({
+      orderId: 201,
+      status: 'CANCELLED',
+      message: 'Đã từ chối nhận đơn. Đã hoàn 2.530.000 đ cho Người mua.',
+    });
+
+    render(
+      <MemoryRouter>
+        <SellerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('seller-accept-due')).toHaveTextContent('Hạn tiếp nhận');
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối nhận đơn' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Empty reason is refused on the page without calling the API.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Từ chối nhận đơn' }));
+    expect(await screen.findByText('Vui lòng nhập lý do từ chối nhận đơn.')).toBeInTheDocument();
+    expect(ordersApi.rejectSellerOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText('Lý do từ chối'), { target: { value: 'Hàng bị hỏng khi kiểm tra' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Từ chối nhận đơn' }));
+
+    expect(await screen.findByText('Đã từ chối nhận đơn. Đã hoàn 2.530.000 đ cho Người mua.')).toBeInTheDocument();
+    expect(ordersApi.rejectSellerOrder).toHaveBeenCalledWith(201, 'Hàng bị hỏng khi kiểm tra');
   });
 
   it('opens modal and submits shipment creation successfully', async () => {
