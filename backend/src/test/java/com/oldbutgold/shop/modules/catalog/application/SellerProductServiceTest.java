@@ -150,8 +150,8 @@ class SellerProductServiceTest {
         setField(existing, "id", 700L);
         setField(existing, "version", 2L);
 
-        when(productRepository.findByIdAndSellerIdAndDeletedAtIsNull(700L, 100L))
-                .thenReturn(Optional.of(existing));
+        // TASK-0156: sửa tin khóa dòng tin (FOR UPDATE) trước khi đổi số lượng.
+        when(productRepository.findByIdForUpdate(700L)).thenReturn(Optional.of(existing));
         when(categoryRepository.findByIdAndActiveTrue(10L)).thenReturn(Optional.of(category));
 
         CatalogDtos.CreateOrUpdateProductRequest requestWithOutdatedVersion = new CatalogDtos.CreateOrUpdateProductRequest(
@@ -172,8 +172,8 @@ class SellerProductServiceTest {
         setField(reservedProduct, "id", 700L);
         setField(reservedProduct, "status", "RESERVED");
 
-        when(productRepository.findByIdAndSellerIdAndDeletedAtIsNull(700L, 100L))
-                .thenReturn(Optional.of(reservedProduct));
+        // TASK-0156: sửa tin khóa dòng tin (FOR UPDATE) trước khi đổi số lượng.
+        when(productRepository.findByIdForUpdate(700L)).thenReturn(Optional.of(reservedProduct));
         when(categoryRepository.findByIdAndActiveTrue(10L)).thenReturn(Optional.of(category));
 
         CatalogDtos.CreateOrUpdateProductRequest request = new CatalogDtos.CreateOrUpdateProductRequest(

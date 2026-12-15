@@ -1,5 +1,17 @@
 # Project Status
 
+## Người bán hết hạn eKYC: tạm ngưng bán, nhắc hạn, làm lại — TASK-0158 / 2026-12-15
+
+- Một luật cho mọi tin (cả tin cũ 1 món): Người bán phải có eKYC còn hạn (tối đa 3 tháng) mới đăng và bán được. Hết hạn thì tin tự ẩn khỏi tìm kiếm, gợi ý, trang Người bán; trang chi tiết báo "Người bán đang tạm ngưng bán…" và khóa nút mua; mua/đặt giỏ → 409 `SELLER_EKYC_EXPIRED`; không gửi, mở bán hay đóng phí tin. KTV duyệt eKYC mới là tin tự hiện lại.
+- Nhắc trước 14 ngày, 3 ngày và khi đã hết hạn (mỗi mốc một lần), bấm mở trang eKYC; trang eKYC và "Tin đăng của tôi" có khung báo hạn + nút "Làm lại eKYC". Đã hết hạn thì làm lại không cần quét khuôn mặt nhanh nhưng chỉ với đúng CCCD đã đăng ký.
+- Dữ liệu mẫu: `load_test_data.ps1 -SellerEkyc` cấp/gia hạn eKYC giả lập cho `ban@gmail.com`. Chưa commit. [Task](active/TASK-0158-seller-ekyc-expiry.md)
+
+## Đăng tin bán nhiều món (UC15 số lượng) — TASK-0156 / 2026-12-15
+
+- Tin mới có ô "Số lượng" (1–999), giá là giá mỗi món; phí đăng tin tính trên giá × số lượng. Bán từng phần: tin còn mở bán tới khi hết, mua ngay chọn số món ("Còn X món"), giỏ hàng mua được. Giá thỏa thuận chỉ mua 1 món. Đổi số lượng qua sửa tin + KTV duyệt lại, tăng thì thu phần phí chênh, không giảm dưới số đã bán/đang giữ. Tin cũ giữ nguyên 1 món.
+- Hồ sơ Người bán (bắt buộc ở DB để mở bán tin nhiều món) nay lập tự động từ eKYC đã duyệt + địa chỉ lấy hàng + tài khoản ngân hàng: lúc KTV duyệt eKYC, lưu cài đặt gian hàng, gửi tin hoặc KTV duyệt tin (bù dần cho Người bán cũ). V78 cho chốt mở bán nhận phiên bản duyệt tay của KTV. eKYC quá 3 tháng: xem TASK-0158.
+- Kiểm chứng: Postgres `Uc15ListingQuantityPostgresTest` 5/5 (bán 2 + 1 món hết hàng, mua quá số còn → 409, tranh món cuối, giảm dưới số giữ → 409, tăng → duyệt lại + phí chênh, thiếu ngân hàng chặn gửi tin); unit backend 1887/0 lỗi; 55 bộ Postgres hồi quy 0 lỗi sau khi sửa fixture Người bán của 3 bộ catalog (UC60 chạy chung DB lỗi do hàng đợi tồn, DB mới 5/5); frontend tsc, eslint sạch, vitest toàn bộ đạt. Chưa commit. [Task](active/TASK-0156-uc15-listing-quantity.md)
+
 ## Hủy sau tiếp nhận, KTV hủy, giao thất bại / hoàn hàng (UC82 phần còn lại) — TASK-0157 / 2026-12-15
 
 - Người mua, Người bán và KTV hủy được đơn đã tiếp nhận nhưng chưa giao cho ĐVVC (bắt buộc lý do): vận đơn GHN chờ lấy bị hủy qua API trước, rồi hoàn tiền + xu và trả hàng về kho. Hàng đã giao cho ĐVVC thì không hủy tay được.

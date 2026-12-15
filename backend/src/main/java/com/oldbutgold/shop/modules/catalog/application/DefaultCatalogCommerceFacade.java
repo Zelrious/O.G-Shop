@@ -85,6 +85,15 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public int sellableQuantity(long productId) {
+        return productRepository.findById(productId)
+                .filter(ProductEntity::isPubliclyListed)
+                .map(p -> p.isMultiQuantity() ? Math.max(0, p.getQuantityAvailable() != null ? p.getQuantityAvailable() : 0) : 1)
+                .orElse(0);
+    }
+
+    @Override
     public void reserveProduct(long productId, long orderId, Instant reservedUntil, Instant now) {
         ProductEntity product = productRepository.findById(productId)
                 .filter(p -> p.getDeletedAt() == null)

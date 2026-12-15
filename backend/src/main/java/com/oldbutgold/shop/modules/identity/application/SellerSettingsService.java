@@ -25,6 +25,12 @@ public class SellerSettingsService {
     private final EkycRepository ekycRepository;
     private final JdbcTemplate jdbc;
     private final Clock clock;
+    private com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerProfileApprovalRepository sellerProfiles;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSellerProfiles(com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerProfileApprovalRepository sellerProfiles) {
+        this.sellerProfiles = sellerProfiles;
+    }
 
     public SellerSettingsService(
             UserRepository userRepository,
@@ -150,6 +156,11 @@ public class SellerSettingsService {
 
         if (consentChanged) {
             recordAvatarConsentAudit(userId, previousConsent, newConsent, now);
+        }
+
+        // TASK-0156: Người bán vừa đủ địa chỉ lấy hàng + tài khoản ngân hàng thì lập hồ sơ Người bán từ eKYC đã duyệt.
+        if (sellerProfiles != null && user.getRoles().stream().anyMatch(r -> "SELLER".equals(r.getRoleName()))) {
+            sellerProfiles.ensureApproved(userId);
         }
 
         return getSettings(userId);

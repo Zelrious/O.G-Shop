@@ -385,6 +385,17 @@ public class GroupCheckoutService {
             BigDecimal listedPrice = revision.getListedUnitPrice();
             BigDecimal agreedPrice = listedPrice;
             String priceSource = "LIST_PRICE";
+            if (itemReq.acceptedOfferId() != null && itemReq.quantity() > 1) {
+                // TASK-0156 (quyết định 2026-12-15): giá thỏa thuận chỉ áp cho 1 món.
+                hasBlocking = true;
+                issues.add(new ItemIssueDto(
+                        product.getId(), title, "OFFER_SINGLE_ITEM", "BLOCKING",
+                        "Giá thỏa thuận cho \"" + title + "\" chỉ áp dụng cho 1 món. Giảm số lượng về 1 hoặc bỏ giá thỏa thuận.",
+                        itemReq.expectedUnitPrice(), listedPrice, itemReq.quantity(), availableQty,
+                        itemReq.expectedReturnAllowed(), revision.isReturnAllowed(), product.isRequiresBuyerEkyc(), buyerVerified
+                ));
+                continue;
+            }
             if (itemReq.acceptedOfferId() != null && negotiatedCheckoutFacade != null) {
                 try {
                     var agreement = negotiatedCheckoutFacade.preview(buyerId, product.getId(), itemReq.acceptedOfferId());
@@ -827,6 +838,10 @@ public class GroupCheckoutService {
             // UC24 Alt 1a: Negotiated offer price support via NegotiatedCheckoutFacade
             BigDecimal agreedPrice = revision.getListedUnitPrice();
             String priceSource = "LIST_PRICE";
+            if (itemReq.acceptedOfferId() != null && itemReq.quantity() > 1) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Giá thỏa thuận cho \"" + product.getTitle()
+                        + "\" chỉ áp dụng cho 1 món. Giảm số lượng về 1 hoặc bỏ giá thỏa thuận.");
+            }
             if (itemReq.acceptedOfferId() != null && negotiatedCheckoutFacade != null) {
                 var agreement = negotiatedCheckoutFacade.bind(buyerId, product.getId(), itemReq.acceptedOfferId(), requestDigest);
                 agreedPrice = agreement.price();

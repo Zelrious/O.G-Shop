@@ -1,6 +1,7 @@
 package com.oldbutgold.shop.modules.identity.application;
 
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.EkycRepository;
+import com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerProfileApprovalRepository;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserEntity;
 import com.oldbutgold.shop.modules.identity.infrastructure.persistence.UserRepository;
 import org.springframework.stereotype.Service;
@@ -28,7 +29,36 @@ public class DefaultIdentityCatalogFacade implements IdentityCatalogFacade {
         this.accountAccess = accountAccess;
     }
 
+    private SellerProfileApprovalRepository sellerProfiles;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSellerProfiles(SellerProfileApprovalRepository sellerProfiles) { this.sellerProfiles = sellerProfiles; }
+
+    private com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerEkycValidityRepository ekycValidity;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEkycValidity(com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerEkycValidityRepository ekycValidity) {
+        this.ekycValidity = ekycValidity;
+    }
+
+    @Override
+    public boolean isSellerEkycSuspended(long sellerId) {
+        return ekycValidity != null && !ekycValidity.hasValidEkyc(sellerId);
+    }
+
+    @Override
+    public java.util.Set<Long> findSuspendedSellerIds() {
+        return ekycValidity == null ? java.util.Set.of() : ekycValidity.sellersWithoutValidEkyc();
+    }
+
     @Override public void requireListingAllowed(long userId) { accountAccess.requireAllowed(userId, "NEW_LISTINGS"); }
+
+    @Override
+    @Transactional
+    public List<String> ensureSellerProfileApproved(long userId) {
+        if (sellerProfiles == null) return List.of(SellerProfileApprovalRepository.MISSING_EKYC);
+        return sellerProfiles.ensureApproved(userId).missing();
+    }
 
     @Override
     public boolean isSellerActive(long userId) {

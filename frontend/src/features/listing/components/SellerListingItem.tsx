@@ -191,6 +191,11 @@ export const SellerListingItem: React.FC<SellerListingItemProps> = ({
           {product.location && (
             <span className="og-seller-listing-item__location">· {product.location}</span>
           )}
+          {(product.quantityTotal ?? 1) > 1 && (
+            <span className="og-seller-listing-item__location">
+              · Đã bán {product.quantitySold ?? 0}/{product.quantityTotal}
+            </span>
+          )}
         </div>
 
         {product.status === 'PENDING' && (

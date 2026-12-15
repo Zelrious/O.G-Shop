@@ -5,7 +5,9 @@ param(
     [string] $DatabaseUser = 'og_shop',
     [switch] $VerifyOnly,
     [switch] $BuyerVerified,
-    [switch] $MultipleCategories
+    [switch] $MultipleCategories,
+    # TASK-0158: chỉ cấp/gia hạn eKYC giả lập cho Người bán mẫu (không nạp lại seed). Chạy lại mỗi khi hết hạn.
+    [switch] $SellerEkyc
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,6 +37,11 @@ if ($VerifyOnly -and ($BuyerVerified -or $MultipleCategories)) {
     throw '-VerifyOnly cannot be combined with fixture-changing switches.'
 }
 Write-Host "Target: container=$ContainerName database=$DatabaseName user=$DatabaseUser"
+if ($SellerEkyc) {
+    if ($VerifyOnly -or $BuyerVerified -or $MultipleCategories) { throw '-SellerEkyc runs alone.' }
+    Invoke-SeedSql -FileName 'set_test_seller_ekyc.sql'
+    return
+}
 if (-not $VerifyOnly) {
     Invoke-SeedSql -FileName 'development_test_data.sql'
     if ($BuyerVerified) { Invoke-SeedSql -FileName 'set_test_buyer_verified.sql' }

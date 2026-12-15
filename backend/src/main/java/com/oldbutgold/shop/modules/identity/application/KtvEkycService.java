@@ -20,6 +20,12 @@ public class KtvEkycService {
     private final UserRepository userRepository;
     private final PlatformNotificationFacade notifications;
     private final ObjectMapper json;
+    private com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerProfileApprovalRepository sellerProfiles;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setSellerProfiles(com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerProfileApprovalRepository sellerProfiles) {
+        this.sellerProfiles = sellerProfiles;
+    }
 
     public KtvEkycService(
             EkycRepository repository,
@@ -152,6 +158,9 @@ public class KtvEkycService {
         String commandKey = "ekyc-decision:" + UUID.randomUUID();
         repository.recordDecision(profileId, ktvUserId, "VERIFIED", note != null ? note : "Đã đối chiếu thông tin hợp lệ", commandKey);
         repository.grantSellerRole(profile.userId(), ktvUserId, profileId);
+        // TASK-0156: lập luôn hồ sơ Người bán đã duyệt nếu đã có địa chỉ lấy hàng + tài khoản ngân hàng;
+        // thiếu thì bỏ qua, sẽ lập khi Người bán lưu cài đặt gian hàng hoặc gửi tin.
+        if (sellerProfiles != null) sellerProfiles.ensureApproved(profile.userId());
 
         // Enqueue in-app notification to user
         notifications.enqueue("ekyc-approve:" + profileId + ":" + profile.revisionNo(), profile.userId(), List.of(

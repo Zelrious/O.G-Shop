@@ -126,6 +126,11 @@ public class PublicSellerProfileService {
         int safeSize = Math.min(MAX_PRODUCTS_PAGE_SIZE, Math.max(1, size));
         long offset = (long) safePage * safeSize;
 
+        // TASK-0158: Người bán chưa có/hết hạn eKYC tạm ngưng bán: trang công khai không liệt kê tin.
+        if (repository.isSellerEkycSuspended(sellerId)) {
+            return Optional.of(new PublicPageResponse<>(List.of(), safePage, safeSize, 0, 0));
+        }
+
         long total = repository.countActiveProducts(sellerId);
         int totalPages = total == 0 ? 0 : (int) Math.ceil((double) total / safeSize);
 

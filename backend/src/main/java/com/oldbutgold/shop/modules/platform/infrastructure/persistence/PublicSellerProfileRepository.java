@@ -86,6 +86,17 @@ public class PublicSellerProfileRepository {
                 """, sellerId, sellerId);
     }
 
+    /** TASK-0158: Người bán chưa có hồ sơ eKYC VERIFIED với tham chiếu còn hạn (tạm ngưng bán). */
+    public boolean isSellerEkycSuspended(long sellerId) {
+        // TASK-0158: hỏi thẳng "đang tạm ngưng" để kết quả rỗng/null không bị coi là tạm ngưng.
+        Boolean suspended = jdbc.queryForObject("""
+                SELECT NOT EXISTS (SELECT 1 FROM public.ekyc_profiles e
+                               WHERE e.user_id = ? AND e.record_type = 'ekyc_profiles' AND e.state = 'VERIFIED'
+                                 AND e.reference_expires_at > clock_timestamp())
+                """, Boolean.class, sellerId);
+        return Boolean.TRUE.equals(suspended);
+    }
+
     public long countActiveProducts(long sellerId) {
         Long cnt = jdbc.queryForObject("""
                 SELECT COUNT(*)

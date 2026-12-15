@@ -59,6 +59,8 @@ export interface ProductDetail {
   acceptedOfferId?: number | null;
   returnAllowed?: boolean | null;
   quantityAvailable?: number | null;
+  /** Người bán đang tạm ngưng bán (cần xác thực lại danh tính): xem được nhưng không mua được. */
+  sellerSuspended?: boolean;
 }
 
 export interface PageResponse<T> {

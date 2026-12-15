@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
+import com.oldbutgold.shop.shared.testsupport.SellerIdentityTestFixture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.catalog.api.CatalogDtos;
 import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductEntity;
@@ -119,6 +120,8 @@ class ProductModerationPostgresTest {
                 Long.class, "reviewer-" + randomSuffix + "@example.com", "hash", "Reviewer " + randomSuffix
         );
         jdbc.update("INSERT INTO user_roles(user_id, role_id) SELECT ?, role_id FROM roles WHERE role_name='KTV'", reviewerId);
+        // TASK-0156: tin mới bán theo nhiều món, cần Người bán đã qua eKYC + địa chỉ lấy hàng + tài khoản ngân hàng.
+        SellerIdentityTestFixture.readyLegacySeller(jdbc, sellerId, reviewerId);
 
         categoryId = jdbc.queryForObject("SELECT category_id FROM categories LIMIT 1", Long.class);
     }
@@ -151,9 +154,25 @@ class ProductModerationPostgresTest {
         return productId;
     }
 
+    /**
+     * TASK-0156: tin tạo mới nay bán theo nhiều món (UC83). Các ca kiểm hành vi của tin cũ (bảng quyết định V10,
+     * trạng thái RESERVED theo đơn) dùng tin cũ {@code LEGACY_V14} như dữ liệu thật trước TASK-0156.
+     */
+    private long createLegacyDraftProduct() {
+        long productId = createDraftProduct();
+        jdbc.update("UPDATE products SET workflow_model='LEGACY_V14', delivery_options=NULL WHERE product_id=?", productId);
+        return productId;
+    }
+
+    private long createLegacyPendingProduct() {
+        long productId = createLegacyDraftProduct();
+        sellerProductService.submitProduct(sellerId, productId);
+        return productId;
+    }
+
     @Test
     void flywayV10_schemaAndConstraints_enforcedByPostgreSQL() {
-        long productId = createPendingProduct();
+        long productId = createLegacyPendingProduct();
         String key = "ck-" + UUID.randomUUID();
 
         // 1. Negative product_version must fail check constraint
@@ -505,7 +524,7 @@ class ProductModerationPostgresTest {
 
     @Test
     void moderation_contentRevisionTracking_andSoldReservedImmutability() {
-        long productId = createDraftProduct();
+        long productId = createLegacyDraftProduct();
         long rev1 = jdbc.queryForObject("SELECT content_revision FROM products WHERE product_id=?", Long.class, productId);
 
         // 1. Seller updates details in DRAFT -> contentRevision increments
@@ -573,7 +592,7 @@ class ProductModerationPostgresTest {
 
     @Test
     void legacyDecisionWithCoincidentallyMatchingNumberDoesNotAuthorizePublishing() {
-        long id = createPendingProduct();
+        long id = createLegacyPendingProduct();
         jdbc.update("UPDATE products SET status='HIDDEN',content_revision=1 WHERE product_id=?", id);
         jdbc.update("INSERT INTO product_moderation_decisions(product_id,reviewer_id,decision,product_version,command_key) VALUES(?,?,'APPROVED',1,?)", id, reviewerId, "legacy-unsafe-" + id);
         assertThatThrownBy(() -> sellerProductService.publishProduct(sellerId, id)).isInstanceOf(ProductStateConflictException.class);

@@ -212,7 +212,7 @@ export function notificationTarget(item: NotificationItem, roles: string[]): str
   if (item.type === 'DISPUTE_BUYER') return '/orders';
   if (item.type === 'DISPUTE_SELLER' && roles.includes('SELLER')) return '/seller/orders';
   if (item.type === 'EKYC_PENDING_KTV' && roles.includes('KTV')) return '/ktv/kyc';
-  if (item.type === 'EKYC_SUBMITTED' || item.type === 'EKYC_REJECTED') return '/seller-verification';
+  if (item.type === 'EKYC_SUBMITTED' || item.type === 'EKYC_REJECTED' || item.type === 'EKYC_EXPIRING' || item.type === 'EKYC_EXPIRED') return '/seller-verification';
   if (item.type === 'EKYC_APPROVED') return '/profile';
   if (
     item.destination === 'VOUCHER_WALLET' &&

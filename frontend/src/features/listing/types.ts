@@ -17,6 +17,10 @@ export interface SellerProductSummary {
   reviewedAt?: string | null;
   createdAt: string;
   updatedAt: string | null;
+  /** Số món của tin (tin cũ luôn 1). */
+  quantityTotal?: number;
+  quantitySold?: number;
+  quantityAvailable?: number | null;
 }
 
 export interface SellerProductDetail {
@@ -43,6 +47,11 @@ export interface SellerProductDetail {
   reviewedAt?: string | null;
   createdAt: string;
   updatedAt: string | null;
+  quantityTotal?: number;
+  quantitySold?: number;
+  quantityAvailable?: number | null;
+  /** Tin bán theo nhiều món; tin cũ chỉ bán 1 món và không đổi được số lượng. */
+  multiQuantity?: boolean;
 }
 
 export interface CreateOrUpdateProductPayload {
@@ -59,6 +68,8 @@ export interface CreateOrUpdateProductPayload {
   location?: string;
   requiresBuyerEkyc?: boolean;
   version?: number;
+  /** Số món bán trong tin (1–999). */
+  quantity?: number;
 }
 
 export interface MediaUploadResponse {

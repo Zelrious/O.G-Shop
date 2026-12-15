@@ -37,6 +37,13 @@ public class DefaultIdentityCommerceFacade implements IdentityCommerceFacade {
         this.accountAccess = accountAccess;
     }
 
+    private com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerEkycValidityRepository ekycValidity;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEkycValidity(com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerEkycValidityRepository ekycValidity) {
+        this.ekycValidity = ekycValidity;
+    }
+
     @Override
     public boolean isUserVerified(long userId) {
         return ekycRepository.hasVerifiedProfile(userId);
@@ -45,6 +52,8 @@ public class DefaultIdentityCommerceFacade implements IdentityCommerceFacade {
     public void requirePurchaseAllowed(long buyerId,long sellerId,boolean requiresEkyc) {
         accountAccess.requireAllowed(buyerId,"BUY_ALL");
         if(accountAccess.restricted(sellerId,"NEW_TRANSACTIONS")) throw new RegistrationException("SELLER_UNAVAILABLE","Người bán hiện không nhận giao dịch mới. Vui lòng chọn sản phẩm khác.",409);
+        // TASK-0158: Người bán hết hạn eKYC tạm ngưng bán mọi tin (cũ và mới) cho tới khi làm lại eKYC.
+        if(ekycValidity!=null&&!ekycValidity.hasValidEkyc(sellerId)) throw new RegistrationException("SELLER_EKYC_EXPIRED","Người bán đang tạm ngưng bán để xác thực lại danh tính. Vui lòng quay lại sau hoặc chọn sản phẩm khác.",409);
         if(requiresEkyc) accountAccess.requireAllowed(buyerId,"BUY_EKYC");
     }
 

@@ -340,6 +340,15 @@ Trả về thông tin chi tiết sản phẩm với `status = "ACTIVE"`.
   - Bắt buộc phải có **tối thiểu 1 ảnh** (`IMAGE`) và **đúng 1 video quay cận cảnh** (`VIDEO`). Nếu thiếu, trả về HTTP 400/500 lỗi nghiệp vụ.
   - Tự động cập nhật `version` của sản phẩm để nhận diện chính xác nội dung/media đã gửi KTV.
   - Sau khi gửi duyệt thành công, sản phẩm mang trạng thái `PENDING`. Seller không thể tự approve sản phẩm.
+  - TASK-0156: tin bán nhiều món cần hồ sơ Người bán đã duyệt. Nếu chưa có, hệ thống tự lập từ eKYC VERIFIED còn hạn + địa chỉ lấy hàng + tài khoản ngân hàng; thiếu thì 409 `PRODUCT_STATE_CONFLICT` với lời nhắc nêu phần còn thiếu.
+
+#### Số lượng (TASK-0156)
+
+- `POST /api/v1/seller/products` và `PUT /api/v1/seller/products/{productId}` nhận `quantity` (1–999, mặc định 1). Tin tạo mới luôn bán theo nhiều món; `listedPrice` là giá mỗi món.
+- Sửa số lượng: tin cũ (chỉ 1 món) gửi `quantity` khác 1 → 400; nhỏ hơn số đã bán + đang giữ + chờ kiểm tra → 409. Sửa tin đang bán ẩn tin và cần KTV duyệt lại; tăng số lượng thu phí bổ sung theo tổng giá trị mới, giảm không hoàn phí.
+- Seller DTO thêm `quantityTotal`, `quantitySold`, `quantityAvailable`; chi tiết thêm `multiQuantity`.
+- TASK-0158: chi tiết sản phẩm thêm `sellerSuspended` (Người bán hết hạn eKYC, tin xem được nhưng không mua được). Tìm kiếm, gợi ý và `GET /public/sellers/{id}/products` không trả tin của Người bán hết hạn eKYC. Gửi duyệt / mở bán / đóng phí tin khi eKYC hết hạn → 409. Mua ngay và đặt từ giỏ → 409 mã `SELLER_EKYC_EXPIRED`.
+- Mua ngay: `GET /api/v1/commerce/checkout/preview?quantity=` và `POST /api/v1/commerce/checkout/buy-now` nhận `quantity` (mặc định 1). Quá số còn lại → 409 "Chỉ còn N món có thể mua."; kèm `offerId` mà `quantity` > 1 → 400 (giá thỏa thuận chỉ 1 món). Preview trả thêm `quantity`, `quantityAvailable`.
 
 #### Phản hồi thành công (HTTP 200 OK):
 

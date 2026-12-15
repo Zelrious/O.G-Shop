@@ -35,11 +35,34 @@ function auth(id: number): AuthContextType {
   return { user, isAuthenticated: true, isLoading: false, login: vi.fn(), logout: vi.fn(), register: vi.fn(),
     verifyRegistration: vi.fn(), reloadCurrentUser: vi.fn() };
 }
-function App({ buyer = 1 }: { buyer?: number }) {
+function App({ buyer = 1, detail = product }: { buyer?: number; detail?: ProductDetail }) {
   return <AuthContext.Provider value={auth(buyer)}><MemoryRouter><CartProvider>
-    <ProductDetailView product={product} />
+    <ProductDetailView product={detail} />
   </CartProvider></MemoryRouter></AuthContext.Provider>;
 }
+
+describe('TASK-0158 seller suspended while re-verifying identity', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); localStorage.clear();
+    localStorage.setItem(`${CART_IMPORTED_PREFIX}1`, 'fixture');
+    vi.mocked(cartApi.getCart).mockResolvedValue(emptyCart(1));
+  });
+
+  it('explains the pause and disables add-to-cart and buy-now', async () => {
+    render(<App detail={{ ...product, sellerSuspended: true }} />);
+    expect(await screen.findByText(/Người bán đang tạm ngưng bán để xác thực lại danh tính/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Thêm vào giỏ' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào giỏ' }));
+    expect(cartApi.addItem).not.toHaveBeenCalled();
+  });
+
+  it('shows no pause notice for an active seller', () => {
+    render(<App />);
+    expect(screen.queryByText(/tạm ngưng bán/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeEnabled();
+  });
+});
 
 describe('UC37 product add feedback with real CartProvider', () => {
   beforeEach(() => {

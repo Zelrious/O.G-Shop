@@ -35,6 +35,9 @@ public final class PublicRevisionTestFixture {
         Timestamp updatedAt = (Timestamp) p.get("updated_at");
 
         long ktvId = createKtv(jdbc);
+        // TASK-0158: tin chỉ bán được khi Người bán có eKYC còn hiệu lực; cấp eKYC giả lập nếu chưa có.
+        long sellerId = jdbc.queryForObject("SELECT seller_id FROM og_compat.products WHERE product_id = ?", Long.class, productId);
+        SellerIdentityTestFixture.ensureValidEkyc(jdbc, sellerId, ktvId);
         long revisionNo = jdbc.queryForObject(
                 "SELECT COALESCE(max(revision_no), 0) + 1 FROM og_compat.product_revisions WHERE product_id = ?",
                 Long.class, productId);
