@@ -329,6 +329,47 @@ class FulfillmentStateServiceTest {
         assertThat(response.status()).isEqualTo(ShipmentEntity.STATUS_RETURNED);
         assertThat(shipment.getStatus()).isEqualTo(ShipmentEntity.STATUS_RETURNED);
         verify(shipmentRepository).save(shipment);
+        // TASK-0157 UC82 1b: hàng đã lấy rồi hoàn về → hủy đơn + hoàn tiền, giữ hàng chờ kiểm tra.
+        verify(commerceFacade).cancelAfterCarrierFailure(orderId, true, "admin_marked_returned");
+    }
+
+    @Test
+    @DisplayName("TASK-0157: GHN báo returned → hủy đơn qua commerce; gọi lại khi vận đơn đã kết thúc vẫn an toàn")
+    void carrierReturnedCancelsOrderAndReplayIsSafe() {
+        Long orderId = 700L;
+        String tracking = "GHN_700";
+        ShipmentEntity shipment = new ShipmentEntity(orderId, "OG-CLIENT-700", now);
+        shipment.setTrackingNumber(tracking);
+        shipment.markPickedUp(now, "picked", now);
+        when(shipmentRepository.findOrderIdByTrackingNumber(tracking)).thenReturn(Optional.of(orderId));
+        when(commerceFacade.lockOrderForFulfillment(orderId)).thenReturn(Optional.of(
+                new OrderFulfillmentSnapshot(orderId, 1L, 2L, "SHIPPED", null, null)));
+        when(shipmentRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(shipment));
+
+        service.applyCarrierReturned(tracking, now, "returned");
+        service.applyCarrierReturned(tracking, now, "returned");
+
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentEntity.STATUS_RETURNED);
+        verify(commerceFacade, times(2)).cancelAfterCarrierFailure(orderId, true, "returned");
+        verify(shipmentRepository, times(1)).save(shipment);
+    }
+
+    @Test
+    @DisplayName("TASK-0157: GHN hủy vận đơn trước khi lấy hàng → hủy đơn, không coi là đã lấy hàng")
+    void carrierCancelBeforePickupCancelsOrder() {
+        Long orderId = 710L;
+        String tracking = "GHN_710";
+        ShipmentEntity shipment = new ShipmentEntity(orderId, "OG-CLIENT-710", now);
+        shipment.setTrackingNumber(tracking);
+        when(shipmentRepository.findOrderIdByTrackingNumber(tracking)).thenReturn(Optional.of(orderId));
+        when(commerceFacade.lockOrderForFulfillment(orderId)).thenReturn(Optional.of(
+                new OrderFulfillmentSnapshot(orderId, 1L, 2L, "SELLER_CONFIRMED", null, null)));
+        when(shipmentRepository.findByOrderIdForUpdate(orderId)).thenReturn(Optional.of(shipment));
+
+        service.applyCarrierFailed(tracking, "cancel");
+
+        assertThat(shipment.getStatus()).isEqualTo(ShipmentEntity.STATUS_FAILED);
+        verify(commerceFacade).cancelAfterCarrierFailure(orderId, false, "cancel");
     }
 
     @Test

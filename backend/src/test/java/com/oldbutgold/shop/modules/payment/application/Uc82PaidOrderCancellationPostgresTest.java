@@ -11,6 +11,8 @@ import com.oldbutgold.shop.modules.commerce.application.OrderCancellationService
 import com.oldbutgold.shop.modules.commerce.application.OrderManagementDtos.OrderActionResponse;
 import com.oldbutgold.shop.modules.commerce.application.OrderManagementService;
 import com.oldbutgold.shop.modules.commerce.application.SimulatedPoApprovalTestFixture;
+import com.oldbutgold.shop.modules.fulfillment.application.FulfillmentStateService;
+import com.oldbutgold.shop.modules.fulfillment.infrastructure.client.GhnClient;
 import com.oldbutgold.shop.modules.payment.application.GroupPaymentDtos.GroupPaymentResponse;
 import com.oldbutgold.shop.modules.payment.application.PaymentDtos.ProcessMockPaymentRequest;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
@@ -28,6 +30,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,6 +56,12 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * TASK-0153 — UC82/UC83 hủy đơn đã thanh toán + tự hủy khi Người bán quá hạn tiếp nhận (BR-UC30-04),
@@ -93,6 +102,8 @@ class Uc82PaidOrderCancellationPostgresTest {
     @Autowired private VnPayService vnPayService;
     @Autowired private JdbcTemplate jdbc;
     @Autowired private PlatformTransactionManager transactionManager;
+    @Autowired private FulfillmentStateService fulfillmentStateService;
+    @MockitoBean private GhnClient ghnClient;
 
     private TransactionTemplate tx;
     private long adminId;
@@ -215,21 +226,25 @@ class Uc82PaidOrderCancellationPostgresTest {
                     ? () -> orderManagementService.confirmSellerOrder(sellerId, orderId)
                     : () -> orderManagementService.cancelBuyerOrder(buyerId, orderId, "Đua với người bán"));
 
-            long successes = results.stream().filter(r -> r instanceof OrderActionResponse).count();
-            assertThat(successes).isEqualTo(1);
-            String finalStatus = status(orderId);
-            if ("SELLER_CONFIRMED".equals(finalStatus)) {
-                assertThat(results.get(1)).isInstanceOf(IllegalStateException.class);
-                assertThat(opsOf(orderId)).isEmpty();
-                assertThat(jdbc.queryForList("""
-                        SELECT r.state FROM og_compat.inventory_reservations r
-                        JOIN og_compat.order_items i ON i.order_item_id = r.order_item_id WHERE i.order_id = ?
-                        """, String.class, orderId)).containsOnly("CONSUMED");
+            // TASK-0157: hủy sau khi Người bán tiếp nhận (chưa giao) cũng hợp lệ, nên Người mua luôn hủy được;
+            // nếu Người bán thắng trước thì hàng đã "bán" được trả lại kho.
+            assertThat(results.get(1)).isInstanceOf(OrderActionResponse.class);
+            assertThat(status(orderId)).isEqualTo("CANCELLED");
+            assertThat(opsOf(orderId)).isNotEmpty().allMatch(op -> "CONFIRMED".equals(op.get("state")));
+            List<String> reservationStates = jdbc.queryForList("""
+                    SELECT r.state FROM og_compat.inventory_reservations r
+                    JOIN og_compat.order_items i ON i.order_item_id = r.order_item_id WHERE i.order_id = ?
+                    """, String.class, orderId);
+            if (results.get(0) instanceof OrderActionResponse) {
+                assertThat(reservationStates).containsOnly("CONSUMED");
+                assertThat(stockEvent(orderId)).isEqualTo("RESTOCKED");
             } else {
-                assertThat(finalStatus).isEqualTo("CANCELLED");
                 assertThat(results.get(0)).isInstanceOf(IllegalStateException.class);
-                assertThat(opsOf(orderId)).isNotEmpty().allMatch(op -> "CONFIRMED".equals(op.get("state")));
+                assertThat(reservationStates).containsOnly("RELEASED");
+                assertThat(stockEvent(orderId)).isEqualTo("RELEASED");
             }
+            assertThat(quantities(product)).containsExactly(1, 0, 0, 0, 1);
+            assertThat(productStatus(product)).isEqualTo("ACTIVE");
         }
     }
 
@@ -290,7 +305,7 @@ class Uc82PaidOrderCancellationPostgresTest {
     }
 
     @Test
-    @DisplayName("Âm tính: người lạ không hủy được; Người bán từ chối phải có lý do; đã tiếp nhận thì không hủy")
+    @DisplayName("Âm tính: người lạ không hủy được; Người bán từ chối phải có lý do; đã tiếp nhận thì phải có lý do")
     void negativePaths() {
         long buyerId = createUser("BUYER");
         long sellerId = createUser("SELLER");
@@ -307,10 +322,11 @@ class Uc82PaidOrderCancellationPostgresTest {
 
         orderManagementService.confirmSellerOrder(sellerId, orderId);
         assertThatThrownBy(() -> orderManagementService.cancelBuyerOrder(buyerId, orderId, null))
-                .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> orderManagementService.rejectSellerOrder(sellerId, orderId, "Hết hàng"))
-                .isInstanceOfSatisfying(ResponseStatusException.class,
-                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> orderManagementService.rejectSellerOrder(sellerId, orderId, " "))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> orderManagementService.cancelOrderByKtv(ktvId, orderId, ""))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThat(status(orderId)).isEqualTo("SELLER_CONFIRMED");
         assertThat(jdbc.queryForObject("SELECT status FROM og_compat.payments WHERE order_id = ?", String.class, orderId)).isEqualTo("HELD");
     }
@@ -330,7 +346,179 @@ class Uc82PaidOrderCancellationPostgresTest {
         assertThat(jdbc.queryForObject("SELECT status FROM og_compat.payments WHERE order_id = ?", String.class, orderId)).isEqualTo("REFUNDED");
     }
 
+
+    // ------------------------------------------------------------------ TASK-0157
+
+    @Test
+    @DisplayName("UC83: ĐVVC hoàn hàng (2 webhook + Người mua hủy cùng lúc) → hủy + hoàn đúng một lần, hàng chờ kiểm tra rồi mở bán lại")
+    void uc83CarrierReturnAfterPickupRefundsOnceAndHoldsStock() throws Exception {
+        try (var scope = SimulatedPoApprovalTestFixture.openScope(groupCheckoutService)) {
+            long buyerId = createUser("BUYER");
+            long sellerId = createUser("SELLER");
+            long strangerId = createUser("SELLER");
+            tx.executeWithoutResult(s -> seedCoins(buyerId, 100_000L));
+            long product = createUc83Product(sellerId, "UC82 Returned Item", new BigDecimal("300000"));
+            UUID groupId = paidUc83Group(buyerId, 40_000L, product);
+            long orderId = orderOf(groupId, sellerId);
+            long expectedCoins = refundSettlementService.getCanonicalDebitedCoinsOrFailClosed(orderId, null);
+            BigDecimal cashConfirmed = sumCashComponents(orderId);
+            long creditBefore = creditRefund(orderId);
+
+            orderManagementService.confirmSellerOrder(sellerId, orderId);
+            assertThat(quantities(product)).containsExactly(1, 0, 1, 0, 0);
+            String tracking = pickedUpShipment(orderId);
+            assertThat(status(orderId)).isEqualTo("SHIPPED");
+
+            assertThatThrownBy(() -> orderManagementService.cancelBuyerOrder(buyerId, orderId, "Không muốn nữa"))
+                    .isInstanceOfSatisfying(ResponseStatusException.class, e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.CONFLICT));
+
+            List<Object> results = race(3, i -> i < 2
+                    ? () -> { fulfillmentStateService.applyCarrierReturned(tracking, Instant.now(), "returned"); return "ok"; }
+                    : () -> orderManagementService.cancelBuyerOrder(buyerId, orderId, "Đua với ĐVVC"));
+            assertThat(results.get(0)).isEqualTo("ok");
+            assertThat(results.get(1)).isEqualTo("ok");
+
+            assertThat(status(orderId)).isEqualTo("CANCELLED");
+            assertThat(jdbc.queryForObject("SELECT status FROM og_compat.shipments WHERE order_id = ? AND leg = 'OUTBOUND'", String.class, orderId))
+                    .isEqualTo("RETURNED");
+            assertThat(opsOf(orderId)).hasSize(componentCount(orderId)).allMatch(op -> "CONFIRMED".equals(op.get("state")));
+            assertThat(sumOps(orderId)).isEqualByComparingTo(cashConfirmed); // hoàn cả phí ship (quyết định 2026-12-15)
+            assertThat(creditRefund(orderId) - creditBefore).isEqualTo(expectedCoins);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM og_compat.order_events WHERE order_id = ? AND event_type = 'ORDER_CANCELLED'",
+                    Integer.class, orderId)).isEqualTo(1);
+            assertThat(stockEvent(orderId)).isEqualTo("AWAITING_INSPECTION");
+            assertThat(quantities(product)).containsExactly(1, 0, 0, 1, 0);
+            assertThat(orderManagementService.getSellerOrderDetail(sellerId, orderId).stockAwaitingInspection()).isTrue();
+            assertThat(outboxEvent("uc40:order:" + orderId + ":refund:UC82-CANCEL")).isEqualTo(1);
+
+            // Webhook đến muộn sau cùng: không hoàn thêm.
+            fulfillmentStateService.applyCarrierReturned(tracking, Instant.now(), "returned");
+            assertThat(opsOf(orderId)).hasSize(componentCount(orderId));
+
+            // Người bán kiểm tra rồi mở bán lại: người lạ bị chặn, gọi đồng thời chỉ mở một lần.
+            assertThatThrownBy(() -> orderManagementService.reopenReturnedStock(strangerId, orderId))
+                    .isInstanceOf(AccessDeniedException.class);
+            List<Object> reopen = race(2, i -> () -> orderManagementService.reopenReturnedStock(sellerId, orderId));
+            assertThat(reopen).allMatch(r -> r instanceof OrderActionResponse);
+            assertThat(quantities(product)).containsExactly(1, 0, 0, 0, 1);
+            assertThat(productStatus(product)).isEqualTo("ACTIVE");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM og_compat.order_events WHERE order_id = ? AND event_type = 'STOCK_REOPENED'",
+                    Integer.class, orderId)).isEqualTo(1);
+            assertThat(orderManagementService.getSellerOrderDetail(sellerId, orderId).stockAwaitingInspection()).isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("UC83: Người mua hủy sau khi Người bán tiếp nhận (chưa có vận đơn) → hoàn, trả hàng về kho, ghi nhật ký hủy")
+    void uc83BuyerCancelAfterAcceptanceRestocks() {
+        try (var scope = SimulatedPoApprovalTestFixture.openScope(groupCheckoutService)) {
+            long buyerId = createUser("BUYER");
+            long sellerId = createUser("SELLER");
+            long product = createUc83Product(sellerId, "UC82 Restock Item", new BigDecimal("180000"));
+            UUID groupId = paidUc83Group(buyerId, 0L, product);
+            long orderId = orderOf(groupId, sellerId);
+            orderManagementService.confirmSellerOrder(sellerId, orderId);
+            assertThat(productStatus(product)).isEqualTo("SOLD");
+
+            OrderActionResponse res = orderManagementService.cancelBuyerOrder(buyerId, orderId, "Đặt nhầm");
+
+            assertThat(res.message()).contains("mở bán lại");
+            assertThat(status(orderId)).isEqualTo("CANCELLED");
+            assertThat(sumOps(orderId)).isEqualByComparingTo(sumCashComponents(orderId));
+            assertThat(quantities(product)).containsExactly(1, 0, 0, 0, 1);
+            assertThat(productStatus(product)).isEqualTo("ACTIVE");
+            Map<String, Object> event = jdbc.queryForMap(
+                    "SELECT actor_id, reason, metadata->>'actor' AS actor, metadata->>'fromStatus' AS from_status FROM og_compat.order_events WHERE command_key = ?",
+                    "UC82:CANCELLED:" + orderId);
+            assertThat(event.get("actor_id")).isEqualTo(buyerId);
+            assertThat(event.get("actor")).isEqualTo("BUYER");
+            assertThat(event.get("from_status")).isEqualTo("SELLER_CONFIRMED");
+            assertThat(event.get("reason")).isEqualTo("Đặt nhầm");
+            verify(ghnClient, never()).cancelShippingOrder(anyString());
+        }
+    }
+
+    @Test
+    @DisplayName("LEGACY: KTV hủy đơn đã tiếp nhận có vận đơn GHN chờ lấy → hủy vận đơn GHN, hoàn tiền, mở bán lại; GHN từ chối → 503, giữ nguyên")
+    void legacyKtvCancelCancelsPendingGhnShipment() {
+        reset(ghnClient);
+        long buyerId = createUser("BUYER");
+        long sellerId = createUser("SELLER");
+
+        long refused = paidLegacyOrder(buyerId, sellerId);
+        orderManagementService.confirmSellerOrder(sellerId, refused);
+        String refusedTracking = pendingGhnShipment(refused);
+        when(ghnClient.cancelShippingOrder(refusedTracking)).thenReturn(false);
+        assertThatThrownBy(() -> orderManagementService.cancelOrderByKtv(ktvId, refused, "Người bán vi phạm"))
+                .isInstanceOfSatisfying(ResponseStatusException.class,
+                        e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
+        assertThat(status(refused)).isEqualTo("SELLER_CONFIRMED");
+        assertThat(jdbc.queryForObject("SELECT status FROM og_compat.shipments WHERE order_id = ?", String.class, refused)).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject("SELECT status FROM og_compat.payments WHERE order_id = ?", String.class, refused)).isEqualTo("HELD");
+
+        long buyer2 = createUser("BUYER");
+        long seller2 = createUser("SELLER");
+        long orderId = paidLegacyOrder(buyer2, seller2);
+        orderManagementService.confirmSellerOrder(seller2, orderId);
+        long productId = jdbc.queryForObject("SELECT product_id FROM og_compat.order_items WHERE order_id = ?", Long.class, orderId);
+        assertThat(productStatus(productId)).isEqualTo("SOLD");
+        String tracking = pendingGhnShipment(orderId);
+        when(ghnClient.cancelShippingOrder(tracking)).thenReturn(true);
+
+        OrderActionResponse res = orderManagementService.cancelOrderByKtv(ktvId, orderId, "Người bán vi phạm chính sách");
+
+        assertThat(res.status()).isEqualTo("CANCELLED");
+        verify(ghnClient, times(1)).cancelShippingOrder(tracking);
+        assertThat(jdbc.queryForObject("SELECT cancellation_reason FROM og_compat.orders WHERE order_id = ?", String.class, orderId))
+                .isEqualTo("KTV hủy đơn: Người bán vi phạm chính sách");
+        assertThat(jdbc.queryForObject("SELECT status FROM og_compat.payments WHERE order_id = ?", String.class, orderId)).isEqualTo("REFUNDED");
+        assertThat(jdbc.queryForObject("SELECT status FROM og_compat.shipments WHERE order_id = ?", String.class, orderId)).isEqualTo("FAILED");
+        assertThat(productStatus(productId)).isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM og_compat.order_events WHERE command_key = ?", Long.class,
+                "UC82:CANCELLED:" + orderId)).isEqualTo(ktvId);
+
+        // Gọi lại: kết quả cũ, không gọi GHN lần hai.
+        assertThat(orderManagementService.cancelOrderByKtv(ktvId, orderId, "lặp").message()).contains("trước đó");
+        verify(ghnClient, times(1)).cancelShippingOrder(tracking);
+    }
+
     // ------------------------------------------------------------------ helpers
+
+    /** [quantity_total, quantity_held, quantity_sold, quantity_unavailable, quantity_available] */
+    private List<Integer> quantities(long productId) {
+        Map<String, Object> r = jdbc.queryForMap(
+                "SELECT quantity_total, quantity_held, quantity_sold, quantity_unavailable, quantity_available FROM og_compat.products WHERE product_id = ?",
+                productId);
+        return List.of(((Number) r.get("quantity_total")).intValue(), ((Number) r.get("quantity_held")).intValue(),
+                ((Number) r.get("quantity_sold")).intValue(), ((Number) r.get("quantity_unavailable")).intValue(),
+                ((Number) r.get("quantity_available")).intValue());
+    }
+
+    private String productStatus(long productId) {
+        return jdbc.queryForObject("SELECT status FROM og_compat.products WHERE product_id = ?", String.class, productId);
+    }
+
+    private String stockEvent(long orderId) {
+        return jdbc.queryForObject("SELECT metadata->>'stock' FROM og_compat.order_events WHERE command_key = ?",
+                String.class, "UC82:CANCELLED:" + orderId);
+    }
+
+    /** Vận đơn GHN chiều đi chờ lấy hàng, rồi ĐVVC lấy hàng qua luồng thật → đơn SHIPPED. */
+    private String pickedUpShipment(long orderId) {
+        String tracking = pendingGhnShipment(orderId);
+        fulfillmentStateService.applyCarrierPickedUp(tracking, Instant.now(), "picked");
+        return tracking;
+    }
+
+    private String pendingGhnShipment(long orderId) {
+        String tracking = "GHN_UC82_" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String workflow = jdbc.queryForObject("SELECT workflow_model FROM og_compat.orders WHERE order_id = ?", String.class, orderId);
+        jdbc.update("""
+                INSERT INTO og_compat.shipments(order_id, carrier, tracking_number, status, workflow_model, leg, delivery_method, fee_snapshot, fee_payer, initiated_at)
+                VALUES (?, 'GHN', ?, 'PENDING', ?, 'OUTBOUND', 'CARRIER', 20000, 'BUYER', CURRENT_TIMESTAMP)
+                """, orderId, tracking, workflow);
+        return tracking;
+    }
 
     @FunctionalInterface
     private interface TaskFactory { Callable<Object> task(int index); }

@@ -71,7 +71,8 @@ public class OrderManagementDtos {
             Instant receivedAt,
             String inspectionVideoOption,
             Boolean returnAllowed,
-            Instant sellerAcceptDueAt
+            Instant sellerAcceptDueAt,
+            Boolean stockAwaitingInspection
     ) {
         public OrderDetailResponse(
                 Long orderId, UUID checkoutGroupId, String status, Long buyerId, String buyerName,
@@ -91,7 +92,7 @@ public class OrderManagementDtos {
                     voucherDiscountAmount, shippingDiscountAmount, appliedVoucherCode, totalAmount, currency,
                     paymentId, paymentMethod, paymentStatus, transactionCode, paidAt, heldAt, paymentDueAt,
                     createdAt, completedAt, cancelledAt, cancellationReason, trackingNumber, carrier,
-                    shippedAt, deliveredAt, BigDecimal.ZERO, null, null, null, null);
+                    shippedAt, deliveredAt, BigDecimal.ZERO, null, null, null, null, null);
         }
     }
 

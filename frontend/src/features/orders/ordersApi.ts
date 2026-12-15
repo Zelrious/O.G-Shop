@@ -134,6 +134,14 @@ export const ordersApi = {
     return handleResponse<OrderActionResponse>(res);
   },
 
+  /** BR-UC82-04: Người bán đã kiểm tra hàng hoàn về của đơn đã hủy và mở bán lại. */
+  async reopenReturnedStock(orderId: number): Promise<OrderActionResponse> {
+    const res = await authApi.authorizedFetch(`/commerce/seller/orders/${orderId}/reopen-stock`, {
+      method: 'POST',
+    });
+    return handleResponse<OrderActionResponse>(res);
+  },
+
   async shipSellerOrder(orderId: number): Promise<OrderShipmentActionResponse> {
     const res = await authApi.authorizedFetch(`/commerce/seller/orders/${orderId}/ship`, {
       method: 'POST',

@@ -137,6 +137,16 @@ public class OrderController {
         return ResponseEntity.ok(orderManagementService.rejectSellerOrder(sellerId, orderId, reason));
     }
 
+    /** BR-UC82-04 (TASK-0157): Người bán kiểm tra hàng hoàn về của đơn đã hủy rồi mở bán lại. */
+    @PostMapping("/seller/orders/{orderId}/reopen-stock")
+    public ResponseEntity<OrderManagementDtos.OrderActionResponse> reopenReturnedStock(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long orderId
+    ) {
+        long sellerId = extractUserId(jwt);
+        return ResponseEntity.ok(orderManagementService.reopenReturnedStock(sellerId, orderId));
+    }
+
     @PostMapping("/seller/orders/{orderId}/ship")
     public ResponseEntity<OrderManagementDtos.OrderShipmentActionResponse> shipSellerOrder(
             @AuthenticationPrincipal Jwt jwt,

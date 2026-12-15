@@ -115,6 +115,25 @@ public class GhnClient {
                 new ParameterizedTypeReference<GhnApiResponse<OrderDetailResponseDto>>() {});
     }
 
+    /**
+     * Hủy vận đơn GHN chưa được lấy hàng ({@code /v2/switch-status/cancel}). GHN trả kết quả từng mã; trả về
+     * {@code true} chỉ khi GHN xác nhận mã đó đã được hủy.
+     */
+    public boolean cancelShippingOrder(String orderCode) {
+        List<CancelResultDto> results = post("/v2/switch-status/cancel",
+                Map.of("order_codes", List.of(orderCode)),
+                new ParameterizedTypeReference<GhnApiResponse<List<CancelResultDto>>>() {});
+        if (results == null) return false;
+        return results.stream()
+                .anyMatch(r -> orderCode.equals(r.orderCode()) && Boolean.TRUE.equals(r.result()));
+    }
+
+    @com.fasterxml.jackson.annotation.JsonIgnoreProperties(ignoreUnknown = true)
+    public record CancelResultDto(
+            @com.fasterxml.jackson.annotation.JsonProperty("order_code") String orderCode,
+            Boolean result,
+            String message) {}
+
     public PrintTokenResponseDto generatePrintToken(List<String> orderCodes) {
         PrintTokenQueryRequest request = new PrintTokenQueryRequest(orderCodes);
         return post("/v2/a5/gen-token", request, new ParameterizedTypeReference<GhnApiResponse<PrintTokenResponseDto>>() {});

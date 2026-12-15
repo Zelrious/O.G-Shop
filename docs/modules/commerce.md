@@ -1,5 +1,22 @@
 # Commerce Module
 
+## Hủy sau khi tiếp nhận, KTV hủy, giao thất bại / hoàn hàng (UC82 phần còn lại) — TASK-0157 / 2026-12-15
+
+- Quyết định chủ dự án (2026-12-15): giao thất bại sau khi ĐVVC đã lấy hàng vẫn **hoàn cả phí ship** (nền tảng chịu cước GHN); hủy khi hàng chưa gửi thì **trả hàng về kho**, hàng đã gửi và bị hoàn về thì **giữ không bán** tới khi Người bán kiểm tra và mở bán lại (BR-UC82-04); vận đơn GHN đã tạo nhưng chưa lấy hàng thì **gọi API hủy vận đơn GHN** trước khi hủy đơn.
+- `OrderCancellationService` (viết lại) có năm người hủy: `BUYER`, `SELLER`, `KTV`, `SYSTEM`, `CARRIER`. Ma trận:
+  - `PAID_HELD`: Người mua / Người bán (bắt buộc lý do) / KTV (bắt buộc lý do) / hệ thống quá hạn → hủy, nhả giữ hàng (`RELEASED`).
+  - `SELLER_CONFIRMED`: Người mua, Người bán, KTV hủy **bắt buộc lý do** → hủy vận đơn đang chờ lấy (nếu có) → hoàn tiền + xu → trả hàng về kho (`RESTOCKED`). Hệ thống quá hạn bỏ qua.
+  - `SHIPPED` (ĐVVC đã lấy hàng): Người mua/Người bán/KTV → 409 "Hàng đang được giao…". Chỉ `CARRIER` hủy được khi GHN báo hoàn/thất bại.
+  - `DELIVERED`/`COMPLETED`: 409, hướng sang yêu cầu trả hàng (UC54).
+  - Đơn đã `CANCELLED`: người dùng nhận "đã được hủy trước đó"; luồng tự động trả `null`, không hoàn/nhả lần hai.
+- Lý do lưu vào `orders.cancellation_reason` (tối đa 500 ký tự) có tiền tố: "Người bán từ chối nhận đơn: …" (`PAID_HELD`), "Người bán hủy đơn: …" (sau tiếp nhận), "KTV hủy đơn: …"; ĐVVC: "Giao hàng không thành công, đơn vị vận chuyển hoàn hàng về Người bán | hủy vận đơn trước khi lấy hàng (status)".
+- `OrderEntity.cancelAfterAcceptance(reason, now)`: chỉ từ `SELLER_CONFIRMED`/`SHIPPED`, gọi lại khi đã hủy thì bỏ qua.
+- Nhật ký: mỗi lần hủy ghi một dòng `order_events` `ORDER_CANCELLED`, `command_key = UC82:CANCELLED:{orderId}` (unique, chống ghi đôi), `actor_id` = người hủy (null với hệ thống/ĐVVC), `metadata = {actor, fromStatus, stock, refundedCash, refundedCoins}`. Không thêm migration.
+- Hàng hoàn về: `stock = AWAITING_INSPECTION` khi ĐVVC hoàn hàng sau khi đã lấy (`shipped_at` có giá trị). `OrderDetailResponse.stockAwaitingInspection` (chỉ thêm, chỉ khi đơn `CANCELLED`). Người bán `POST /api/v1/commerce/seller/orders/{id}/reopen-stock` → khóa đơn, kiểm chủ đơn, ghi `STOCK_REOPENED` (`UC82:STOCK_REOPENED:{id}`) rồi `CatalogCommerceFacade.reopenInspectedStock`; gọi lại trả "đã mở bán lại trước đó"; đơn không có hàng chờ kiểm tra → 409.
+- KTV: `KtvOrderController` `POST /api/v1/ktv/orders/{id}/cancel` (`hasRole('KTV')`, body `{reason}` bắt buộc).
+- `FulfillmentCommerceFacade.cancelAfterCarrierFailure(orderId, pickedUp, carrierStatus)` là cổng duy nhất fulfillment gọi để hủy đơn khi vận đơn chiều đi `RETURNED`/`FAILED`.
+- Frontend: Người mua thấy "Hủy đơn & Hoàn tiền" cả khi `SELLER_CONFIRMED` (hộp thoại nêu vận đơn chờ lấy sẽ bị hủy); Người bán có nút "Hủy đơn" (bắt buộc lý do) khi `SELLER_CONFIRMED` và "Đã kiểm tra, mở bán lại" khi đơn hủy có hàng chờ kiểm tra; KTV có nút "Hủy đơn" + hộp thoại lý do trên trang chi tiết đơn ở Giám sát tiền giữ (chỉ khi `PAID_HELD`/`SELLER_CONFIRMED`).
+
 ## API màn người bán chặn KTV/Admin — TASK-0154 / 2026-12-14
 
 - `SecurityConfig`: `/api/v1/commerce/seller/**` chỉ cho `BUYER`/`SELLER` (KTV/Admin 403). Không đòi riêng `SELLER` vì role nằm trong JWT sống 2 giờ, người bán vừa được duyệt sẽ bị chặn tới khi token làm mới; dữ liệu vẫn lọc theo `sellerId` trong `OrderManagementService`.
@@ -12,7 +29,7 @@
 - `OrderEntity.markPaidHeld`/`approveFromReview` ghi `seller_accept_due_at = lúc đủ điều kiện thanh toán + 2 ngày` cho đơn LEGACY_V14 (đơn UC83 do service ghi từ bằng chứng thanh toán như trước). `isSellerAcceptOverdue(now)`. `confirmSellerOrder` quá hạn → 409 thay cho lỗi trigger 500 (UC83).
 - `OrderDetailResponse` thêm `sellerAcceptDueAt` (chỉ thêm). Frontend: chi tiết đơn bán có nút "Từ chối nhận đơn" (hộp thoại nhập lý do) và dòng "Hạn tiếp nhận"; chi tiết đơn mua hiện hạn và nêu rõ hoàn cả xu.
 - Migration V77: backfill hạn cho đơn LEGACY `PAID_HELD` cũ = `GREATEST(paid_at + 2 ngày, lúc migrate + 2 ngày)` và index một phần `idx_orders_paid_held_seller_accept_due`.
-- Ngoài phạm vi: KTV hủy, hủy sau khi đã tiếp nhận/đang giao, tiền đến sau khi hủy (UC82 7a).
+- Ngoài phạm vi (đã làm ở TASK-0157): KTV hủy, hủy sau khi đã tiếp nhận, giao thất bại/hoàn hàng. Tiền đến sau khi hủy (UC82 7a) đã có sẵn: IPN ghi hồ sơ đối soát và báo Admin, không mở lại đơn.
 
 ## Facade tín hiệu gợi ý cho catalog — TASK-0142 / 2026-12-06
 

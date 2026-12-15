@@ -187,6 +187,21 @@ async function fetchJson<T>(path: string, fallbackErr: string): Promise<T> {
 }
 
 export const ktvEscrowApi = {
+  /** UC82: KTV hủy đơn đã thanh toán khi hàng chưa được giao cho đơn vị vận chuyển (bắt buộc lý do). */
+  async cancelOrder(orderId: number, reason: string): Promise<{ orderId: number; status: string; message: string }> {
+    const res = await authApi.authorizedFetch(`/ktv/orders/${orderId}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new KtvApiError(body.message || `Không thể hủy đơn hàng (${res.status}).`, res.status);
+    }
+    return res.json() as Promise<{ orderId: number; status: string; message: string }>;
+  },
+
+
   async listEscrowOrders(params: {
     query?: string;
     status?: string;

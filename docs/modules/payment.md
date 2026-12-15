@@ -5,6 +5,11 @@
 
 - `KtvEscrowRepository.findAllEscrowOrders` escape từ khóa bằng `SqlLikePatterns.escape` trước khi ghép `%…%`.
 
+## Hoàn tiền khi hủy sau tiếp nhận / giao thất bại (UC82) — TASK-0157 / 2026-12-15
+
+- Dùng lại `OrderCancellationRefundFacade` của TASK-0153, không đổi khóa lệnh: một đơn chỉ hoàn một lần dù GHN gửi cùng sự kiện nhiều lần hoặc Người mua hủy cùng lúc (khóa dòng đơn + `UC82:CANCEL:{orderId}:{componentId}`).
+- Giao thất bại sau khi ĐVVC đã lấy hàng vẫn hoàn `SHIPPING_CASH` (quyết định 2026-12-15, nền tảng chịu cước). Trigger chỉ chặn khi `purchase_shipping_used_at` có giá trị; cột này hiện không được ghi ở đâu.
+
 ## Hoàn tiền khi hủy đơn đã thanh toán (UC82 → UC83) — TASK-0153 / 2026-12-09
 
 - `OrderCancellationRefundFacade` / `DefaultOrderCancellationRefundFacade` (`Propagation.MANDATORY`, caller đã khóa đơn và ghi `CANCELLED`). Xác nhận giả lập ngay trong transaction (`provider = INTERNAL_SIMULATED`, `provider_operation_id = SIM-CANCEL-{opId}`).

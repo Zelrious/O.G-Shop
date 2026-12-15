@@ -336,6 +336,17 @@ public class ProductEntity {
         this.updatedAt = now;
     }
 
+    /**
+     * UC82 (TASK-0157): đơn đã bán bị hủy nên tin mở bán lại. Chỉ đổi {@code SOLD} → {@code ACTIVE}; tin đã bị
+     * ẩn/gỡ/xóa giữ nguyên trạng thái của nó.
+     */
+    public boolean reopenAfterCancelledSale(Instant now) {
+        if (!STATUS_SOLD.equals(this.status) || this.deletedAt != null) return false;
+        this.status = STATUS_ACTIVE;
+        this.updatedAt = now;
+        return true;
+    }
+
     public void markSold(Long orderId, Instant now) {
         if (!STATUS_RESERVED.equals(this.status)) {
             throw new ProductStateConflictException(

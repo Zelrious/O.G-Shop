@@ -1,5 +1,11 @@
 # Project Status
 
+## Hủy sau tiếp nhận, KTV hủy, giao thất bại / hoàn hàng (UC82 phần còn lại) — TASK-0157 / 2026-12-15
+
+- Người mua, Người bán và KTV hủy được đơn đã tiếp nhận nhưng chưa giao cho ĐVVC (bắt buộc lý do): vận đơn GHN chờ lấy bị hủy qua API trước, rồi hoàn tiền + xu và trả hàng về kho. Hàng đã giao cho ĐVVC thì không hủy tay được.
+- GHN (webhook/đối soát) hoặc Admin báo hoàn hàng / thất bại chiều đi → đơn tự hủy, hoàn cả phí ship + xu đúng một lần; hàng đã gửi giữ "chờ kiểm tra" tới khi Người bán bấm "Đã kiểm tra, mở bán lại". Mỗi lần hủy ghi nhật ký `order_events`. Không có migration mới.
+- Kiểm chứng: unit backend toàn bộ 0 lỗi; Postgres `Uc82PaidOrderCancellationPostgresTest` 9/9 (2 webhook hoàn hàng + Người mua hủy cùng lúc, mở bán lại đồng thời, KTV hủy + GHN từ chối hủy → 503) và 19 bộ hồi quy đơn/thanh toán/vận chuyển 0 lỗi; frontend tsc, eslint sạch, vitest 445/446 (1 ca voucher chập chờn khi máy tải nặng, chạy riêng 9/9 hai lần).
+
 ## Hủy đơn đã thanh toán kèm hoàn tiền, tự hủy khi người bán quá hạn (UC82) — TASK-0153 / 2026-12-09
 
 - Người mua hủy được đơn đã thanh toán trước khi người bán tiếp nhận; người bán có nút "Từ chối nhận đơn" (bắt buộc lý do); hệ thống tự hủy đơn người bán quá 2 ngày chưa tiếp nhận (BR-UC30-04). Cả ba hoàn tiền + xu đúng một lần (khóa dòng đơn + `command_key` duy nhất), nhả giữ hàng, gửi UC39/UC40. Người bán xác nhận sau hạn → 409 (trước: 500). V77: index quét + backfill hạn cho 39 đơn legacy = lúc migrate + 2 ngày. Hoàn tiền xác nhận giả lập.

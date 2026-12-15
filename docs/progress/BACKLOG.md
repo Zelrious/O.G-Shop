@@ -1,11 +1,21 @@
 # Project Backlog
 
+## TASK-0157 — UC82 phần còn lại: hủy sau tiếp nhận, KTV hủy, giao thất bại / hoàn hàng / chưa commit
+
+- [x] Người mua/Người bán/KTV hủy đơn `SELLER_CONFIRMED` (bắt buộc lý do), hủy vận đơn GHN chờ lấy trước, trả hàng về kho.
+- [x] GHN/Admin báo hoàn hàng hoặc thất bại chiều đi → tự hủy đơn, hoàn tiền + phí ship + xu đúng một lần; hàng đã gửi giữ chờ Người bán kiểm tra rồi mở bán lại.
+- [x] Nhật ký hủy `order_events` (người hủy, trạng thái trước, kết quả kho, số tiền).
+- [x] Giao diện Người mua/Người bán/KTV; test unit, Postgres, frontend.
+- [ ] Thử trên app thật với GHN sandbox (hủy vận đơn `ready_to_pick` thật).
+- [ ] Báo Người bán khi có hàng hoàn về cần kiểm tra (hiện chỉ hiện trên trang chi tiết đơn).
+- [ ] Cập nhật Báo cáo Google Docs (UC82).
+
 ## TASK-0153 — Hủy đơn đã thanh toán kèm hoàn tiền (UC82) / đã commit
 
 - [x] Người mua hủy `PAID_HELD`, người bán từ chối nhận đơn, hệ thống tự hủy quá hạn tiếp nhận; hoàn tiền/xu idempotent, nhả hàng, UC39/UC40.
 - [x] V77 (index + backfill hạn đơn legacy), test Postgres đồng thời/idempotency, thử trên bản sao DB dev.
 - [ ] Hoàn tiền qua cổng thật (xác nhận bất đồng bộ) thay cho xác nhận giả lập.
-- [ ] UC82 phần còn lại (giao thất bại/hoàn hàng, hủy sau khi đã tiếp nhận, KTV hủy) làm ở TASK-0157. Tiền đến sau khi hủy (7a) đã có sẵn: IPN ghi hồ sơ đối soát và báo Admin, không mở lại đơn.
+- [x] UC82 phần còn lại (giao thất bại/hoàn hàng, hủy sau khi đã tiếp nhận, KTV hủy) làm ở TASK-0157. Tiền đến sau khi hủy (7a) đã có sẵn: IPN ghi hồ sơ đối soát và báo Admin, không mở lại đơn.
 - [ ] Cập nhật Báo cáo Google Docs (UC82, BR-UC30-04).
 
 ## TASK-0154 — Sửa lỗi TB/Thấp từ tổng kiểm thử (nhóm A) / đã commit

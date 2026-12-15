@@ -380,6 +380,23 @@ public class OrderEntity {
         this.updatedAt = now;
     }
 
+    /**
+     * UC82 (TASK-0157): hủy đơn Người bán đã tiếp nhận ({@code SELLER_CONFIRMED}) hoặc đang giao ({@code SHIPPED},
+     * chỉ dùng khi ĐVVC báo giao thất bại/hoàn hàng). Hủy lặp là idempotent.
+     */
+    public void cancelAfterAcceptance(String reason, Instant now) {
+        if (STATUS_CANCELLED.equals(this.status)) {
+            return;
+        }
+        if (!STATUS_SELLER_CONFIRMED.equals(this.status) && !STATUS_SHIPPED.equals(this.status)) {
+            throw new IllegalStateException("Không thể hủy đơn hàng đang ở trạng thái " + this.status);
+        }
+        this.status = STATUS_CANCELLED;
+        this.cancellationReason = (reason != null && !reason.isBlank()) ? reason : "Đã hủy đơn hàng";
+        this.cancelledAt = now;
+        this.updatedAt = now;
+    }
+
     public void markUnderReview(Instant now) {
         if (!STATUS_PAYMENT_PENDING.equals(this.status)) {
             throw new IllegalStateException("Chỉ có thể chuyển sang UNDER_REVIEW từ trạng thái PAYMENT_PENDING. Trạng thái hiện tại: " + this.status);
