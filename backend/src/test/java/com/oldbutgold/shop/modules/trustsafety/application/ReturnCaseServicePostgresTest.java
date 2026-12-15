@@ -1750,7 +1750,9 @@ class ReturnCaseServicePostgresTest {
     void reportFourCasesAndLegacyUsesFinalDecisionsAndOneCutoff() {
         var zone=java.time.ZoneId.of("Asia/Ho_Chi_Minh");
         var day=java.time.LocalDate.now(zone);
-        var cutoff=java.time.Instant.now().plusSeconds(3600);
+        // Một mốc chung cho báo cáo, CSV và bản có dữ liệu cũ; phải nằm trong dung sai 5 phút của
+        // AdminDashboardService.CUTOFF_CLOCK_SKEW (TASK-0154) nhưng vẫn sau mọi dữ liệu ca này tạo.
+        var cutoff=java.time.Instant.now().plusSeconds(240);
         var baseline=reports.getReturnsReport(day,day,zone.getId(),"ALL",null,cutoff);
         var refunded=postReturn();
         var exempt=postReturn();
