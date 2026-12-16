@@ -32,6 +32,12 @@ Nếu đã nạp bộ seed V7, V8 tự backfill danh mục cũ. Để thêm bố
 
 Helper [add_test_product_categories.sql](add_test_product_categories.sql) chỉ thêm cho P01/P02/P03/P05 còn thuộc Seller fixture, chưa xóa và ở trạng thái có thể sửa. Chạy lại không ghi đè các lựa chọn đã chỉnh sau lần bổ sung đầu tiên. Bộ seed nạp mới đã có sẵn các ví dụ này.
 
+Người bán phải có eKYC còn hạn (tối đa 3 tháng) mới đăng và bán được tin (TASK-0158). Cấp hoặc gia hạn eKYC giả lập (không có KYC thật) cho `ban@gmail.com`, do `ktv@gmail.com` duyệt; chạy lại khi hết hạn, còn hạn thì giữ nguyên:
+
+```powershell
+.\database\seed\load_test_data.ps1 -SellerEkyc
+```
+
 ## Tài khoản
 
 Mật khẩu chung: **`12345678`**. Database lưu hash `{bcrypt}`, tương thích DelegatingPasswordEncoder hiện tại.

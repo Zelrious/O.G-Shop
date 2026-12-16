@@ -55,6 +55,15 @@ public class ListingWorkflowService {
         identity.requireListingAllowed(product.getSellerId());
         if (!identity.isSellerActive(product.getSellerId()))
             throw new ProductStateConflictException("Người bán chưa có quyền bán đang hoạt động. Chưa ghi nhận quyết định duyệt.");
+        // TASK-0158: Người bán hết hạn eKYC không được mở bán tin (cũ hay mới).
+        if (identity.isSellerEkycSuspended(product.getSellerId()))
+            throw new ProductStateConflictException("Xác thực danh tính (eKYC) của Người bán đã hết hạn hoặc chưa có. Chưa ghi nhận quyết định duyệt.");
+        if (product.isMultiQuantity()) {
+            List<String> missing=identity.ensureSellerProfileApproved(product.getSellerId());
+            if (missing!=null&&!missing.isEmpty())
+                throw new ProductStateConflictException("Người bán chưa đủ hồ sơ để mở bán tin. "
+                    +SellerProductService.sellerProfileMissingMessage(missing)+" Chưa ghi nhận quyết định duyệt.");
+        }
         var fee=fees.assess(product,decision.getId(),decision.getCommandKey());
         if(fee.paid()) product.activatePaidListing(clock.instant());
         else product.approveAwaitingFee(clock.instant());
@@ -107,6 +116,8 @@ public class ListingWorkflowService {
         if(fee.paid()||!"PENDING".equals(fee.chargeState())||!"APPROVED_AWAITING_FEE".equals(product.getStatus()))
             throw new ProductStateConflictException("Khoản phí đã được xử lý hoặc tin không còn chờ thanh toán.");
         if(product.getVersion()!=expectedVersion) throw new ProductVersionConflictException("Tin đã thay đổi. Vui lòng tải lại khoản phí.");
+        // TASK-0158: không thu phí mở bán khi Người bán đang hết hạn eKYC (tin sẽ không lên chợ).
+        if(identity.isSellerEkycSuspended(sellerId)) throw new ProductStateConflictException(IdentityCatalogFacade.EKYC_EXPIRED_SELLER_MESSAGE);
         payments.confirmMock(chargeId,fee.assessedAmount(),key);
         product.activatePaidListing(clock.instant());
         products.flush();

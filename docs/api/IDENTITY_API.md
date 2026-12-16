@@ -72,6 +72,13 @@ Google không dành cho tài khoản Admin/KTV do Admin cấp. Thiếu Client ID
 
 `/ekyc/verify` nhận multipart `cardFile` và `liveFrame`. Khi provider lỗi, API trả `503 EKYC_UNAVAILABLE`; không fallback sang mock và không tạo verification. Response không bao gồm face embedding.
 
+### Hạn eKYC của Người bán (TASK-0158)
+
+- `GET /api/v1/ekyc/status` trả thêm `referenceExpiresAt` (hạn tham chiếu của hồ sơ VERIFIED mới nhất, tối đa 3 tháng sau khi duyệt) và `referenceExpired`.
+- Đã hết hạn: `POST /api/v1/ekyc/start` mở hồ sơ mới không cần `quickAuthResultId`; nộp hồ sơ chỉ nhận đúng số CCCD đã đăng ký cho tài khoản, khác thì 400. Còn hạn thì đổi CCCD vẫn phải xác thực nhanh khuôn mặt như trước.
+- Thông báo `EKYC_EXPIRING` (trước 14 và 3 ngày) và `EKYC_EXPIRED`, đích `/seller-verification`.
+- Người bán hết hạn eKYC: mua ngay / đặt giỏ từ tin của họ → 409 `SELLER_EKYC_EXPIRED` (xem [Catalog API](CATALOG_API.md)).
+
 Từ V25, tài khoản mới theo quy trình phê duyệt Seller bị chặn ở bước ghi kết quả cấp quyền qua AI/MVP. Wizard eKYC và KTV duyệt hồ sơ mới chưa được nối trong đợt 1; hành vi legacy vẫn giữ để tương thích dữ liệu cũ.
 
 ## Seller Verification (MVP Bypass)

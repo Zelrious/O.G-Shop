@@ -35,10 +35,13 @@ public class ListingFeeRepository {
         try {
             return jdbc.queryForObject("""
                 INSERT INTO og_compat.product_revisions(product_id,revision_no,provenance,state,
-                    listed_unit_price,quantity,content_snapshot,submitted_at)
-                SELECT ?,COALESCE(max(revision_no),0)+1,'MANUAL_V27','SUBMITTED',?,?,?::jsonb,CURRENT_TIMESTAMP
+                    listed_unit_price,quantity,return_allowed,delivery_options,content_snapshot,submitted_at)
+                SELECT ?,COALESCE(max(revision_no),0)+1,'MANUAL_V27','SUBMITTED',?,?,?,?::jsonb,?::jsonb,CURRENT_TIMESTAMP
                 FROM og_compat.product_revisions WHERE product_id=? RETURNING revision_id
-                """,Long.class,p.getId(),p.getListedPrice(),p.getQuantityTotal(),json.writeValueAsString(data),p.getId());
+                """,Long.class,p.getId(),p.getListedPrice(),p.getQuantityTotal(),
+                // TASK-0156: chốt mở bán tin nhiều món (V16/V78) so khớp hai trường này với tin.
+                p.isMultiQuantity()?p.getReturnAllowed():null,p.isMultiQuantity()?p.getDeliveryOptions():null,
+                json.writeValueAsString(data),p.getId());
         } catch(JsonProcessingException e) { throw new IllegalStateException("Cannot snapshot manual review",e); }
     }
     public Fee assess(ProductEntity p,long decisionId,String commandKey) {

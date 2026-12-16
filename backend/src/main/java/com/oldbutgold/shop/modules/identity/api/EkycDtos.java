@@ -46,8 +46,28 @@ public final class EkycDtos {
             Long backAssetId,
             Long liveAssetId,
             Long portraitAssetId,
-            boolean hasVerifiedProfile
+            boolean hasVerifiedProfile,
+            // TASK-0158: hạn tham chiếu eKYC muộn nhất (tối đa 3 tháng sau khi duyệt) và đã hết hạn hay chưa.
+            Instant referenceExpiresAt,
+            boolean referenceExpired
     ) {
+        public EkycStatusResponse(
+                boolean hasProfile, Long profileId, Integer revisionNo, String state, CccdDataDto submittedData,
+                Double matchDistance, Double confidenceScore, String rejectionReason, Instant submittedAt,
+                Instant verifiedAt, boolean canSubmit, boolean isSeller, int nonmatchCount, Long frontAssetId,
+                Long backAssetId, Long liveAssetId, Long portraitAssetId, boolean hasVerifiedProfile
+        ) {
+            this(hasProfile, profileId, revisionNo, state, submittedData, matchDistance, confidenceScore,
+                    rejectionReason, submittedAt, verifiedAt, canSubmit, isSeller, nonmatchCount,
+                    frontAssetId, backAssetId, liveAssetId, portraitAssetId, hasVerifiedProfile, null, false);
+        }
+
+        public EkycStatusResponse withReferenceExpiry(Instant expiresAt, boolean expired) {
+            return new EkycStatusResponse(hasProfile, profileId, revisionNo, state, submittedData, matchDistance,
+                    confidenceScore, rejectionReason, submittedAt, verifiedAt, canSubmit, isSeller, nonmatchCount,
+                    frontAssetId, backAssetId, liveAssetId, portraitAssetId, hasVerifiedProfile, expiresAt, expired);
+        }
+
         public EkycStatusResponse(
                 boolean hasProfile,
                 Long profileId,

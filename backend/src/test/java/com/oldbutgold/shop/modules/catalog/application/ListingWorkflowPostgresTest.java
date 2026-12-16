@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
+import com.oldbutgold.shop.shared.testsupport.SellerIdentityTestFixture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.catalog.api.CatalogDtos;
 import com.oldbutgold.shop.modules.platform.application.NotificationService;
@@ -62,7 +63,11 @@ class ListingWorkflowPostgresTest {
         jdbc.update("INSERT INTO og_compat.user_roles(user_id,role_id) SELECT ?,role_id FROM og_compat.roles WHERE role_name=?",value,role);
         return value;
     }
-    @BeforeEach void setup() { reset(audit);seller=user("SELLER");ktv=user("KTV");other=user("SELLER");category=id("SELECT min(category_id) FROM og_compat.categories"); }
+    @BeforeEach void setup() {
+        reset(audit);seller=user("SELLER");ktv=user("KTV");other=user("SELLER");category=id("SELECT min(category_id) FROM og_compat.categories");
+        // TASK-0156: tin mới bán theo nhiều món, cần Người bán đã qua eKYC + địa chỉ lấy hàng + tài khoản ngân hàng.
+        SellerIdentityTestFixture.readyLegacySeller(jdbc,seller,ktv);SellerIdentityTestFixture.readyLegacySeller(jdbc,other,ktv);
+    }
     @AfterEach void finish() { reset(audit); }
     CatalogDtos.CreateOrUpdateProductRequest content(int price,Long version) {
         return new CatalogDtos.CreateOrUpdateProductRequest(category,"Máy ảnh kiểm thử","Mô tả thật",BigDecimal.valueOf(price),"GOOD",

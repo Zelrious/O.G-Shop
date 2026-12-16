@@ -21,11 +21,13 @@ interface CheckoutViewProps {
   productId: number;
   offerId?: number;
   initialVoucherCode?: string;
+  /** Số món mua theo giá niêm yết (tin bán nhiều món). */
+  quantity?: number;
 }
 
 const STALE_OFFER_CODES = ['OFFER_SUPERSEDED', 'OFFER_VOIDED', 'OFFER_LISTING_CHANGED', 'OFFER_ALREADY_USED', 'OFFER_NOT_ACCEPTED'];
 
-export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, initialVoucherCode }) => {
+export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, initialVoucherCode, quantity }) => {
   const navigate = useNavigate();
   const authContext = useContext(AuthContext);
   const user = authContext?.user;
@@ -99,7 +101,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
       setErrorMsg(null);
       setIsConflict(false);
       const effOffer = targetOfferId === null ? undefined : (targetOfferId !== undefined ? targetOfferId : activeOfferId);
-      const data = await checkoutApi.getCheckoutPreview(productId, codeToApply, effOffer);
+      const data = await checkoutApi.getCheckoutPreview(productId, codeToApply, effOffer, effOffer ? undefined : quantity);
       setPreview(data);
       const nextMaxCoins = Math.max(0, Math.floor(data.maxRedeemableCoins ?? 0));
       setCoinsToRedeem((prevCoins) => {
@@ -349,8 +351,11 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
       const targetNewAddress = isAddingNewAddress ? newAddress : undefined;
       const targetVoucherCode = appliedVoucherCode || undefined;
       const targetCoinsToRedeem = effectiveCoins > 0 ? effectiveCoins : undefined;
+      // Giá thỏa thuận chỉ áp cho 1 món; mua theo giá niêm yết thì theo số món đã chọn.
+      const targetQuantity = finalOfferId ? 1 : (preview?.quantity ?? 1);
       const payloadSignature = JSON.stringify({
         productId,
+        quantity: targetQuantity,
         offerId: finalOfferId ?? null,
         addressId: targetAddressId ?? null,
         newAddress: targetNewAddress ?? null,
@@ -366,6 +371,7 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
 
       const order = await checkoutApi.buyNow({
         productId,
+        quantity: targetQuantity > 1 ? targetQuantity : undefined,
         offerId: finalOfferId,
         addressId: targetAddressId,
         newAddress: targetNewAddress,
@@ -633,6 +639,11 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
                   {pricingMode === 'OFFER' && (preview.acceptedOfferId || preview.eligibleOfferId) && (
                     <small style={{ display: 'block', color: 'var(--og-color-primary)', fontSize: 12, fontWeight: 500, lineHeight: 1.5 }}>
                       Giá đã thương lượng cho 1 món · Giá niêm yết {formatVnd(preview.listedPrice)}
+                    </small>
+                  )}
+                  {pricingMode !== 'OFFER' && (preview.quantity ?? 1) > 1 && (
+                    <small style={{ display: 'block', color: 'var(--og-color-text-secondary)', fontSize: 12, fontWeight: 500, lineHeight: 1.5 }}>
+                      Giá mỗi món · Mua {preview.quantity} món
                     </small>
                   )}
                 </span>
@@ -1361,8 +1372,8 @@ export const CheckoutView: React.FC<CheckoutViewProps> = ({ productId, offerId, 
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--og-color-text-secondary)' }}>
-                <span>Tiền hàng</span>
-                <span style={{ color: 'var(--og-color-text-primary)', fontWeight: 500 }}>{formatVnd(preview.agreedPrice ?? preview.listedPrice)}</span>
+                <span>Tiền hàng{(preview.quantity ?? 1) > 1 ? ` (${preview.quantity} món)` : ''}</span>
+                <span style={{ color: 'var(--og-color-text-primary)', fontWeight: 500 }}>{formatVnd((preview.agreedPrice ?? preview.listedPrice) * (preview.quantity ?? 1))}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--og-color-text-secondary)' }}>
                 <span>Phí vận chuyển đồng kiểm</span>

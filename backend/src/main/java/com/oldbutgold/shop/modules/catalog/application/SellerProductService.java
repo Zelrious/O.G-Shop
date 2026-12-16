@@ -175,6 +175,8 @@ public class SellerProductService {
                 requiresBuyerEkyc,
                 now
         );
+        // TASK-0156: tin mới bán theo nhiều món (bán từng phần, mở bán tới khi hết).
+        product.useMultiQuantityModel(request.quantity() != null ? request.quantity() : 1);
 
         product.replaceCategories(categories.stream().map(CategoryEntity::getId).toList());
         ProductEntity saved = productRepository.save(product);
@@ -187,13 +189,18 @@ public class SellerProductService {
     ) {
         ensureSellerActive(sellerId);
         identityCatalogFacade.requireListingAllowed(sellerId);
-        ProductEntity product = productRepository.findByIdAndSellerIdAndDeletedAtIsNull(productId, sellerId)
+        // TASK-0156: khóa dòng để kiểm số lượng mới với bộ đếm giữ/đã bán hiện hành.
+        ProductEntity product = productRepository.findByIdForUpdate(productId)
+                .filter(p -> p.getSellerId() == sellerId && p.getDeletedAt() == null)
                 .orElseThrow(ProductNotFoundException::new);
 
         List<CategoryEntity> categories = resolveSelectedCategories(request);
 
         if (request.version() != null && !request.version().equals(product.getVersion())) {
             throw new ProductVersionConflictException();
+        }
+        if (request.quantity() != null) {
+            product.changeQuantity(request.quantity());
         }
 
         Instant now = clock.instant();
@@ -292,6 +299,26 @@ public class SellerProductService {
         notifyCartAvailability(productId, "SELLER_MEDIA_DELETE");
     }
 
+    /**
+     * TASK-0156: tin nhiều món chỉ mở bán và bán được khi Người bán có hồ sơ Người bán đã duyệt (lập từ eKYC đã duyệt,
+     * địa chỉ lấy hàng và tài khoản ngân hàng). Báo rõ phần còn thiếu thay vì để lỗi DB lúc KTV duyệt.
+     */
+    void requireSellerProfileApproved(long sellerId) {
+        List<String> missing = identityCatalogFacade.ensureSellerProfileApproved(sellerId);
+        if (missing == null || missing.isEmpty()) return;
+        throw new ProductStateConflictException(sellerProfileMissingMessage(missing));
+    }
+
+    static String sellerProfileMissingMessage(List<String> missing) {
+        List<String> parts = new java.util.ArrayList<>();
+        if (missing.contains("EKYC")) parts.add("xác thực danh tính (eKYC) còn hiệu lực");
+        if (missing.contains("EKYC_REVIEWER")) parts.add("xác thực danh tính (eKYC) lại vì người duyệt cũ không còn là KTV");
+        if (missing.contains("PICKUP_ADDRESS")) parts.add("địa chỉ lấy hàng");
+        if (missing.contains("BANK_ACCOUNT")) parts.add("tài khoản ngân hàng nhận tiền");
+        if (parts.isEmpty()) parts.add("hồ sơ Người bán");
+        return "Cần hoàn thiện " + String.join(", ", parts) + " trong Cài đặt gian hàng trước khi gửi duyệt tin.";
+    }
+
     private void notifyCartAvailability(long productId, String source) {
         if (cartAvailabilityNotifications != null) {
             cartAvailabilityNotifications.onProductAvailabilityChanged(productId, source, String.valueOf(productId));
@@ -315,6 +342,10 @@ public class SellerProductService {
         if (videoCount < 1) {
             throw new IllegalStateException("Tin đăng đồ cũ phải có ít nhất 1 video quay cận cảnh sản phẩm trước khi gửi duyệt.");
         }
+        requireValidSellerEkyc(sellerId);
+        if (product.isMultiQuantity()) {
+            requireSellerProfileApproved(sellerId);
+        }
 
         product.submitForReview(clock.instant());
         ProductEntity saved = productRepository.save(product);
@@ -330,6 +361,7 @@ public class SellerProductService {
         ProductEntity product = productRepository.findByIdAndSellerIdAndDeletedAtIsNull(productId, sellerId)
                 .orElseThrow(ProductNotFoundException::new);
 
+        requireValidSellerEkyc(sellerId);
         if (!ProductEntity.STATUS_HIDDEN.equals(product.getStatus())) {
             throw new ProductStateConflictException(
                     "Chỉ có thể đăng bán lại sản phẩm đang ở trạng thái HIDDEN. Trạng thái hiện tại: " + product.getStatus() +
@@ -634,6 +666,13 @@ public class SellerProductService {
         );
 
         return new CatalogDtos.ActionResponse(productId, saved.getStatus(), "Đã từ chối tin đăng: " + trimmedReason);
+    }
+
+    /** TASK-0158: mọi tin (cũ và mới) chỉ được gửi duyệt/mở bán khi Người bán có eKYC còn hiệu lực. */
+    private void requireValidSellerEkyc(long sellerId) {
+        if (identityCatalogFacade.isSellerEkycSuspended(sellerId)) {
+            throw new ProductStateConflictException(IdentityCatalogFacade.EKYC_EXPIRED_SELLER_MESSAGE);
+        }
     }
 
     private void ensureSellerActive(long sellerId) {

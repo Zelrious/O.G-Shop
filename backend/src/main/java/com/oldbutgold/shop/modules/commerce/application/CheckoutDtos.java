@@ -93,8 +93,27 @@ public final class CheckoutDtos {
             Boolean requiresBuyerEkyc,
             Long buyerCoinBalance,
             Long maxRedeemableCoins,
-            BigDecimal coinDiscount
+            BigDecimal coinDiscount,
+            // TASK-0156: số món đang xem giá và số món còn mua được.
+            Integer quantity,
+            Integer quantityAvailable
     ) {
+        public CheckoutPreviewResponse(
+                Long productId, String productTitle, String thumbnailUrl,
+                Long sellerId, String sellerName, BigDecimal listedPrice,
+                BigDecimal shippingFee, BigDecimal buyerSystemFee, BigDecimal voucherDiscount,
+                BigDecimal shippingDiscount, BigDecimal totalAmount, List<AddressSummaryResponse> addresses,
+                AddressSummaryResponse selectedAddress, List<VoucherSummaryResponse> availableVouchers,
+                VoucherSummaryResponse appliedVoucher, BigDecimal agreedPrice, Long acceptedOfferId,
+                Long eligibleOfferId, BigDecimal eligibleOfferPrice, String voucherRejectionReason,
+                Boolean requiresBuyerEkyc, Long buyerCoinBalance, Long maxRedeemableCoins, BigDecimal coinDiscount
+        ) {
+            this(productId, productTitle, thumbnailUrl, sellerId, sellerName, listedPrice, shippingFee,
+                 buyerSystemFee, voucherDiscount, shippingDiscount, totalAmount, addresses, selectedAddress,
+                 availableVouchers, appliedVoucher, agreedPrice, acceptedOfferId, eligibleOfferId, eligibleOfferPrice,
+                 voucherRejectionReason, requiresBuyerEkyc, buyerCoinBalance, maxRedeemableCoins, coinDiscount, 1, null);
+        }
+
         public CheckoutPreviewResponse(
                 Long productId, String productTitle, String thumbnailUrl,
                 Long sellerId, String sellerName, BigDecimal listedPrice,
@@ -135,8 +154,19 @@ public final class CheckoutDtos {
             @NotBlank(message = "Mã thao tác (commandKey) là bắt buộc.")
             @jakarta.validation.constraints.Size(max = 150, message = "Mã thao tác (commandKey) không được vượt quá 150 ký tự.")
             String commandKey,
-            java.util.UUID quickAuthResultId
+            java.util.UUID quickAuthResultId,
+            // TASK-0156: số món mua (mặc định 1). Giá thỏa thuận chỉ áp cho 1 món.
+            @jakarta.validation.constraints.Min(value = 1, message = "Số lượng mua phải từ 1")
+            @jakarta.validation.constraints.Max(value = 999, message = "Số lượng mua tối đa 999")
+            Integer quantity
     ) {
+        public BuyNowRequest(Long productId, Long addressId, CreateAddressRequest newAddress, String voucherCode, Long offerId,
+                             Long coinsToRedeem, String commandKey, java.util.UUID quickAuthResultId) {
+            this(productId, addressId, newAddress, voucherCode, offerId, coinsToRedeem, commandKey, quickAuthResultId, null);
+        }
+
+        public int effectiveQuantity() { return quantity == null ? 1 : quantity; }
+
         public BuyNowRequest(Long productId, Long addressId, CreateAddressRequest newAddress, String voucherCode) {
             this(productId, addressId, newAddress, voucherCode, null, 0L, null, null);
         }

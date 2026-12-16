@@ -235,9 +235,10 @@ export function calculateAdjustedCoinsAfterVoucher(params: {
 }
 
 export const checkoutApi = {
-  async getCheckoutPreview(productId: number, voucherCode?: string, offerId?: number): Promise<CheckoutPreview> {
+  async getCheckoutPreview(productId: number, voucherCode?: string, offerId?: number, quantity?: number): Promise<CheckoutPreview> {
     const params = new URLSearchParams({ productId: String(productId) });
     if (offerId) params.set('offerId', String(offerId));
+    if (!offerId && quantity && quantity > 1) params.set('quantity', String(quantity));
     if (voucherCode && voucherCode.trim()) {
       params.append('voucherCode', voucherCode.trim());
     }

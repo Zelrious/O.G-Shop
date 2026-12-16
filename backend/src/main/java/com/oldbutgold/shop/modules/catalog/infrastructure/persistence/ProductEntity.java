@@ -21,6 +21,9 @@ import java.util.Set;
 
 @Entity
 @Table(name = "products", schema = "og_compat")
+// TASK-0156: tin nhiều món có bộ đếm quantity_held/sold do trigger DB cập nhật; chỉ ghi cột thực sự đổi để một lần
+// sửa tin (đọc không khóa) không ghi đè bộ đếm bằng giá trị cũ.
+@org.hibernate.annotations.DynamicUpdate
 public class ProductEntity {
     public static final String CURRENCY_VND = "VND";
     public static final String STATUS_DRAFT = "DRAFT";
@@ -115,6 +118,15 @@ public class ProductEntity {
 
     @Column(name = "workflow_model")
     private String workflowModel = "LEGACY_V14";
+
+    public static final String WORKFLOW_MULTI_QUANTITY = "UC83";
+    /** BR-UC15-16: form đăng tin chưa có lựa chọn giao hàng nên tin mới nhận mọi phương thức như tin cũ. */
+    public static final String DEFAULT_DELIVERY_OPTIONS = "[\"CARRIER\",\"SELF_PICKUP\",\"SELF_DELIVERY\"]";
+    public static final int MAX_QUANTITY = 999;
+
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+    @Column(name = "delivery_options", columnDefinition = "jsonb")
+    private String deliveryOptions;
 
     @Column(name = "return_allowed")
     private Boolean returnAllowed = true;
@@ -220,6 +232,50 @@ public class ProductEntity {
         this.contentRevision++;
         if (STATUS_ACTIVE.equals(this.status)) this.status = STATUS_HIDDEN;
     }
+
+    /**
+     * TASK-0156: tin mới bán theo mô hình nhiều món (bộ đếm giữ/đã bán, bán từng phần). Chỉ gọi khi tạo tin.
+     */
+    public void useMultiQuantityModel(int quantity) {
+        if (id != null) throw new IllegalStateException("Chỉ chọn mô hình bán khi tạo tin.");
+        validateQuantityRange(quantity);
+        this.workflowModel = WORKFLOW_MULTI_QUANTITY;
+        this.quantityTotal = quantity;
+        if (this.returnAllowed == null) this.returnAllowed = true;
+        this.deliveryOptions = DEFAULT_DELIVERY_OPTIONS;
+    }
+
+    public boolean isMultiQuantity() { return WORKFLOW_MULTI_QUANTITY.equals(workflowModel); }
+
+    /**
+     * TASK-0156: đổi số lượng đi cùng luồng sửa tin (gọi trước {@link #updateDetails}), nên tin đang bán bị ẩn và phải
+     * gửi duyệt lại. Không cho giảm dưới số đã bán + đang giữ + chờ kiểm tra. Tin cũ chỉ bán 1 món.
+     */
+    public boolean changeQuantity(int quantity) {
+        validateQuantityRange(quantity);
+        if (quantity == quantityTotal) return false;
+        if (!isMultiQuantity()) {
+            throw new IllegalArgumentException("Tin đăng này chỉ bán 1 món. Hãy đăng tin mới để bán nhiều món.");
+        }
+        if (!EDITABLE_STATUSES.contains(this.status)) {
+            throw new ProductStateConflictException("Không thể chỉnh sửa sản phẩm khi đang ở trạng thái: " + this.status);
+        }
+        int committed = quantityHeld + quantitySold + quantityUnavailable;
+        if (quantity < committed) {
+            throw new ProductStateConflictException("Không thể giảm số lượng xuống " + quantity + " vì đã có " + committed
+                    + " món đã bán, đang được giữ cho đơn hoặc chờ kiểm tra.");
+        }
+        this.quantityTotal = quantity;
+        return true;
+    }
+
+    private static void validateQuantityRange(int quantity) {
+        if (quantity < 1 || quantity > MAX_QUANTITY) {
+            throw new IllegalArgumentException("Số lượng phải từ 1 đến " + MAX_QUANTITY + ".");
+        }
+    }
+
+    public String getDeliveryOptions() { return deliveryOptions; }
 
     public void submitForReview(Instant now) {
         if (STATUS_PENDING.equals(this.status)) {

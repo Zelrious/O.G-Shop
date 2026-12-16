@@ -14,6 +14,8 @@ export const CheckoutPage: React.FC = () => {
   const productId = productIdStr ? Number(productIdStr) : null;
   const offerId = Number(searchParams.get('offerId')) || undefined;
   const voucherCode = searchParams.get('voucherCode') || undefined;
+  const quantityParam = Math.floor(Number(searchParams.get('quantity')));
+  const quantity = quantityParam > 1 ? quantityParam : undefined;
 
   if (!productId || isNaN(productId)) {
     return (
@@ -35,7 +37,7 @@ export const CheckoutPage: React.FC = () => {
     );
   }
 
-  return <CheckoutView key={`${productId}:${offerId ?? ''}:${voucherCode ?? ''}`} productId={productId} offerId={offerId} initialVoucherCode={voucherCode} />;
+  return <CheckoutView key={`${productId}:${offerId ?? ''}:${voucherCode ?? ''}:${quantity ?? 1}`} productId={productId} offerId={offerId} initialVoucherCode={voucherCode} quantity={quantity} />;
 };
 
 export default CheckoutPage;

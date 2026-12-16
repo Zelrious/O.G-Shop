@@ -1,5 +1,11 @@
 # Identity Module
 
+## Hồ sơ Người bán lập từ eKYC đã duyệt — TASK-0156 / 2026-12-15
+
+- `SellerProfileApprovalRepository.ensureApproved(userId)`: đủ eKYC VERIFIED còn hạn (người duyệt có vai trò KTV) + địa chỉ lấy hàng + tài khoản ngân hàng thì lập/cập nhật `seller_profiles` và ghi quyết định APPROVED, người duyệt là KTV đã duyệt eKYC. Thiếu gì trả danh sách thiếu (`EKYC`, `PICKUP_ADDRESS`, `BANK_ACCOUNT`, `EKYC_REVIEWER`), không ghi. Gọi lặp không tạo thêm quyết định.
+- Được gọi khi KTV duyệt eKYC, Người bán lưu cài đặt gian hàng (đã có vai trò SELLER), gửi tin nhiều món và KTV duyệt tin nhiều món (`IdentityCatalogFacade.ensureSellerProfileApproved`). Người bán cũ được bù dần như vậy, không có migration sửa dữ liệu.
+- Hạn eKYC: tham chiếu tối đa 3 tháng (V15). Hết hạn thì mọi tin của Người bán tạm ngưng bán (ẩn khỏi tìm kiếm, gợi ý, trang Người bán; mua → 409 `SELLER_EKYC_EXPIRED`; không gửi/mở bán/đóng phí tin), tự hiện lại khi KTV duyệt eKYC mới. Nhắc `EKYC_EXPIRING` trước 14 và 3 ngày, `EKYC_EXPIRED` khi hết hạn (`EkycExpiryReminderService`, mỗi giờ). Đã hết hạn thì làm lại không cần quét khuôn mặt nhanh nhưng phải đúng CCCD đã đăng ký. `GET /ekyc/status` có `referenceExpiresAt`, `referenceExpired`. [Task](../progress/active/TASK-0158-seller-ekyc-expiry.md)
+
 ## TASK-0154 — Thông báo đăng nhập sai và định dạng SĐT (2026-12-14)
 
 - Đăng nhập sai email/mật khẩu ném `InvalidLoginCredentialsException` (con của `BadCredentialsException`) → 401 `AUTHENTICATION_FAILED` "Email hoặc mật khẩu không đúng." (BR-UC03-01). Lỗi phiên (`restoreSession`, `currentUser`) vẫn "Phiên đăng nhập không hợp lệ.".

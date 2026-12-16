@@ -71,7 +71,7 @@ public record ClientCheckoutFingerprint(
 
     public static ClientCheckoutFingerprint of(long buyerId, CheckoutDtos.BuyNowRequest request) {
         long productId = request.productId() != null ? request.productId() : 0L;
-        int quantity = 1; // Buy Now is strictly single-item purchase
+        int quantity = request.effectiveQuantity(); // TASK-0156: tin nhiều món mua được nhiều món
         Long addressId = request.addressId() != null && request.addressId() > 0 ? request.addressId() : null;
         NormalizedAddress newAddress = NormalizedAddress.of(request.newAddress());
         Long offerId = request.offerId() != null && request.offerId() > 0 ? request.offerId() : null;

@@ -1,5 +1,16 @@
 # Project Backlog
 
+## TASK-0156 — UC15 đăng tin bán nhiều món / chưa commit
+
+- [x] V78: chốt mở bán nhận phiên bản duyệt tay `MANUAL_V27`.
+- [x] Hồ sơ Người bán lập từ eKYC đã duyệt (+ bù dần cho Người bán cũ), thiếu thì báo rõ thiếu gì.
+- [x] Số lượng khi tạo/sửa tin, phí theo tổng giá trị, duyệt lại khi đổi số lượng.
+- [x] Mua ngay theo số món, giá thỏa thuận chỉ 1 món (mua ngay và giỏ).
+- [x] Giao diện: ô số lượng, "Đã bán x/y", "Còn X món", trang thanh toán theo số món.
+- [ ] Thử trên app thật / bản sao DB dev (V78, Người bán cũ có eKYC thật).
+- [x] TASK-0158: Người bán hết hạn eKYC (3 tháng) thì mọi tin tạm ngưng bán, nhắc trước 14/3 ngày và khi hết hạn, làm lại không cần quét khuôn mặt nhanh nhưng đúng CCCD cũ.
+- [ ] Cập nhật Báo cáo Google Docs (UC15).
+
 ## TASK-0157 — UC82 phần còn lại: hủy sau tiếp nhận, KTV hủy, giao thất bại / hoàn hàng / chưa commit
 
 - [x] Người mua/Người bán/KTV hủy đơn `SELLER_CONFIRMED` (bắt buộc lý do), hủy vận đơn GHN chờ lấy trước, trả hàng về kho.
