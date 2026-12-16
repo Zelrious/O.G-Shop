@@ -86,7 +86,7 @@ class BuyerRecommendationSemanticFallbackTest {
                 4L, crossCatPentax
         );
 
-        when(productRepository.findByIdAndStatusAndDeletedAtIsNull(1L, ProductEntity.STATUS_ACTIVE))
+        when(productRepository.findById(1L))
                 .thenReturn(Optional.of(sourceCanon));
         when(productRepository.findAllById(any())).thenAnswer(invocation -> {
             Iterable<Long> ids = invocation.getArgument(0);

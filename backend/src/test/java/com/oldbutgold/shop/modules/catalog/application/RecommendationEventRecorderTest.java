@@ -18,7 +18,7 @@ class RecommendationEventRecorderTest {
 
     private static CatalogDtos.ProductSummaryResponse item(long id) {
         return new CatalogDtos.ProductSummaryResponse(id, "Món " + id, null, "VND", "GOOD", null, null,
-                null, null, false, null, List.of(), null, null);
+                null, null, false, null, List.of(), null, null, false);
     }
 
     @Test

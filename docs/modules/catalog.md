@@ -1,5 +1,12 @@
 # Catalog Module
 
+## Tin hết hàng vẫn công khai — TASK-0155 / 2026-12-15
+
+- `ProductEntity.isPubliclyVisible()` = chưa xóa + có `public_revision_id` + trạng thái `ACTIVE`/`RESERVED`/`SOLD`. Tìm kiếm (`searchProducts`) và chi tiết (`getProductDetail`) dùng định nghĩa này (BR-UC12-01, BR-UC13-01).
+- `ProductEntity.isSoldOut()` = khác `ACTIVE` hoặc hết `quantity_available`. `ProductSummaryResponse` và `ProductDetailResponse` có thêm `soldOut`; chi tiết tin hết hàng trả `quantityAvailable = 0` (tin LEGACY `RESERVED` có thể chưa ghi `quantity_held`).
+- `isPubliclyListed()` (chỉ `ACTIVE`) vẫn dùng cho mua ngay; gợi ý lọc thêm `!isSoldOut()` / `quantity_available > 0`. "Tương tự" của một tin hết hàng vẫn chạy, nhưng chỉ đưa món còn mua được.
+- Frontend: `ProductCard` hiện nhãn "Hết hàng"; `ProductDetailView` hiện nhãn và thông báo, khóa "Thêm vào giỏ", "Mua ngay" và "Đề xuất Trả giá" (vẫn nhắn tin được). [Task](../progress/active/TASK-0155-qa-group-b-offer-cap-sold-out.md)
+
 ## TASK-0154 — Tìm kiếm escape ký tự đại diện (2026-12-14)
 
 - `CatalogService.searchProducts` escape `%`, `_`, `\` trong `query` bằng helper dùng chung `shared/persistence/SqlLikePatterns.escape` (ký tự thoát `\`), nên `query=%` không còn trả mọi tin.

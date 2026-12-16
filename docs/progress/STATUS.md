@@ -1,5 +1,11 @@
 # Project Status
 
+## Nhóm B tổng kiểm thử: trần giá đề nghị và tin hết hàng — TASK-0155 / 2026-12-15
+
+- #12: đề nghị và trả giá khác cao hơn giá niêm yết bị từ chối (400 `OFFER_PRICE_ABOVE_LISTED`), giao diện báo trước khi gửi.
+- #8: tin hết hàng (`RESERVED`/`SOLD` hoặc `ACTIVE` hết số lượng) vẫn tìm thấy và xem được, kèm `soldOut` và nhãn "Hết hàng"; mua, giỏ, trả giá vẫn chặn; gợi ý chỉ đưa món còn mua được. #9 tách thành TASK-0156 (chưa làm).
+- Kiểm chứng: unit backend 1919/0 lỗi; Postgres ChatOffer 38/38, MultipleCategories 4/4, Uc14 (3 bộ) 20/20, mua ngay/giỏ (6 bộ) 55/55, ChatPriorityFixes 5/5, BidirectionalUserBlock 3/3; frontend tsc/eslint sạch, vitest marketplace/chat-offer/pages 184. Chưa thử app thật. [Task](active/TASK-0155-qa-group-b-offer-cap-sold-out.md)
+
 ## Sửa lỗi mức TB/Thấp từ tổng kiểm thử (nhóm A) — TASK-0154 / 2026-12-14
 
 - Đăng nhập sai báo "Email hoặc mật khẩu không đúng." (lỗi phiên giữ thông báo cũ); regex SĐT `[35789]`, kiểm SĐT khả dụng báo sai định dạng; tìm kiếm escape `%`/`_`; giá đề nghị lẻ báo lỗi tiếng Việt; CSV báo cáo `attachment`, `cutoffAt` muộn hơn hiện tại quá 5 phút → 400; trang chủ "3 ngày kiểm tra hàng"; KTV/Admin gọi `/commerce/seller/**` → 403.

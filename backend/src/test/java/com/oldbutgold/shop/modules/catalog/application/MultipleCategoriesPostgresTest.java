@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -114,6 +115,32 @@ class MultipleCategoriesPostgresTest {
         // Trước TASK-0154 '%' và '_' là ký tự đại diện nên khớp cả tin trên.
         assertThat(catalog.searchProducts(title + "%", books, null, null, null, 0, 10, "newest").totalElements()).isZero();
         assertThat(catalog.searchProducts("Category_test " + sellerId, books, null, null, null, 0, 10, "newest").totalElements()).isZero();
+    }
+
+    @Test
+    void soldOutListingsStayPublicWithLabelWhileHiddenOnesDoNot() {
+        // TASK-0155 (BR-UC12-01, BR-UC13-01): tin hết hàng vẫn tìm thấy và xem được, kèm cờ soldOut.
+        long available = sellerProducts.createProduct(sellerId, request(List.of(books), null, null)).productId();
+        long soldOutUc83 = sellerProducts.createProduct(sellerId, request(List.of(books), null, null)).productId();
+        long soldLegacy = sellerProducts.createProduct(sellerId, request(List.of(books), null, null)).productId();
+        long hidden = sellerProducts.createProduct(sellerId, request(List.of(books), null, null)).productId();
+        for (long id : List.of(available, soldOutUc83, soldLegacy, hidden)) activate(id);
+        jdbc.update("UPDATE products SET quantity_sold=quantity_total WHERE product_id=?", soldOutUc83);
+        jdbc.update("UPDATE products SET status='SOLD',quantity_sold=quantity_total WHERE product_id=?", soldLegacy);
+        jdbc.update("UPDATE products SET status='HIDDEN' WHERE product_id=?", hidden);
+
+        var page = catalog.searchProducts("Category test " + sellerId, books, null, null, null, 0, 10, "newest");
+        assertThat(page.items()).extracting(CatalogDtos.ProductSummaryResponse::productId)
+                .containsExactlyInAnyOrder(available, soldOutUc83, soldLegacy);
+        assertThat(page.items()).allSatisfy(item ->
+                assertThat(item.soldOut()).as("product " + item.productId()).isEqualTo(item.productId() != available));
+
+        assertThat(catalog.getProductDetail(available).soldOut()).isFalse();
+        var legacy = catalog.getProductDetail(soldLegacy);
+        assertThat(legacy.soldOut()).isTrue();
+        assertThat(legacy.quantityAvailable()).isZero();
+        assertThat(catalog.getProductDetail(soldOutUc83).soldOut()).isTrue();
+        assertThatThrownBy(() -> catalog.getProductDetail(hidden)).isInstanceOf(ProductNotFoundException.class);
     }
 
     @Test

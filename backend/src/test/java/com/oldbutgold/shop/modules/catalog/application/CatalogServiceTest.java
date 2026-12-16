@@ -133,7 +133,7 @@ class CatalogServiceTest {
     void getProductDetail_hidesActiveListingWithoutPublicRevision() {
         // Tin LEGACY chưa qua duyệt mới: giỏ hàng không nhận thì trang chi tiết cũng không được bán.
         product.setPublicRevisionId(null);
-        when(productRepository.findByIdAndStatusAndDeletedAtIsNull(500L, "ACTIVE"))
+        when(productRepository.findById(500L))
                 .thenReturn(Optional.of(product));
 
         assertThatThrownBy(() -> catalogService.getProductDetail(500L))
@@ -143,7 +143,7 @@ class CatalogServiceTest {
 
     @Test
     void getProductDetail_returnsFullProductWithMedia() throws Exception {
-        when(productRepository.findByIdAndStatusAndDeletedAtIsNull(500L, "ACTIVE"))
+        when(productRepository.findById(500L))
                 .thenReturn(Optional.of(product));
         when(categoryRepository.findById(10L)).thenReturn(Optional.of(category));
         when(identityCatalogFacade.getSellerSummary(100L)).thenReturn(Optional.of(
@@ -165,11 +165,45 @@ class CatalogServiceTest {
 
     @Test
     void getProductDetail_throwsNotFoundWhenInactiveOrMissing() {
-        when(productRepository.findByIdAndStatusAndDeletedAtIsNull(999L, "ACTIVE"))
+        when(productRepository.findById(999L))
                 .thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> catalogService.getProductDetail(999L))
                 .isInstanceOf(ProductNotFoundException.class);
+    }
+
+    @Test
+    void getProductDetail_soldOrReservedListingStaysVisibleAsSoldOut() throws Exception {
+        // TASK-0155 (BR-UC13-01): tin hết hàng vẫn xem được, kèm cờ soldOut và 0 sản phẩm khả dụng.
+        when(productRepository.findById(500L)).thenReturn(Optional.of(product));
+        when(categoryRepository.findById(10L)).thenReturn(Optional.of(category));
+        when(identityCatalogFacade.getSellerSummary(100L)).thenReturn(Optional.empty());
+        when(productMediaRepository.findByProductIdOrderByDisplayOrderAscIdAsc(500L)).thenReturn(List.of());
+
+        for (String status : List.of(ProductEntity.STATUS_SOLD, ProductEntity.STATUS_RESERVED)) {
+            setField(product, "status", status);
+            CatalogDtos.ProductDetailResponse detail = catalogService.getProductDetail(500L);
+            assertThat(detail.soldOut()).as(status).isTrue();
+            assertThat(detail.quantityAvailable()).as(status).isZero();
+        }
+
+        setField(product, "status", ProductEntity.STATUS_ACTIVE);
+        product.setQuantitySold(1);
+        assertThat(catalogService.getProductDetail(500L).soldOut()).isTrue();
+        product.setQuantitySold(0);
+        assertThat(catalogService.getProductDetail(500L).soldOut()).isFalse();
+    }
+
+    @Test
+    void getProductDetail_hiddenRejectedOrDeletedListingStaysNotFound() throws Exception {
+        when(productRepository.findById(500L)).thenReturn(Optional.of(product));
+        for (String status : List.of(ProductEntity.STATUS_HIDDEN, ProductEntity.STATUS_REJECTED, ProductEntity.STATUS_PENDING)) {
+            setField(product, "status", status);
+            assertThatThrownBy(() -> catalogService.getProductDetail(500L)).as(status).isInstanceOf(ProductNotFoundException.class);
+        }
+        setField(product, "status", ProductEntity.STATUS_SOLD);
+        setField(product, "deletedAt", now);
+        assertThatThrownBy(() -> catalogService.getProductDetail(500L)).isInstanceOf(ProductNotFoundException.class);
     }
 
     @Test
@@ -225,7 +259,7 @@ class CatalogServiceTest {
 
     @Test
     void getProductDetail_withBuyerId_enrichesAgreedPrice() throws Exception {
-        when(productRepository.findByIdAndStatusAndDeletedAtIsNull(500L, "ACTIVE"))
+        when(productRepository.findById(500L))
                 .thenReturn(Optional.of(product));
         when(categoryRepository.findById(10L)).thenReturn(Optional.of(category));
         when(identityCatalogFacade.getSellerSummary(100L)).thenReturn(Optional.of(

@@ -222,9 +222,10 @@ public class BuyerRecommendationService {
      */
     public CatalogDtos.RecommendationResponse similarProducts(long productId, Long viewerId, int requestedLimit) {
         int limit = Math.min(Math.max(requestedLimit, 1), MAX_LIMIT);
+        // TASK-0155: trang chi tiết tin hết hàng vẫn gợi ý món thay thế; món được gợi ý thì phải còn mua được.
         ProductEntity source = productRepository
-                .findByIdAndStatusAndDeletedAtIsNull(productId, ProductEntity.STATUS_ACTIVE)
-                .filter(ProductEntity::isPubliclyListed)
+                .findById(productId)
+                .filter(ProductEntity::isPubliclyVisible)
                 .orElse(null);
         if (source == null) {
             return new CatalogDtos.RecommendationResponse(List.of(), 0, CatalogDtos.RecommendationResponse.SIMILAR);
@@ -379,6 +380,7 @@ public class BuyerRecommendationService {
                                            Set<Long> excludedProductIds) {
         return product != null
                 && product.isPubliclyListed()
+                && !product.isSoldOut()
                 && product.getSellerId() != viewerId
                 && !blockedSellerIds.contains(product.getSellerId())
                 && !excludedProductIds.contains(product.getId());
@@ -391,7 +393,7 @@ public class BuyerRecommendationService {
     private List<ProductEntity> popularProducts(long buyerId, Set<Long> blockedSellerIds, Set<Long> excludedProductIds,
                                                 Instant now, int limit) {
         StringBuilder where = new StringBuilder(
-                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.seller_id <> ?");
+                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.quantity_available > 0 AND p.seller_id <> ?");
         List<Object> args = new ArrayList<>();
         args.add(Timestamp.from(now.minus(POPULAR_WINDOW)));
         args.add(buyerId);
@@ -605,7 +607,7 @@ public class BuyerRecommendationService {
         }
 
         StringBuilder where = new StringBuilder(
-                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.seller_id <> ?");
+                "p.status = 'ACTIVE' AND p.deleted_at IS NULL AND p.public_revision_id IS NOT NULL AND p.quantity_available > 0 AND p.seller_id <> ?");
         if (!blockedSellerIds.isEmpty()) {
             where.append(" AND p.seller_id NOT IN (")
                     .append(blockedSellerIds.stream().map(id -> "?").collect(Collectors.joining(",")))

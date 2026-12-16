@@ -163,7 +163,8 @@ public class CatalogService {
 
         Specification<ProductEntity> spec = (root, q, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
-            predicates.add(cb.equal(root.get("status"), ProductEntity.STATUS_ACTIVE));
+            // TASK-0155: tin hết hàng (giữ/đã bán) vẫn hiện, kèm nhãn; xem ProductEntity.isPubliclyVisible().
+            predicates.add(root.get("status").in(ProductEntity.PUBLICLY_VISIBLE_STATUSES));
             predicates.add(cb.isNull(root.get("deletedAt")));
             predicates.add(cb.isNotNull(root.get("publicRevisionId")));
             if (!finalHiddenSellerIds.isEmpty()) {
@@ -270,8 +271,8 @@ public class CatalogService {
     }
 
     public CatalogDtos.ProductDetailResponse getProductDetail(long productId, Long buyerId) {
-        ProductEntity product = productRepository.findByIdAndStatusAndDeletedAtIsNull(productId, ProductEntity.STATUS_ACTIVE)
-                .filter(ProductEntity::isPubliclyListed)
+        ProductEntity product = productRepository.findById(productId)
+                .filter(ProductEntity::isPubliclyVisible)
                 .orElseThrow(ProductNotFoundException::new);
         if (buyerId != null && !Long.valueOf(product.getSellerId()).equals(buyerId) && negotiatedCheckoutFacade != null) {
             try {

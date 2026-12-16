@@ -44,7 +44,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onCardClick }
       <Link
         to={`/products/${product.productId}`}
         className="og-product-card__link"
-        aria-label={`Xem chi tiết ${product.title}`}
+        aria-label={`Xem chi tiết ${product.title}${product.soldOut ? ' (hết hàng)' : ''}`}
         onClick={onCardClick ? (e) => onCardClick(product, e) : undefined}
       >
         {/* 1:1 Aspect Ratio Image Container */}
@@ -96,6 +96,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product, onCardClick }
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
               </svg>
               <span>Cần eKYC</span>
+            </span>
+          )}
+
+          {product.soldOut && (
+            <span
+              className="og-badge og-badge--sold"
+              data-testid="product-card-sold-out"
+              style={{ position: 'absolute', left: '8px', bottom: '8px', zIndex: 2 }}
+            >
+              Hết hàng
             </span>
           )}
 

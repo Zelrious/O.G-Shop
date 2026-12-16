@@ -54,6 +54,9 @@ export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
 
     if (!rawPrice || !Number.isSafeInteger(value) || value < 1 || value > 999999999999999) {
       newFieldErrors.price = 'Giá phải là số đồng nguyên dương, không dùng ký tự đặc biệt.';
+    } else if (value > Number(detail.product.price)) {
+      // TASK-0155 (#12): máy chủ cũng từ chối với OFFER_PRICE_ABOVE_LISTED; báo sớm để không mất một lượt đề nghị.
+      newFieldErrors.price = `Giá đề nghị không được cao hơn giá niêm yết (${money(detail.product.price)}).`;
     }
 
     if (Object.keys(newFieldErrors).length > 0) {
