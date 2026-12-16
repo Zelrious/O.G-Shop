@@ -14,7 +14,7 @@ Tài liệu đặc tả toàn bộ REST API của module Catalog thuộc hệ th
 - POST/PUT tin nhận `categoryIds: [1, 4]`. Cần ít nhất một ID dương, tồn tại và đang hoạt động; ID trùng được gộp. Nếu thiếu `categoryIds`, payload cũ `categoryId: 1` vẫn dùng được. Khi có cả hai, `categoryIds` quyết định lựa chọn; mảng rỗng không được fallback sang trường cũ.
 - PUT thay toàn bộ tập danh mục bằng lựa chọn mới, trong cùng transaction với thông tin tin; guard quyền sở hữu/trạng thái/version vẫn áp dụng.
 - Mọi response sản phẩm public, Seller và moderation trả thêm `categories: CategoryResponse[]`. Trường `category` cũ phản ánh phần tử đầu để tương thích; UI hiển thị/lưu cả mảng, không cần người dùng chọn danh mục chính.
-- `GET /products?categoryId=4` tìm theo bất kỳ liên kết danh mục nào; nhiều danh mục không nhân bản kết quả hoặc tổng số sản phẩm/phân trang. Sản phẩm vẫn phải ACTIVE và chưa xóa để công khai.
+- `GET /products?categoryId=4` tìm theo bất kỳ liên kết danh mục nào; nhiều danh mục không nhân bản kết quả hoặc tổng số sản phẩm/phân trang. Sản phẩm vẫn phải đang công khai (xem điều kiện bên dưới) và chưa xóa.
 - Backend cần chạy Flyway V8 trước khi dùng API này. V8 backfill danh mục cũ, không xóa sản phẩm/đơn hàng.
 
 Ví dụ phần danh mục trong response (các trường khác giữ nguyên):
@@ -68,7 +68,9 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - **Quyền truy cập:** Công khai (Public).
 - **Mô tả:** Tìm kiếm, phân trang và sắp xếp các sản phẩm đang được mở bán công khai.
 - **Ràng buộc nghiệp vụ:**
-  - Chỉ trả về các sản phẩm có trạng thái `ACTIVE`, chưa bị xóa mềm (`deleted_at IS NULL`) và đã có phiên bản công khai (`public_revision_id IS NOT NULL`). Tin LEGACY chưa qua quy trình duyệt mới không được công khai (TASK-0152); cùng điều kiện áp cho chi tiết, gợi ý, mua ngay, giỏ hàng và hồ sơ người bán công khai.
+  - Chỉ trả về các sản phẩm chưa bị xóa mềm (`deleted_at IS NULL`), đã có phiên bản công khai (`public_revision_id IS NOT NULL`) và có trạng thái `ACTIVE`, `RESERVED` hoặc `SOLD`. Tin LEGACY chưa qua quy trình duyệt mới không được công khai (TASK-0152).
+  - Tin hết hàng vẫn hiện, với `soldOut = true` (TASK-0155, BR-UC12-01): trạng thái khác `ACTIVE`, hoặc `ACTIVE` nhưng hết số lượng khả dụng. Frontend hiện nhãn "Hết hàng".
+  - Mua ngay, giỏ hàng, trả giá, gợi ý và hồ sơ người bán công khai chỉ nhận tin `ACTIVE` còn mua được.
   - Tuyệt đối không trả về sản phẩm ở trạng thái `DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`, `REJECTED`.
 
 #### Query Parameters:
@@ -129,8 +131,8 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - **Mô tả:** Trả về toàn bộ thông tin chi tiết của một sản phẩm công khai.
 - **Ghi lượt xem (TASK-0142):** mặc định ghi một sự kiện `VIEW` cho người xem (hoặc khách). `track=false` dùng cho kiểm tra tình trạng (giỏ hàng, trước khi mở trang từ gợi ý) và không ghi. Cùng người xem với cùng món trong 10 phút chỉ ghi một lần, kể cả khi request đến song song.
 - **Ràng buộc nghiệp vụ:**
-  - Chỉ trả về sản phẩm nếu đang ở trạng thái `ACTIVE`, chưa bị xóa mềm và đã có phiên bản công khai.
-  - Nếu sản phẩm không tồn tại, ở trạng thái khác (`DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`) hoặc chưa có phiên bản công khai, trả về HTTP 404 `PRODUCT_NOT_FOUND`.
+  - Trả về sản phẩm chưa bị xóa mềm, đã có phiên bản công khai và ở trạng thái `ACTIVE`, `RESERVED` hoặc `SOLD` (TASK-0155, BR-UC13-01). Tin hết hàng có `soldOut = true` và `quantityAvailable = 0`; mua và trả giá vẫn bị chặn.
+  - Nếu sản phẩm không tồn tại, ở trạng thái khác (`DRAFT`, `PENDING`, `APPROVED_AWAITING_FEE`, `HIDDEN`, `REJECTED`) hoặc chưa có phiên bản công khai, trả về HTTP 404 `PRODUCT_NOT_FOUND`.
 
 #### Phản hồi thành công (HTTP 200 OK):
 

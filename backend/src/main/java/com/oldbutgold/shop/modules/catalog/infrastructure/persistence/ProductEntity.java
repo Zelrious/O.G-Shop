@@ -448,10 +448,27 @@ public class ProductEntity {
     /**
      * Tin được công khai và bán khi đang ACTIVE, chưa xóa và đã có phiên bản công khai do KTV duyệt
      * (V16: phiên bản LEGACY_MIGRATION không là bằng chứng nội dung khi thanh toán).
-     * Tìm kiếm, chi tiết, gợi ý, mua ngay và giỏ hàng phải dùng cùng định nghĩa này.
+     * Mua ngay, giỏ hàng và gợi ý dùng định nghĩa này (cùng điều kiện còn hàng khi cần).
      */
     public boolean isPubliclyListed() {
         return STATUS_ACTIVE.equals(status) && deletedAt == null && publicRevisionId != null;
+    }
+
+    /**
+     * TASK-0155 (BR-UC12-01, BR-UC13-01): tin đã công khai vẫn được tìm thấy và xem chi tiết khi hết hàng
+     * (UC83 còn ACTIVE nhưng hết số lượng, hoặc LEGACY đang giữ/đã bán), kèm nhãn "Hết hàng".
+     * Tin ẩn, chờ duyệt, bị gỡ hoặc đã xóa vẫn không công khai.
+     */
+    public boolean isPubliclyVisible() {
+        return deletedAt == null && publicRevisionId != null && PUBLICLY_VISIBLE_STATUSES.contains(status);
+    }
+
+    public static final java.util.Set<String> PUBLICLY_VISIBLE_STATUSES = java.util.Set.of(STATUS_ACTIVE, STATUS_RESERVED, STATUS_SOLD);
+
+    /** Hết hàng với người xem công khai: không còn ACTIVE hoặc không còn số lượng khả dụng. */
+    public boolean isSoldOut() {
+        Integer available = getQuantityAvailable();
+        return !STATUS_ACTIVE.equals(status) || available == null || available <= 0;
     }
     public void setPublicRevisionId(Long publicRevisionId) { this.publicRevisionId = publicRevisionId; }
     public String getWorkflowModel() { return workflowModel; }

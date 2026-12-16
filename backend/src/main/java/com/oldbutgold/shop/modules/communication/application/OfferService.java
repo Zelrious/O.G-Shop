@@ -25,6 +25,11 @@ public class OfferService {
             throw problem(429,"OFFER_RATE_LIMITED","Bạn đã gửi tối đa "+OFFER_LIMIT_PER_DAY+" đề nghị trong hội thoại này trong 24 giờ. Vui lòng thử lại sau.");
     }
     private BigDecimal price(BigDecimal value){if(value==null||value.signum()<=0||value.stripTrailingZeros().scale()>0||value.precision()>15)throw problem(400,"OFFER_PRICE_INVALID","Giá đề nghị phải là số nguyên dương, tối đa15 chữ số.");return value.stripTrailingZeros();}
+    /** QA 2026-12-08 #12 (NEG-05): đề nghị và trả giá khác không được vượt giá niêm yết hiện tại; bằng giá vẫn nhận. */
+    private static void requireWithinListedPrice(BigDecimal amount,com.oldbutgold.shop.modules.catalog.application.ConversationCatalogFacade.Product product){
+        if(product.price()!=null&&amount.compareTo(product.price())>0)
+            throw problem(400,"OFFER_PRICE_ABOVE_LISTED","Giá đề nghị không được cao hơn giá niêm yết ("+product.price().toPlainString()+"đ).");
+    }
     @Transactional public Offer propose(long actor,long conversation,Proposal body){
         Thread initial=chat.owned(actor,conversation,false);repository.lockCommand(body.clientId());chat.lockParties(initial);
         var product=chat.product(initial.product(),true);Thread c=chat.owned(actor,conversation,true);
@@ -38,7 +43,7 @@ public class OfferService {
         chat.requireNegotiation(c,product);expire(c);voidInvalid(c,product);
         requireOfferQuota(conversation,actor);
         // TASK-0149: đề nghị không còn hạn theo thời gian; expiresAt của client bị bỏ qua.
-        BigDecimal amount=price(body.price());var fees=commerce.fees(amount);
+        BigDecimal amount=price(body.price());requireWithinListedPrice(amount,product);var fees=commerce.fees(amount);
         if(fees.sellerFee().compareTo(amount)>0)throw problem(400,"OFFER_PRICE_INVALID","Giá đề nghị chưa đủ trả phí giao dịch hiện hành.");
         // BR-UC19-10: đề nghị mới thay đề nghị đang chờ (của mình hoặc giá bên kia vừa trả lại).
         var superseded=repository.pendingOffer(conversation);
@@ -71,7 +76,7 @@ public class OfferService {
         String state=switch(body.action()){case ACCEPT->"ACCEPTED";case REJECT->"REJECTED";case COUNTER->"COUNTERED";case WITHDRAW->"WITHDRAWN";};
         repository.decide(old,actor,state,body.commandKey(),request);long result=id;
         if(body.action()==Decision.COUNTER){
-            BigDecimal amount=price(body.price());var fees=commerce.fees(amount);
+            BigDecimal amount=price(body.price());requireWithinListedPrice(amount,product);var fees=commerce.fees(amount);
             if(fees.sellerFee().compareTo(amount)>0)throw problem(400,"OFFER_PRICE_INVALID","Giá trả khác chưa đủ trả phí giao dịch.");
             result=repository.create(c.id(),actor,body.commandKey(),amount,null,id,product,fees,normalized(Map.of("actor",actor,"conversation",c.id(),"counterTo",id,"body",body)));
             long message=messages.append(c.id(),actor,offerMessageKey(body.commandKey()),"OFFER","Đề nghị giá khác",null,result,null,null,null);

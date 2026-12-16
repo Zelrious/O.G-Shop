@@ -1,5 +1,10 @@
 # Communication Module
 
+## Trần giá đề nghị bằng giá niêm yết — TASK-0155 / 2026-12-15
+
+- `OfferService.requireWithinListedPrice`: đề nghị đầu tiên và trả giá khác (COUNTER) cao hơn `listed_price` hiện tại → 400 `OFFER_PRICE_ABOVE_LISTED`; bằng giá niêm yết vẫn nhận. Đề nghị đã gửi trước thay đổi không bị đóng (BR-UC19-08/09).
+- `OfferDialog` báo lỗi trước khi gọi máy chủ để người dùng không mất lượt trong giới hạn 10 đề nghị/24 giờ. [Task](../progress/active/TASK-0155-qa-group-b-offer-cap-sold-out.md)
+
 ## Tìm kiếm escape ký tự đại diện — TASK-0154 / 2026-12-14
 
 - `ChatRepository.list/count` (tìm hội thoại theo tên tin), `searchBuyers` (người bán tìm người mua để chặn) và `ChatModerationRepository` (KTV lọc hồ sơ vi phạm) escape từ khóa bằng `SqlLikePatterns.escape`; `%`/`_` không còn khớp mọi dòng. PostgreSQL dùng `\` làm ký tự thoát mặc định của LIKE/ILIKE nên SQL không đổi.

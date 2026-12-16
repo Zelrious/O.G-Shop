@@ -24,6 +24,17 @@ describe('Negotiation and private chat', () => {
     expect(screen.queryByText('Đang mở hội thoại...')).not.toBeInTheDocument();
     expect(chatApi.start).toHaveBeenCalledWith(10, undefined);
   });
+  it('blocks an offer above the listed price before calling the server and accepts the listed price itself', async () => {
+    vi.mocked(chatApi.propose).mockResolvedValue(offer);
+    render(<OfferDialog detail={detail} onClose={vi.fn()} onDone={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText('Giá bạn đề nghị (đồng)'), { target: { value: '100001' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+    expect((await screen.findAllByText(/không được cao hơn giá niêm yết/)).length).toBeGreaterThan(0);
+    expect(chatApi.propose).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Giá bạn đề nghị (đồng)'), { target: { value: '100000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+    await waitFor(() => expect(chatApi.propose).toHaveBeenCalledTimes(1));
+  });
   it('keeps the same proposal command on retry and changes it for a changed price', async () => {
     vi.mocked(chatApi.propose).mockRejectedValue(new Error('Mất kết nối'));
     render(<OfferDialog detail={detail} onClose={vi.fn()} onDone={vi.fn()} />);

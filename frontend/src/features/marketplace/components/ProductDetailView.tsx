@@ -105,6 +105,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
   };
 
   const hasAgreedPrice = typeof product.agreedPrice === 'number' && product.agreedPrice > 0;
+  // Tin hết hàng vẫn xem được nhưng không mua, thêm giỏ hay trả giá; máy chủ cũng chặn các thao tác này.
+  const soldOut = product.soldOut === true;
+  const sellerSuspended = product.sellerSuspended === true;
+  const purchaseDisabled = soldOut || sellerSuspended;
   const formattedAgreedPrice = hasAgreedPrice
     ? `${new Intl.NumberFormat('vi-VN').format(product.agreedPrice!)} ₫`
     : null;
@@ -365,6 +369,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
               </Link>
             ))}
             <ConditionBadge condition={product.condition} />
+            {soldOut && <span className="og-badge og-badge--sold" data-testid="product-detail-sold-out">Hết hàng</span>}
             {product.requiresBuyerEkyc && (
               <span
                 style={{
@@ -421,6 +426,12 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
               </>
             )}
           </div>
+
+          {soldOut && (
+            <div role="status" className="og-alert og-alert--info" style={{ marginTop: 12 }}>
+              <p>Sản phẩm này đã hết hàng. Bạn vẫn có thể xem thông tin hoặc nhắn tin với người bán.</p>
+            </div>
+          )}
 
           {/* Shipping Info (Oreka style) */}
           <div className="og-product-detail__shipping-box">
@@ -502,8 +513,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
                 type="button"
                 className="og-btn-add-cart"
                 onClick={handleAddToCart}
-                disabled={isAddingToCart || product.sellerSuspended}
+                disabled={isAddingToCart || purchaseDisabled}
                 style={{
+                  ...(purchaseDisabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -527,8 +539,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
                 type="button"
                 className={`og-btn-buy-now${hasAgreedPrice ? ' og-btn-buy-now--agreed' : ''}`}
                 onClick={() => handleBuyNow(true)}
-                disabled={product.sellerSuspended}
+                disabled={purchaseDisabled}
                 style={{
+                  ...(purchaseDisabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -578,7 +591,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
                 type="button"
                 className="og-btn-make-offer"
                 onClick={handleOpenOffer}
+                disabled={soldOut}
                 style={{
+                  ...(soldOut ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',

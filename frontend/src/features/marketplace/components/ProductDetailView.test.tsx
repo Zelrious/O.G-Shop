@@ -121,3 +121,30 @@ describe('UC37 product add feedback with real CartProvider', () => {
     expect(screen.queryByRole('button', { name: 'Thử lại thao tác thêm giỏ' })).not.toBeInTheDocument();
   });
 });
+
+describe('TASK-0155 sold-out listing stays viewable', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); localStorage.clear();
+    localStorage.setItem(`${CART_IMPORTED_PREFIX}1`, 'fixture');
+    vi.mocked(cartApi.getCart).mockResolvedValue(emptyCart(1));
+  });
+
+  it('labels a sold-out listing and disables add-to-cart, buy-now and offer while chat stays available', () => {
+    render(<App detail={{ ...product, soldOut: true, quantityAvailable: 0 }} />);
+    expect(screen.getByTestId('product-detail-sold-out')).toHaveTextContent('Hết hàng');
+    expect(screen.getByRole('status')).toHaveTextContent('Sản phẩm này đã hết hàng.');
+    expect(screen.getByRole('button', { name: 'Thêm vào giỏ' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Đề xuất Trả giá' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Nhắn tin bảo mật với người bán' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào giỏ' }));
+    expect(cartApi.addItem).not.toHaveBeenCalled();
+  });
+
+  it('keeps purchase actions enabled for an available listing', () => {
+    render(<App detail={{ ...product, soldOut: false }} />);
+    expect(screen.queryByTestId('product-detail-sold-out')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Thêm vào giỏ' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeEnabled();
+  });
+});
