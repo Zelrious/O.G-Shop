@@ -26,6 +26,13 @@ public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFaca
         this.orderNotifications = orderNotifications;
     }
 
+    private OrderCancellationService orderCancellationService;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOrderCancellationService(OrderCancellationService orderCancellationService) {
+        this.orderCancellationService = orderCancellationService;
+    }
+
     private final OrderRepository orderRepository;
     private final AddressRepository addressRepository;
     private final JdbcTemplate jdbcTemplate;
@@ -153,5 +160,13 @@ public class DefaultFulfillmentCommerceFacade implements FulfillmentCommerceFaca
         order.markCompleted(completedAt);
         if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         orderRepository.save(order);
+    }
+
+    @Override
+    public boolean cancelAfterCarrierFailure(long orderId, boolean pickedUp, String carrierStatus) {
+        if (orderCancellationService == null) {
+            throw new IllegalStateException("Chức năng hủy đơn khi giao thất bại chưa sẵn sàng.");
+        }
+        return orderCancellationService.cancelAfterCarrierFailure(orderId, pickedUp, carrierStatus);
     }
 }

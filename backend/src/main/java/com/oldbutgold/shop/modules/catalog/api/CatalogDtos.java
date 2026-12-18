@@ -8,6 +8,7 @@ import com.oldbutgold.shop.modules.catalog.infrastructure.persistence.ProductMed
 import com.oldbutgold.shop.modules.identity.application.IdentityCatalogFacade;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.AssertTrue;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -174,8 +175,18 @@ public final class CatalogDtos {
             Boolean returnAllowed,
             Integer quantityAvailable,
             /** TASK-0155: xem ProductSummaryResponse.soldOut. */
-            boolean soldOut
+            boolean soldOut,
+            // TASK-0158: Người bán đang tạm ngưng bán (eKYC hết hạn); trang chi tiết vẫn mở qua liên kết trực tiếp
+            // nhưng không mua được.
+            boolean sellerSuspended
     ) {
+        public ProductDetailResponse withSellerSuspended(boolean suspended) {
+            return new ProductDetailResponse(productId, title, description, listedPrice, currency, condition, usageDuration,
+                    defects, repairHistory, includedAccessories, location, thumbnailUrl, category, seller, media,
+                    requiresBuyerEkyc, createdAt, categories, agreedPrice, acceptedOfferId, returnAllowed,
+                    quantityAvailable, soldOut, suspended);
+        }
+
         public static ProductDetailResponse from(ProductEntity product,
                                                  List<CategoryEntity> categories,
                                                  IdentityCatalogFacade.SellerPublicSummary seller,
@@ -219,7 +230,8 @@ public final class CatalogDtos {
                     product.getReturnAllowed(),
                     // Tin LEGACY đang giữ có thể chưa ghi quantity_held: khi hết hàng luôn báo 0 khả dụng.
                     product.isSoldOut() ? Integer.valueOf(0) : product.getQuantityAvailable(),
-                    product.isSoldOut()
+                    product.isSoldOut(),
+                    false
             );
         }
     }
@@ -240,7 +252,11 @@ public final class CatalogDtos {
             Instant updatedAt,
             List<CategoryResponse> categories,
             String rejectionReason,
-            Instant reviewedAt
+            Instant reviewedAt,
+            // TASK-0156: số lượng của tin (tin cũ luôn 1).
+            int quantityTotal,
+            int quantitySold,
+            Integer quantityAvailable
     ) {
         public static SellerProductSummaryResponse from(ProductEntity product,
                                                         List<CategoryEntity> categories,
@@ -269,7 +285,10 @@ public final class CatalogDtos {
                     product.getUpdatedAt(),
                     categories.stream().map(CategoryResponse::from).toList(),
                     rejectionReason,
-                    reviewedAt
+                    reviewedAt,
+                    product.getQuantityTotal(),
+                    product.getQuantitySold(),
+                    product.getQuantityAvailable()
             );
         }
     }
@@ -296,7 +315,12 @@ public final class CatalogDtos {
             Instant updatedAt,
             List<CategoryResponse> categories,
             String rejectionReason,
-            Instant reviewedAt
+            Instant reviewedAt,
+            int quantityTotal,
+            int quantitySold,
+            Integer quantityAvailable,
+            // TASK-0156: tin bán theo nhiều món (tin cũ chỉ bán 1 món, không đổi số lượng được).
+            boolean multiQuantity
     ) {
         public static SellerProductDetailResponse from(ProductEntity product,
                                                        List<CategoryEntity> categories,
@@ -337,7 +361,11 @@ public final class CatalogDtos {
                     product.getUpdatedAt(),
                     categories.stream().map(CategoryResponse::from).toList(),
                     rejectionReason,
-                    reviewedAt
+                    reviewedAt,
+                    product.getQuantityTotal(),
+                    product.getQuantitySold(),
+                    product.getQuantityAvailable(),
+                    product.isMultiQuantity()
             );
         }
     }
@@ -386,14 +414,27 @@ public final class CatalogDtos {
             Long version,
 
             @Size(min = 1, message = "Vui lòng chọn ít nhất một danh mục")
-            List<@NotNull @Positive Long> categoryIds
+            List<@NotNull @Positive Long> categoryIds,
+
+            // TASK-0156 (BR-UC15-01): số lượng hàng có thực, mặc định 1 khi client cũ không gửi.
+            @Min(value = 1, message = "Số lượng phải là số nguyên dương")
+            @Max(value = 999, message = "Số lượng tối đa 999")
+            Integer quantity
     ) {
         public CreateOrUpdateProductRequest(Long categoryId, String title, String description,
                 BigDecimal listedPrice, String condition, String usageDuration, String defects,
                 String repairHistory, String includedAccessories, String location,
                 Boolean requiresBuyerEkyc, Long version) {
             this(categoryId, title, description, listedPrice, condition, usageDuration, defects,
-                    repairHistory, includedAccessories, location, requiresBuyerEkyc, version, null);
+                    repairHistory, includedAccessories, location, requiresBuyerEkyc, version, null, null);
+        }
+
+        public CreateOrUpdateProductRequest(Long categoryId, String title, String description,
+                BigDecimal listedPrice, String condition, String usageDuration, String defects,
+                String repairHistory, String includedAccessories, String location,
+                Boolean requiresBuyerEkyc, Long version, List<Long> categoryIds) {
+            this(categoryId, title, description, listedPrice, condition, usageDuration, defects,
+                    repairHistory, includedAccessories, location, requiresBuyerEkyc, version, categoryIds, null);
         }
 
         @AssertTrue(message = "Vui lòng chọn ít nhất một danh mục")

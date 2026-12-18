@@ -63,6 +63,8 @@ export interface ProductDetail {
   quantityAvailable?: number | null;
   /** Tin vẫn công khai nhưng đã hết hàng: hiện nhãn "Hết hàng", khóa mua và trả giá. */
   soldOut?: boolean;
+  /** Người bán đang tạm ngưng bán (cần xác thực lại danh tính): xem được nhưng không mua được. */
+  sellerSuspended?: boolean;
 }
 
 export interface PageResponse<T> {

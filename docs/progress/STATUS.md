@@ -1,10 +1,33 @@
 # Project Status
 
+## Người bán hết hạn eKYC: tạm ngưng bán, nhắc hạn, làm lại — TASK-0158 / 2026-12-15
+
+- Một luật cho mọi tin (cả tin cũ 1 món): Người bán phải có eKYC còn hạn (tối đa 3 tháng) mới đăng và bán được. Hết hạn thì tin tự ẩn khỏi tìm kiếm, gợi ý, trang Người bán; trang chi tiết báo "Người bán đang tạm ngưng bán…" và khóa nút mua; mua/đặt giỏ → 409 `SELLER_EKYC_EXPIRED`; không gửi, mở bán hay đóng phí tin. KTV duyệt eKYC mới là tin tự hiện lại.
+- Nhắc trước 14 ngày, 3 ngày và khi đã hết hạn (mỗi mốc một lần), bấm mở trang eKYC; trang eKYC và "Tin đăng của tôi" có khung báo hạn + nút "Làm lại eKYC". Đã hết hạn thì làm lại không cần quét khuôn mặt nhanh nhưng chỉ với đúng CCCD đã đăng ký.
+- Dữ liệu mẫu: `load_test_data.ps1 -SellerEkyc` cấp/gia hạn eKYC giả lập cho `ban@gmail.com`. Chưa commit. [Task](active/TASK-0158-seller-ekyc-expiry.md)
+
+## Đăng tin bán nhiều món (UC15 số lượng) — TASK-0156 / 2026-12-15
+
+- Tin mới có ô "Số lượng" (1–999), giá là giá mỗi món; phí đăng tin tính trên giá × số lượng. Bán từng phần: tin còn mở bán tới khi hết, mua ngay chọn số món ("Còn X món"), giỏ hàng mua được. Giá thỏa thuận chỉ mua 1 món. Đổi số lượng qua sửa tin + KTV duyệt lại, tăng thì thu phần phí chênh, không giảm dưới số đã bán/đang giữ. Tin cũ giữ nguyên 1 món.
+- Hồ sơ Người bán (bắt buộc ở DB để mở bán tin nhiều món) nay lập tự động từ eKYC đã duyệt + địa chỉ lấy hàng + tài khoản ngân hàng: lúc KTV duyệt eKYC, lưu cài đặt gian hàng, gửi tin hoặc KTV duyệt tin (bù dần cho Người bán cũ). V78 cho chốt mở bán nhận phiên bản duyệt tay của KTV. eKYC quá 3 tháng: xem TASK-0158.
+- Kiểm chứng: Postgres `Uc15ListingQuantityPostgresTest` 5/5 (bán 2 + 1 món hết hàng, mua quá số còn → 409, tranh món cuối, giảm dưới số giữ → 409, tăng → duyệt lại + phí chênh, thiếu ngân hàng chặn gửi tin); unit backend 1887/0 lỗi; 55 bộ Postgres hồi quy 0 lỗi sau khi sửa fixture Người bán của 3 bộ catalog (UC60 chạy chung DB lỗi do hàng đợi tồn, DB mới 5/5); frontend tsc, eslint sạch, vitest toàn bộ đạt. Chưa commit. [Task](active/TASK-0156-uc15-listing-quantity.md)
+
+## Hủy sau tiếp nhận, KTV hủy, giao thất bại / hoàn hàng (UC82 phần còn lại) — TASK-0157 / 2026-12-15
+
+- Người mua, Người bán và KTV hủy được đơn đã tiếp nhận nhưng chưa giao cho ĐVVC (bắt buộc lý do): vận đơn GHN chờ lấy bị hủy qua API trước, rồi hoàn tiền + xu và trả hàng về kho. Hàng đã giao cho ĐVVC thì không hủy tay được.
+- GHN (webhook/đối soát) hoặc Admin báo hoàn hàng / thất bại chiều đi → đơn tự hủy, hoàn cả phí ship + xu đúng một lần; hàng đã gửi giữ "chờ kiểm tra" tới khi Người bán bấm "Đã kiểm tra, mở bán lại". Mỗi lần hủy ghi nhật ký `order_events`. Không có migration mới.
+- Kiểm chứng: unit backend toàn bộ 0 lỗi; Postgres `Uc82PaidOrderCancellationPostgresTest` 9/9 (2 webhook hoàn hàng + Người mua hủy cùng lúc, mở bán lại đồng thời, KTV hủy + GHN từ chối hủy → 503) và 19 bộ hồi quy đơn/thanh toán/vận chuyển 0 lỗi; frontend tsc, eslint sạch, vitest 445/446 (1 ca voucher chập chờn khi máy tải nặng, chạy riêng 9/9 hai lần).
+
 ## Nhóm B tổng kiểm thử: trần giá đề nghị và tin hết hàng — TASK-0155 / 2026-12-15
 
 - #12: đề nghị và trả giá khác cao hơn giá niêm yết bị từ chối (400 `OFFER_PRICE_ABOVE_LISTED`), giao diện báo trước khi gửi.
 - #8: tin hết hàng (`RESERVED`/`SOLD` hoặc `ACTIVE` hết số lượng) vẫn tìm thấy và xem được, kèm `soldOut` và nhãn "Hết hàng"; mua, giỏ, trả giá vẫn chặn; gợi ý chỉ đưa món còn mua được. #9 tách thành TASK-0156 (chưa làm).
 - Kiểm chứng: unit backend 1919/0 lỗi; Postgres ChatOffer 38/38, MultipleCategories 4/4, Uc14 (3 bộ) 20/20, mua ngay/giỏ (6 bộ) 55/55, ChatPriorityFixes 5/5, BidirectionalUserBlock 3/3; frontend tsc/eslint sạch, vitest marketplace/chat-offer/pages 184. Chưa thử app thật. [Task](active/TASK-0155-qa-group-b-offer-cap-sold-out.md)
+
+## Hủy đơn đã thanh toán kèm hoàn tiền, tự hủy khi người bán quá hạn (UC82) — TASK-0153 / 2026-12-09
+
+- Người mua hủy được đơn đã thanh toán trước khi người bán tiếp nhận; người bán có nút "Từ chối nhận đơn" (bắt buộc lý do); hệ thống tự hủy đơn người bán quá 2 ngày chưa tiếp nhận (BR-UC30-04). Cả ba hoàn tiền + xu đúng một lần (khóa dòng đơn + `command_key` duy nhất), nhả giữ hàng, gửi UC39/UC40. Người bán xác nhận sau hạn → 409 (trước: 500). V77: index quét + backfill hạn cho 39 đơn legacy = lúc migrate + 2 ngày. Hoàn tiền xác nhận giả lập.
+- Kiểm chứng: Postgres `Uc82PaidOrderCancellationPostgresTest` 6/6 (đồng thời 4 luồng, đua xác nhận/hủy, đua quét/hủy) + 13 bộ hồi quy thanh toán/đơn 0 lỗi; unit 1883/0 lỗi; frontend 437. App thật trên bản sao DB dev: V77 ban đầu hỏng với dữ liệu thật (index sau UPDATE có trigger deferred) — đã sửa thứ tự, áp lại sạch; hủy/từ chối/gọi lặp đúng. Chưa commit. [Task](active/TASK-0153-uc82-paid-order-cancellation.md)
 
 ## Sửa lỗi mức TB/Thấp từ tổng kiểm thử (nhóm A) — TASK-0154 / 2026-12-14
 

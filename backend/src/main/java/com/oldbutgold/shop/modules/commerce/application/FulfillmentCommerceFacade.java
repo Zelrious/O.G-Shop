@@ -120,4 +120,14 @@ public interface FulfillmentCommerceFacade {
      * Hoàn thành đơn hàng sau khi giao thành công và giải ngân.
      */
     void markCompleted(long orderId, Instant completedAt);
+
+    /**
+     * UC82 1b (TASK-0157): vận đơn chiều đi kết thúc RETURNED/FAILED (ĐVVC hoặc Admin) → hủy đơn, hoàn tiền + xu
+     * đúng một lần và xử lý tồn kho. Gọi trong transaction đã khóa đơn qua {@link #lockOrderForFulfillment}.
+     *
+     * @param pickedUp hàng đã rời Người bán (vận đơn từng được lấy) — quyết định trả kho hay giữ chờ kiểm tra
+     * @param carrierStatus trạng thái thô từ ĐVVC/Admin để ghi lý do
+     * @return true khi lần gọi này hủy đơn; false khi đơn đã hủy trước đó hoặc không ở trạng thái hủy được
+     */
+    boolean cancelAfterCarrierFailure(long orderId, boolean pickedUp, String carrierStatus);
 }

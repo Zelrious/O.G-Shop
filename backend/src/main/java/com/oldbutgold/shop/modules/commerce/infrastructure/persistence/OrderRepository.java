@@ -60,4 +60,8 @@ public interface OrderRepository extends JpaRepository<OrderEntity, Long> {
 
     @Query("SELECT o.id FROM OrderEntity o WHERE o.status = 'DELIVERED' AND o.validDeliveredAt IS NOT NULL AND o.validDeliveredAt <= :cutoff ORDER BY o.id ASC")
     List<Long> findOverdueDeliveredOrderIds(@Param("cutoff") Instant cutoff);
+
+    /** TASK-0153 / BR-UC30-04: đơn đã thanh toán mà Người bán quá hạn tiếp nhận (index V77). */
+    @Query("SELECT o.id FROM OrderEntity o WHERE o.status = 'PAID_HELD' AND o.sellerAcceptDueAt IS NOT NULL AND o.sellerAcceptDueAt < :now ORDER BY o.sellerAcceptDueAt ASC, o.id ASC")
+    List<Long> findOverdueSellerAcceptOrderIds(@Param("now") Instant now, Pageable pageable);
 }

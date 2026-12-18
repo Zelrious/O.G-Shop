@@ -16,6 +16,8 @@ vi.mock('./ordersApi', () => ({
     getSellerOrders: vi.fn(),
     getSellerOrderDetail: vi.fn(),
     confirmSellerOrder: vi.fn(),
+    rejectSellerOrder: vi.fn(),
+    reopenReturnedStock: vi.fn(),
     createShipment: vi.fn(),
     printWaybill: vi.fn(),
     getTracking: vi.fn(),
@@ -439,6 +441,111 @@ describe('SellerOrderDetailView Component with GHN', () => {
     expect(nativeAlert).not.toHaveBeenCalled();
   });
 
+  it('rejects a paid order with a required reason and shows the refund result (TASK-0153)', async () => {
+    vi.mocked(ordersApi.getSellerOrderDetail).mockResolvedValue({
+      ...mockDetail,
+      status: 'PAID_HELD',
+      sellerAcceptDueAt: '2026-12-11T10:00:00Z',
+    });
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'CHƯA_TẠO_VẬN_ĐƠN',
+      trackingNumber: null,
+    });
+    vi.mocked(ordersApi.rejectSellerOrder).mockResolvedValue({
+      orderId: 201,
+      status: 'CANCELLED',
+      message: 'Đã từ chối nhận đơn. Đã hoàn 2.530.000 đ cho Người mua.',
+    });
+
+    render(
+      <MemoryRouter>
+        <SellerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('seller-accept-due')).toHaveTextContent('Hạn tiếp nhận');
+    fireEvent.click(screen.getByRole('button', { name: 'Từ chối nhận đơn' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Empty reason is refused on the page without calling the API.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Từ chối nhận đơn' }));
+    expect(await screen.findByText('Vui lòng nhập lý do từ chối nhận đơn.')).toBeInTheDocument();
+    expect(ordersApi.rejectSellerOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText('Lý do từ chối'), { target: { value: 'Hàng bị hỏng khi kiểm tra' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Từ chối nhận đơn' }));
+
+    expect(await screen.findByText('Đã từ chối nhận đơn. Đã hoàn 2.530.000 đ cho Người mua.')).toBeInTheDocument();
+    expect(ordersApi.rejectSellerOrder).toHaveBeenCalledWith(201, 'Hàng bị hỏng khi kiểm tra');
+  });
+
+  it('cancels an accepted order before pickup with a required reason (TASK-0157)', async () => {
+    vi.mocked(ordersApi.getSellerOrderDetail).mockResolvedValue(mockDetail);
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'CHƯA_TẠO_VẬN_ĐƠN',
+      trackingNumber: null,
+    });
+    vi.mocked(ordersApi.rejectSellerOrder).mockResolvedValue({
+      orderId: 201,
+      status: 'CANCELLED',
+      message: 'Đơn hàng đã được hủy. Sản phẩm đã được mở bán lại.',
+    });
+
+    render(
+      <MemoryRouter>
+        <SellerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByTestId('seller-cancel-accepted'));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleName(/Hủy đơn #201\?/);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy đơn' }));
+    expect(await screen.findByText('Vui lòng nhập lý do hủy đơn.')).toBeInTheDocument();
+    expect(ordersApi.rejectSellerOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText('Lý do hủy'), { target: { value: 'Hàng bị vỡ khi đóng gói' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy đơn' }));
+
+    expect(await screen.findByText('Đơn hàng đã được hủy. Sản phẩm đã được mở bán lại.')).toBeInTheDocument();
+    expect(ordersApi.rejectSellerOrder).toHaveBeenCalledWith(201, 'Hàng bị vỡ khi đóng gói');
+  });
+
+  it('reopens returned stock after the seller inspects it (TASK-0157)', async () => {
+    vi.mocked(ordersApi.getSellerOrderDetail)
+      .mockResolvedValueOnce({ ...mockDetail, status: 'CANCELLED', stockAwaitingInspection: true })
+      .mockResolvedValue({ ...mockDetail, status: 'CANCELLED', stockAwaitingInspection: false });
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'CHƯA_TẠO_VẬN_ĐƠN',
+      trackingNumber: null,
+    });
+    vi.mocked(ordersApi.reopenReturnedStock).mockResolvedValue({
+      orderId: 201,
+      status: 'CANCELLED',
+      message: 'Đã mở bán lại sản phẩm.',
+    });
+
+    render(
+      <MemoryRouter>
+        <SellerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('stock-awaiting-inspection')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Đã kiểm tra, mở bán lại' }));
+
+    expect(await screen.findByText('Đã mở bán lại sản phẩm.')).toBeInTheDocument();
+    expect(ordersApi.reopenReturnedStock).toHaveBeenCalledWith(201);
+    await waitFor(() => expect(screen.queryByTestId('stock-awaiting-inspection')).not.toBeInTheDocument());
+  });
+
   it('opens modal and submits shipment creation successfully', async () => {
     vi.spyOn(window, 'alert').mockImplementation(() => {});
     vi.mocked(ordersApi.getSellerOrderDetail).mockResolvedValue(mockDetail);
@@ -556,6 +663,48 @@ describe('BuyerOrderDetailView Component with GHN Tracking', () => {
       expect(screen.getByText('Đang giao hàng')).toBeInTheDocument();
       expect(screen.getByText(/Gửi từ: Kho Hà Nội/i)).toBeInTheDocument();
     });
+  });
+
+  it('lets the buyer cancel an accepted order that has not been picked up (TASK-0157)', async () => {
+    vi.mocked(ordersApi.getBuyerOrderDetail).mockResolvedValue(mockDetail);
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'CHƯA_TẠO_VẬN_ĐƠN',
+      trackingNumber: null,
+    });
+    vi.mocked(ordersApi.cancelBuyerOrder).mockResolvedValue({ orderId: 201, status: 'CANCELLED', message: 'Đơn hàng đã được hủy.' });
+
+    render(
+      <MemoryRouter>
+        <BuyerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByTestId('buyer-cancel-paid'));
+    expect(await screen.findByText(/Người bán đã tiếp nhận đơn nhưng chưa giao/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý Hủy Đơn' }));
+
+    await waitFor(() => expect(ordersApi.cancelBuyerOrder).toHaveBeenCalledWith(201, 'Tôi đổi ý, không muốn mua nữa'));
+  });
+
+  it('hides the cancel button once the goods are with the carrier (TASK-0157)', async () => {
+    vi.mocked(ordersApi.getBuyerOrderDetail).mockResolvedValue({ ...mockDetail, status: 'SHIPPED' });
+    vi.mocked(ordersApi.getTracking).mockResolvedValue({
+      orderId: 201,
+      carrier: 'GHN',
+      status: 'DELIVERING',
+      trackingNumber: 'GHN-1',
+    });
+
+    render(
+      <MemoryRouter>
+        <BuyerOrderDetailView orderId={201} />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByText('Đơn hàng #201')).toBeInTheDocument();
+    expect(screen.queryByTestId('buyer-cancel-paid')).not.toBeInTheDocument();
   });
 });
 

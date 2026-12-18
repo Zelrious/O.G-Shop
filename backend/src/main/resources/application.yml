@@ -131,6 +131,10 @@ app:
       batch-size: ${GHN_RECONCILIATION_BATCH_SIZE:50}
     simulation-enabled: ${GHN_SIMULATION_ENABLED:false}
   scheduling:
+    ekyc-expiry-reminder:
+      enabled: ${EKYC_EXPIRY_REMINDER_ENABLED:true}
+      fixed-delay-ms: ${EKYC_EXPIRY_REMINDER_DELAY:3600000}
+      initial-delay-ms: ${EKYC_EXPIRY_REMINDER_INITIAL_DELAY:120000}
     return-reconciliation:
       enabled: ${RETURN_RECONCILIATION_ENABLED:false}
       fixed-delay-ms: ${RETURN_RECONCILIATION_DELAY:60000}

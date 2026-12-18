@@ -76,6 +76,8 @@ app:
   seller-verification:
     mode: MVP_BYPASS
   scheduling:
+    ekyc-expiry-reminder:
+      enabled: false
     order-expiry:
       enabled: false
     return-reconciliation:

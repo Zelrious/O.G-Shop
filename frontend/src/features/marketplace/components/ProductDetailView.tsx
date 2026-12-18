@@ -107,16 +107,25 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
   const hasAgreedPrice = typeof product.agreedPrice === 'number' && product.agreedPrice > 0;
   // Tin hết hàng vẫn xem được nhưng không mua, thêm giỏ hay trả giá; máy chủ cũng chặn các thao tác này.
   const soldOut = product.soldOut === true;
+  const sellerSuspended = product.sellerSuspended === true;
+  const purchaseDisabled = soldOut || sellerSuspended;
   const formattedAgreedPrice = hasAgreedPrice
     ? `${new Intl.NumberFormat('vi-VN').format(product.agreedPrice!)} ₫`
     : null;
+
+  // Tin bán nhiều món: Người mua chọn số món khi mua ngay (giá thỏa thuận chỉ áp cho 1 món).
+  const availableQuantity = Math.max(0, product.quantityAvailable ?? 1);
+  const isMultiItem = availableQuantity > 1;
+  const [buyQuantity, setBuyQuantity] = useState(1);
+  const clampQuantity = (value: number) => Math.min(Math.max(1, Math.floor(value) || 1), Math.max(1, availableQuantity));
 
   const handleBuyNow = (useOffer = true) => {
     requireAuth('Mua ngay và Thanh toán Ký quỹ', () => {
       if (useOffer && hasAgreedPrice && product.acceptedOfferId) {
         navigate(`/checkout?productId=${product.productId}&offerId=${product.acceptedOfferId}`);
       } else {
-        navigate(`/checkout?productId=${product.productId}`);
+        const qty = clampQuantity(buyQuantity);
+        navigate(`/checkout?productId=${product.productId}${qty > 1 ? `&quantity=${qty}` : ''}`);
       }
     });
   };
@@ -440,7 +449,29 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
             </div>
             <div className="og-product-detail__shipping-row">
               <span className="og-product-detail__shipping-label">Số lượng:</span>
-              <span>1 sản phẩm duy nhất (Đồ sưu tầm / Đồ cũ)</span>
+              {isMultiItem ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <input
+                    type="number"
+                    className="og-input"
+                    aria-label="Số món muốn mua"
+                    min={1}
+                    max={availableQuantity}
+                    step={1}
+                    value={buyQuantity}
+                    onChange={(e) => setBuyQuantity(clampQuantity(Number(e.target.value)))}
+                    style={{ width: '84px', height: '34px' }}
+                  />
+                  <span>Còn {availableQuantity} món</span>
+                  {hasAgreedPrice && (
+                    <span style={{ color: 'var(--og-color-text-muted)', fontSize: '0.85rem' }}>
+                      Giá thỏa thuận chỉ áp dụng cho 1 món.
+                    </span>
+                  )}
+                </span>
+              ) : (
+                <span>1 sản phẩm duy nhất (Đồ sưu tầm / Đồ cũ)</span>
+              )}
             </div>
           </div>
 
@@ -452,6 +483,28 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
             </div>
           </div>
 
+          {product.sellerSuspended && (
+            <div
+              role="status"
+              style={{
+                marginTop: '16px',
+                padding: '12px 14px',
+                borderRadius: '10px',
+                border: '1px solid var(--og-color-border)',
+                background: 'var(--og-color-surface-subtle)',
+                color: 'var(--og-color-text-secondary)',
+                display: 'flex',
+                gap: '10px',
+                alignItems: 'flex-start',
+              }}
+            >
+              <Icon name="info" />
+              <span>
+                Người bán đang tạm ngưng bán để xác thực lại danh tính. Bạn chưa thể mua hoặc thêm món này vào giỏ lúc này.
+              </span>
+            </div>
+          )}
+
           {/* Compact Action Buttons Grid: 2 Rows (Thao tác mua hàng & Trao đổi) */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px' }}>
             {/* Hàng 1: Nút Mua hàng chính (Thêm vào giỏ 38% + Mua ngay 62%) */}
@@ -460,9 +513,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
                 type="button"
                 className="og-btn-add-cart"
                 onClick={handleAddToCart}
-                disabled={isAddingToCart || soldOut}
+                disabled={isAddingToCart || purchaseDisabled}
                 style={{
-                  ...(soldOut ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
+                  ...(purchaseDisabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -486,9 +539,9 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({ product })
                 type="button"
                 className={`og-btn-buy-now${hasAgreedPrice ? ' og-btn-buy-now--agreed' : ''}`}
                 onClick={() => handleBuyNow(true)}
-                disabled={soldOut}
+                disabled={purchaseDisabled}
                 style={{
-                  ...(soldOut ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
+                  ...(purchaseDisabled ? { opacity: 0.5, cursor: 'not-allowed' } : {}),
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',

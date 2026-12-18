@@ -12,7 +12,7 @@ it('previews the accepted offer price and forwards its source to checkout', asyn
   vi.mocked(checkoutApi.getCheckoutPreview).mockResolvedValue(preview); vi.mocked(checkoutApi.buyNow).mockRejectedValue(new Error('QA keep page'));
   render(<MemoryRouter><CheckoutView productId={10} offerId={9} /></MemoryRouter>);
   expect(await screen.findByText(/Giá đã thương lượng cho 1 món/)).toBeInTheDocument();
-  expect(checkoutApi.getCheckoutPreview).toHaveBeenCalledWith(10, undefined, 9);
+  expect(checkoutApi.getCheckoutPreview).toHaveBeenCalledWith(10, undefined, 9, undefined);
   fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
   await waitFor(() => expect(checkoutApi.buyNow).toHaveBeenCalledWith({ productId: 10, offerId: 9, addressId: 1, newAddress: undefined, voucherCode: undefined, commandKey: expect.any(String), quickAuthResultId: undefined }));
 });
@@ -45,7 +45,7 @@ it('allows buyer to choose between listed price and eligible accepted offer when
 
   // Switch to Offer price
   fireEvent.click(offerRadio);
-  expect(checkoutApi.getCheckoutPreview).toHaveBeenCalledWith(10, undefined, 9);
+  expect(checkoutApi.getCheckoutPreview).toHaveBeenCalledWith(10, undefined, 9, undefined);
 
   // Buy now submits with offerId and stable commandKey
   fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));

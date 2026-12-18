@@ -1,5 +1,11 @@
 # Fulfillment Module
 
+## Hủy vận đơn GHN và hủy đơn khi giao thất bại (UC82) — TASK-0157 / 2026-12-15
+
+- `GhnClient.cancelShippingOrder(orderCode)` gọi `POST /v2/switch-status/cancel` với `{"order_codes":[…]}`; chỉ coi là thành công khi GHN trả `result = true` cho đúng mã.
+- `OutboundShipmentCancellationFacade` / `DefaultOutboundShipmentCancellationFacade` (`Propagation.MANDATORY`, không phụ thuộc commerce): khóa vận đơn chiều đi; không có hoặc đã `FAILED` → `NO_ACTIVE_SHIPMENT`; đã lấy hàng (khác `PENDING` hoặc có `shipped_at`) → `ShipmentAlreadyPickedUpException` (commerce trả 409); vận đơn GHN có mã → gọi hủy, GHN từ chối hoặc lỗi → `CarrierCancellationFailedException` (503, đơn giữ nguyên). Thành công → `markFailed("cancelled_before_pickup_uc82")`, bỏ cờ đối soát, nhả claim.
+- `FulfillmentStateService`: sau khi lưu `RETURNED`/`FAILED` của vận đơn chiều đi (webhook, đối soát, Admin `MARK_RETURNED`/`MARK_FAILED`) gọi `FulfillmentCommerceFacade.cancelAfterCarrierFailure(orderId, shippedAt != null, status)`. Nhánh vận đơn đã kết thúc cũng gọi lại để chữa đơn bị kẹt; commerce bảo đảm idempotent. Chặng `RETURN`/`RECALL` không kích hoạt.
+
 ## Tích hợp Vận chuyển GHN hoàn chỉnh — TASK-0098 / 2026-10-20
 
 - **Tính cước vận chuyển thực tế từ GHN**: `FulfillmentShippingFacade` và `FulfillmentService.calculateShippingFee()` gọi trực tiếp API GHN `/v2/shipping-order/fee` dựa trên mã quận/phường (`fromDistrictId`, `toDistrictId`, `toWardCode`), tự động fallback 30.000 ₫ an toàn nếu network timeout hoặc offline. Cước thực tế được snapshot trực tiếp vào `OrderEntity.shippingFee` tại Checkout Preview và Buy Now.

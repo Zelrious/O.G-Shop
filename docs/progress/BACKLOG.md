@@ -1,16 +1,39 @@
 # Project Backlog
 
-## TASK-0156 — Số lượng khi đăng tin (#9) / chưa làm
+## TASK-0156 — UC15 đăng tin bán nhiều món / chưa commit
 
-- [ ] Thêm số lượng vào `CreateOrUpdateProductRequest`, phiên bản tin và form đăng tin (DB đã có `quantity_total`/`quantity_held`/`quantity_sold`, trigger giữ hàng V17).
-- [ ] Bán một phần: tin còn `ACTIVE` tới khi hết; rà checkout, giỏ hàng, trả giá ("Cho 1 món"), phí đăng tin theo số lượng.
-- [ ] Cần duyệt phạm vi trước khi làm (BR-UC15-01, BR-UC12-04).
+- [x] V78: chốt mở bán nhận phiên bản duyệt tay `MANUAL_V27`.
+- [x] Hồ sơ Người bán lập từ eKYC đã duyệt (+ bù dần cho Người bán cũ), thiếu thì báo rõ thiếu gì.
+- [x] Số lượng khi tạo/sửa tin, phí theo tổng giá trị, duyệt lại khi đổi số lượng.
+- [x] Mua ngay theo số món, giá thỏa thuận chỉ 1 món (mua ngay và giỏ).
+- [x] Giao diện: ô số lượng, "Đã bán x/y", "Còn X món", trang thanh toán theo số món.
+- [ ] Thử trên app thật / bản sao DB dev (V78, Người bán cũ có eKYC thật).
+- [x] TASK-0158: Người bán hết hạn eKYC (3 tháng) thì mọi tin tạm ngưng bán, nhắc trước 14/3 ngày và khi hết hạn, làm lại không cần quét khuôn mặt nhanh nhưng đúng CCCD cũ.
+- [ ] Cập nhật Báo cáo Google Docs (UC15).
+
+## TASK-0157 — UC82 phần còn lại: hủy sau tiếp nhận, KTV hủy, giao thất bại / hoàn hàng / chưa commit
+
+- [x] Người mua/Người bán/KTV hủy đơn `SELLER_CONFIRMED` (bắt buộc lý do), hủy vận đơn GHN chờ lấy trước, trả hàng về kho.
+- [x] GHN/Admin báo hoàn hàng hoặc thất bại chiều đi → tự hủy đơn, hoàn tiền + phí ship + xu đúng một lần; hàng đã gửi giữ chờ Người bán kiểm tra rồi mở bán lại.
+- [x] Nhật ký hủy `order_events` (người hủy, trạng thái trước, kết quả kho, số tiền).
+- [x] Giao diện Người mua/Người bán/KTV; test unit, Postgres, frontend.
+- [ ] Thử trên app thật với GHN sandbox (hủy vận đơn `ready_to_pick` thật).
+- [ ] Báo Người bán khi có hàng hoàn về cần kiểm tra (hiện chỉ hiện trên trang chi tiết đơn).
+- [ ] Cập nhật Báo cáo Google Docs (UC82).
 
 ## TASK-0155 — Trần giá đề nghị (#12) và tin hết hàng (#8) / đã commit
 
 - [x] #12 chặn đề nghị/trả giá khác vượt giá niêm yết (backend + `OfferDialog`).
 - [x] #8 tin hết hàng vẫn công khai kèm nhãn; mua/giỏ/trả giá chặn; gợi ý lọc còn hàng; `CATALOG_API.md`, `CHAT_OFFER_API.md`.
 - [ ] Thử trên app thật (sau khi xử lý migration V77 chưa commit của TASK-0153 để không áp vào DB dev).
+
+## TASK-0153 — Hủy đơn đã thanh toán kèm hoàn tiền (UC82) / đã commit
+
+- [x] Người mua hủy `PAID_HELD`, người bán từ chối nhận đơn, hệ thống tự hủy quá hạn tiếp nhận; hoàn tiền/xu idempotent, nhả hàng, UC39/UC40.
+- [x] V77 (index + backfill hạn đơn legacy), test Postgres đồng thời/idempotency, thử trên bản sao DB dev.
+- [ ] Hoàn tiền qua cổng thật (xác nhận bất đồng bộ) thay cho xác nhận giả lập.
+- [x] UC82 phần còn lại (giao thất bại/hoàn hàng, hủy sau khi đã tiếp nhận, KTV hủy) làm ở TASK-0157. Tiền đến sau khi hủy (7a) đã có sẵn: IPN ghi hồ sơ đối soát và báo Admin, không mở lại đơn.
+- [ ] Cập nhật Báo cáo Google Docs (UC82, BR-UC30-04).
 
 ## TASK-0154 — Sửa lỗi TB/Thấp từ tổng kiểm thử (nhóm A) / đã commit
 

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { KtvEscrowPage } from './KtvEscrowPage';
@@ -19,6 +19,7 @@ vi.mock('../../features/management/ktvEscrowApi', async () => {
     ktvEscrowApi: {
       listEscrowOrders: vi.fn(),
       getEscrowOrderDetail: vi.fn(),
+      cancelOrder: vi.fn(),
     },
   };
 });
@@ -347,6 +348,49 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
     await waitFor(() => {
       expect(screen.getByRole('alert')).toHaveTextContent('Không tìm thấy đơn hàng #999999');
     });
+  });
+
+  it('KTV cancels an order that is not yet with the carrier, with a required reason (TASK-0157)', async () => {
+    const pending = { ...mockDetailResponse, order: { ...mockDetailResponse.order, orderStatus: 'SELLER_CONFIRMED' } };
+    vi.mocked(ktvEscrowApi.getEscrowOrderDetail).mockResolvedValueOnce(pending).mockResolvedValue({
+      ...pending,
+      order: { ...pending.order, orderStatus: 'CANCELLED' },
+    });
+    vi.mocked(ktvEscrowApi.cancelOrder).mockResolvedValue({ orderId: 501, status: 'CANCELLED', message: 'Đơn hàng đã được hủy.' });
+
+    render(
+      <MemoryRouter initialEntries={['/ktv/escrow/orders/501']}>
+        <Routes>
+          <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+
+    fireEvent.click(await screen.findByTestId('ktv-cancel-order'));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy đơn' }));
+    expect(await screen.findByText('Vui lòng nhập lý do hủy đơn.')).toBeInTheDocument();
+    expect(ktvEscrowApi.cancelOrder).not.toHaveBeenCalled();
+
+    fireEvent.change(within(dialog).getByLabelText('Lý do hủy'), { target: { value: 'Tin đăng vi phạm chính sách' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy đơn' }));
+
+    expect(await screen.findByText('Đơn hàng đã được hủy.')).toBeInTheDocument();
+    expect(ktvEscrowApi.cancelOrder).toHaveBeenCalledWith(501, 'Tin đăng vi phạm chính sách');
+    await waitFor(() => expect(screen.queryByTestId('ktv-cancel-order')).not.toBeInTheDocument());
+  });
+
+  it('KTV has no cancel action once the order is delivered (TASK-0157)', async () => {
+    vi.mocked(ktvEscrowApi.getEscrowOrderDetail).mockResolvedValueOnce(mockDetailResponse);
+    render(
+      <MemoryRouter initialEntries={['/ktv/escrow/orders/501']}>
+        <Routes>
+          <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('Chi tiết đơn hàng ORD-501')).toBeInTheDocument();
+    expect(screen.queryByTestId('ktv-cancel-order')).not.toBeInTheDocument();
   });
 });
 

@@ -29,6 +29,12 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
+  const [showRejectDialog, setShowRejectDialog] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  // UC82 (TASK-0157): đơn đã tiếp nhận nhưng chưa giao cho ĐVVC dùng cùng hộp thoại, đổi chữ thành "Hủy đơn".
+  const acceptedOrder = order?.status === 'SELLER_CONFIRMED';
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejecting, setRejecting] = useState(false);
   const [confirmNotice, setConfirmNotice] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
   const [shipping, setShipping] = useState(false);
   const [delivering, setDelivering] = useState(false);
@@ -106,6 +112,46 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
   }, [location.hash, loading, order, reviews]);
 
   // Confirming an order is asked in the shared dialog and answered on the page, not with browser pop-ups.
+  // UC30 4a / UC82: từ chối nhận đơn đã thanh toán → hủy đơn, hoàn tiền và xu cho Người mua.
+  const handleRejectOrder = async () => {
+    const reason = rejectReason.trim();
+    if (!reason) {
+      setConfirmNotice({ type: 'danger', text: acceptedOrder ? 'Vui lòng nhập lý do hủy đơn.' : 'Vui lòng nhập lý do từ chối nhận đơn.' });
+      return;
+    }
+    setRejecting(true);
+    setConfirmNotice(null);
+    try {
+      const res = await ordersApi.rejectSellerOrder(orderId, reason);
+      setConfirmNotice({ type: 'success', text: res.message || (acceptedOrder ? 'Đã hủy đơn.' : 'Đã từ chối nhận đơn.') });
+      setShowRejectDialog(false);
+      setRejectReason('');
+      loadOrder();
+    } catch (err: unknown) {
+      const error = err as Error;
+      setConfirmNotice({ type: 'danger', text: error.message || 'Không thể từ chối nhận đơn.' });
+      setShowRejectDialog(false);
+    } finally {
+      setRejecting(false);
+    }
+  };
+
+  // BR-UC82-04: hàng hoàn về của đơn đã hủy được Người bán kiểm tra rồi mở bán lại.
+  const handleReopenStock = async () => {
+    setReopening(true);
+    setConfirmNotice(null);
+    try {
+      const res = await ordersApi.reopenReturnedStock(orderId);
+      setConfirmNotice({ type: 'success', text: res.message || 'Đã mở bán lại sản phẩm.' });
+      loadOrder();
+    } catch (err: unknown) {
+      const error = err as Error;
+      setConfirmNotice({ type: 'danger', text: error.message || 'Không thể mở bán lại sản phẩm.' });
+    } finally {
+      setReopening(false);
+    }
+  };
+
   const handleConfirmOrder = async () => {
     setConfirming(true);
     setConfirmNotice(null);
@@ -259,6 +305,38 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
         isLoading={confirming}
         onConfirm={handleConfirmOrder}
         onCancel={() => setShowConfirmDialog(false)}
+      />
+
+      <ConfirmDialog
+        isOpen={showRejectDialog}
+        title={acceptedOrder ? `Hủy đơn #${orderId}?` : `Từ chối nhận đơn #${orderId}?`}
+        variant="danger"
+        message={(
+          <div>
+            <p style={{ margin: '0 0 10px' }}>
+              {acceptedOrder
+                ? 'Vận đơn đang chờ lấy hàng (nếu có) sẽ bị hủy. Người mua được hoàn toàn bộ tiền đã thanh toán và xu đã dùng; sản phẩm được mở bán lại.'
+                : 'Đơn sẽ bị hủy; Người mua được hoàn toàn bộ tiền đã thanh toán và xu đã dùng. Sản phẩm được mở bán lại.'}
+            </p>
+            <label htmlFor="seller-reject-reason" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
+              {acceptedOrder ? 'Lý do hủy' : 'Lý do từ chối'}
+            </label>
+            <textarea
+              id="seller-reject-reason"
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Ví dụ: Hàng không còn đúng tình trạng như mô tả"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+        )}
+        confirmText={acceptedOrder ? 'Hủy đơn' : 'Từ chối nhận đơn'}
+        cancelText="Quay lại"
+        isLoading={rejecting}
+        onConfirm={handleRejectOrder}
+        onCancel={() => setShowRejectDialog(false)}
       />
 
       {confirmNotice && (
@@ -527,6 +605,24 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
                 </button>
               )}
 
+              {order.status === 'PAID_HELD' && (
+                <button
+                  type="button"
+                  className="og-button og-button--secondary"
+                  style={{ width: '100%', padding: '10px 16px', fontWeight: 600, color: 'var(--og-color-danger, #dc2626)' }}
+                  disabled={rejecting || confirming}
+                  onClick={() => setShowRejectDialog(true)}
+                >
+                  Từ chối nhận đơn
+                </button>
+              )}
+
+              {order.status === 'PAID_HELD' && order.sellerAcceptDueAt && (
+                <p data-testid="seller-accept-due" style={{ margin: 0, fontSize: '0.82rem', color: 'var(--og-color-text-secondary)' }}>
+                  Hạn tiếp nhận: {formatDate(order.sellerAcceptDueAt)}. Quá hạn, đơn tự hủy và Người mua được hoàn tiền.
+                </p>
+              )}
+
               {order.status === 'SELLER_CONFIRMED' && (
                 <button
                   type="button"
@@ -537,6 +633,36 @@ export const SellerOrderDetailView: React.FC<SellerOrderDetailViewProps> = ({ or
                 >
                   {shipping ? 'Đang tạo vận đơn GHN...' : 'Bàn giao cho GHN (Tạo vận đơn)'}
                 </button>
+              )}
+
+              {order.status === 'SELLER_CONFIRMED' && (
+                <button
+                  type="button"
+                  data-testid="seller-cancel-accepted"
+                  className="og-button og-button--secondary"
+                  style={{ width: '100%', padding: '10px 16px', fontWeight: 600, color: 'var(--og-color-danger, #dc2626)' }}
+                  disabled={rejecting || shipping}
+                  onClick={() => setShowRejectDialog(true)}
+                >
+                  Hủy đơn
+                </button>
+              )}
+
+              {order.status === 'CANCELLED' && order.stockAwaitingInspection && (
+                <>
+                  <p data-testid="stock-awaiting-inspection" style={{ margin: 0, fontSize: '0.85rem', color: 'var(--og-color-text-secondary)' }}>
+                    Hàng đã được hoàn về. Hãy kiểm tra tình trạng sản phẩm trước khi mở bán lại.
+                  </p>
+                  <button
+                    type="button"
+                    className="og-button og-button--primary"
+                    style={{ width: '100%', padding: '10px 16px', fontWeight: 600 }}
+                    disabled={reopening}
+                    onClick={handleReopenStock}
+                  >
+                    {reopening ? 'Đang mở bán lại...' : 'Đã kiểm tra, mở bán lại'}
+                  </button>
+                </>
               )}
 
               {order.status === 'SHIPPED' && (

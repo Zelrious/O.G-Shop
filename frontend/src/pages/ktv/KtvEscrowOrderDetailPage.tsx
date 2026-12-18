@@ -9,6 +9,11 @@ import {
   type EscrowOrderDetailResponse,
 } from '../../features/management/ktvEscrowApi';
 import { formatVnd } from '../../shared/utils/currency';
+import { Alert } from '../../shared/components/Alert/Alert';
+import { ConfirmDialog } from '../../shared/components/Dialog/ConfirmDialog';
+
+/** UC82 (TASK-0157): KTV chỉ hủy được đơn đã thanh toán khi hàng chưa giao cho đơn vị vận chuyển. */
+const KTV_CANCELLABLE_STATUSES = new Set(['PAID_HELD', 'SELLER_CONFIRMED']);
 
 const STATUS_META: Record<EscrowMonitorStatus, { label: string; bg: string; color: string }> = {
   HELD: { label: 'ĐANG TẠM GIỮ', bg: '#fef3c7', color: '#92400e' },
@@ -40,6 +45,10 @@ export const KtvEscrowOrderDetailPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [showCancelDialog, setShowCancelDialog] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [notice, setNotice] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
 
   const parsedId = orderId && /^\d+$/.test(orderId) ? Number(orderId) : null;
 
@@ -76,6 +85,29 @@ export const KtvEscrowOrderDetailPage: React.FC = () => {
     }
   }, [parsedId, orderId]);
 
+  const handleCancelOrder = async () => {
+    if (parsedId === null) return;
+    const reason = cancelReason.trim();
+    if (!reason) {
+      setNotice({ type: 'danger', text: 'Vui lòng nhập lý do hủy đơn.' });
+      return;
+    }
+    setCancelling(true);
+    setNotice(null);
+    try {
+      const res = await ktvEscrowApi.cancelOrder(parsedId, reason);
+      setNotice({ type: 'success', text: res.message || 'Đã hủy đơn hàng.' });
+      setShowCancelDialog(false);
+      setCancelReason('');
+      void loadDetail();
+    } catch (err) {
+      setNotice({ type: 'danger', text: err instanceof Error ? err.message : 'Không thể hủy đơn hàng.' });
+      setShowCancelDialog(false);
+    } finally {
+      setCancelling(false);
+    }
+  };
+
   useEffect(() => {
     void loadDetail();
   }, [loadDetail]);
@@ -100,6 +132,39 @@ export const KtvEscrowOrderDetailPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      <ConfirmDialog
+        isOpen={showCancelDialog}
+        title={`Hủy đơn hàng #${orderId ?? ''}?`}
+        variant="danger"
+        message={(
+          <div>
+            <p style={{ margin: '0 0 10px' }}>
+              Đơn sẽ bị hủy; vận đơn đang chờ lấy hàng (nếu có) bị hủy. Người mua được hoàn toàn bộ tiền đã thanh toán
+              và xu đã dùng; sản phẩm được mở bán lại. Lý do được ghi vào lịch sử đơn.
+            </p>
+            <label htmlFor="ktv-cancel-reason" style={{ display: 'block', fontWeight: 600, marginBottom: 6 }}>
+              Lý do hủy
+            </label>
+            <textarea
+              id="ktv-cancel-reason"
+              value={cancelReason}
+              onChange={(e) => setCancelReason(e.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Ví dụ: Tin đăng vi phạm chính sách, Người bán không thể giao hàng"
+              style={{ width: '100%', boxSizing: 'border-box' }}
+            />
+          </div>
+        )}
+        confirmText="Hủy đơn"
+        cancelText="Quay lại"
+        isLoading={cancelling}
+        onConfirm={handleCancelOrder}
+        onCancel={() => setShowCancelDialog(false)}
+      />
+
+      {notice && <Alert type={notice.type}>{notice.text}</Alert>}
 
       {loading && (
         <div role="status" style={{ padding: 24, borderRadius: 12, background: 'var(--og-color-surface)', border: '1px solid var(--og-color-border)', color: 'var(--og-color-text-secondary)' }}>
@@ -166,6 +231,18 @@ export const KtvEscrowOrderDetailPage: React.FC = () => {
                 <span style={{ fontSize: '0.84rem', color: 'var(--og-color-text-secondary)' }}>
                   Trạng thái đơn: <strong>{detail.order.orderStatus}</strong>
                 </span>
+                {KTV_CANCELLABLE_STATUSES.has(detail.order.orderStatus) && (
+                  <button
+                    type="button"
+                    data-testid="ktv-cancel-order"
+                    className="og-button og-button--outline og-button--sm"
+                    style={{ color: 'var(--og-color-danger, #dc2626)' }}
+                    disabled={cancelling}
+                    onClick={() => setShowCancelDialog(true)}
+                  >
+                    Hủy đơn
+                  </button>
+                )}
                 {detail.order.checkoutGroupId && (
                   <span style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)' }}>
                     Nhóm thanh toán: <code>{detail.order.checkoutGroupId}</code> ({detail.order.groupOrderCount} đơn)

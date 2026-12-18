@@ -518,7 +518,8 @@ public class NotificationService implements PlatformNotificationFacade {
             String fallbackPath,
             String type
     ) {
-        if ("EKYC_SUBMITTED".equals(type) || "EKYC_REJECTED".equals(type)) {
+        if ("EKYC_SUBMITTED".equals(type) || "EKYC_REJECTED".equals(type)
+                || "EKYC_EXPIRING".equals(type) || "EKYC_EXPIRED".equals(type)) {
             return allowed(item, "ACCOUNT_SELF", "USER", item.userId(), "/seller-verification", fallbackPath);
         }
         if ("EKYC_APPROVED".equals(type)) {
@@ -574,7 +575,8 @@ public class NotificationService implements PlatformNotificationFacade {
         if ("EKYC_PENDING_KTV".equals(type) && roles.contains("KTV")) {
             return allowed(item, "KTV_ACCOUNT", "USER", item.userId(), "/ktv/kyc", fallbackPath);
         }
-        if ("EKYC_SUBMITTED".equals(type) || "EKYC_REJECTED".equals(type)) {
+        if ("EKYC_SUBMITTED".equals(type) || "EKYC_REJECTED".equals(type)
+                || "EKYC_EXPIRING".equals(type) || "EKYC_EXPIRED".equals(type)) {
             return allowed(item, "ACCOUNT_SELF", "USER", item.userId(), "/seller-verification", fallbackPath);
         }
         if ("EKYC_APPROVED".equals(type)) {

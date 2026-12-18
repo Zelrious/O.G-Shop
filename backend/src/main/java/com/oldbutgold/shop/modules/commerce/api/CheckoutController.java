@@ -30,10 +30,11 @@ public class CheckoutController {
             @AuthenticationPrincipal Jwt jwt,
             @RequestParam long productId,
             @RequestParam(required = false) String voucherCode,
-            @RequestParam(required = false) Long offerId
+            @RequestParam(required = false) Long offerId,
+            @RequestParam(required = false) Integer quantity
     ) {
         long buyerId = extractUserId(jwt);
-        CheckoutDtos.CheckoutPreviewResponse response = checkoutService.getCheckoutPreview(buyerId, productId, voucherCode,offerId);
+        CheckoutDtos.CheckoutPreviewResponse response = checkoutService.getCheckoutPreview(buyerId, productId, voucherCode, offerId, quantity);
         return ResponseEntity.ok(response);
     }
 

@@ -62,10 +62,16 @@ export interface CheckoutPreview {
   buyerCoinBalance?: number;
   maxRedeemableCoins?: number;
   coinDiscount?: number;
+  /** Số món đang xem giá (tin bán nhiều món). */
+  quantity?: number;
+  /** Số món còn mua được. */
+  quantityAvailable?: number | null;
 }
 
 export interface BuyNowInput {
   productId: number;
+  /** Số món mua; giá thỏa thuận chỉ áp cho 1 món. */
+  quantity?: number;
   offerId?: number;
   addressId?: number;
   newAddress?: CreateAddressInput;

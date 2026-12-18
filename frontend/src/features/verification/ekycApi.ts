@@ -30,6 +30,10 @@ export interface EkycStatus {
   liveAssetId?: number;
   portraitAssetId?: number;
   hasVerifiedProfile?: boolean;
+  /** Hạn tham chiếu eKYC (tối đa 3 tháng sau khi duyệt). */
+  referenceExpiresAt?: string | null;
+  /** eKYC đã hết hạn: tin đăng tạm ngưng bán; làm lại không cần quét khuôn mặt nhanh nhưng phải đúng CCCD cũ. */
+  referenceExpired?: boolean;
 }
 
 export interface EkycOcrResult {

@@ -88,6 +88,14 @@ public class OrderManagementService {
         this.firstPurchaseRewardRepository = firstPurchaseRewardRepository;
     }
 
+    /** TASK-0153 UC82: hủy đơn đã thanh toán kèm hoàn tiền; tùy chọn để test dựng service bằng constructor vẫn chạy. */
+    private OrderCancellationService orderCancellationService;
+
+    @Autowired(required = false)
+    public void setOrderCancellationService(OrderCancellationService orderCancellationService) {
+        this.orderCancellationService = orderCancellationService;
+    }
+
     @Autowired
     public OrderManagementService(
             OrderRepository orderRepository,
@@ -248,6 +256,14 @@ public class OrderManagementService {
             return new OrderManagementDtos.OrderActionResponse(orderId, OrderEntity.STATUS_CANCELLED, "Đơn hàng đã được hủy trước đó.");
         }
 
+        if (orderCancellationService != null && (OrderEntity.STATUS_PAID_HELD.equals(order.getStatus())
+                || OrderEntity.STATUS_SELLER_CONFIRMED.equals(order.getStatus())
+                || OrderEntity.STATUS_SHIPPED.equals(order.getStatus()))) {
+            // UC82: đã thanh toán → hủy kèm hoàn tiền/xu (đơn đã khóa ở trên). Đã tiếp nhận thì chỉ khi ĐVVC chưa lấy
+            // hàng (TASK-0157); đang giao thì service trả 409 kèm hướng dẫn.
+            return orderCancellationService.cancelPaidOrder(orderId, OrderCancellationService.Actor.BUYER, buyerId, reason);
+        }
+
         if (!OrderEntity.STATUS_PAYMENT_PENDING.equals(order.getStatus())) {
             throw new IllegalStateException("Chỉ có thể hủy đơn hàng ở trạng thái chờ thanh toán (PAYMENT_PENDING). Trạng thái hiện tại: " + order.getStatus());
         }
@@ -297,6 +313,13 @@ public class OrderManagementService {
             throw new IllegalStateException("Chỉ có thể xác nhận đơn hàng khi tiền đã được Ký quỹ giữ an toàn (PAID_HELD). Trạng thái hiện tại: " + order.getStatus());
         }
 
+        if (order.isSellerAcceptOverdue(now)) {
+            // BR-UC30-04: quá hạn tiếp nhận thì đơn sẽ bị hệ thống hủy và hoàn tiền (UC82 1b). Trước đây đơn UC83
+            // rơi vào trigger inventory_reservations và trả 500.
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Đã quá hạn tiếp nhận đơn (2 ngày từ khi thanh toán). Đơn sẽ được hệ thống hủy và hoàn tiền cho Người mua.");
+        }
+
         order.confirmBySeller(now);
         if (orderNotifications != null) orderNotifications.statusChanged(order.getId(), order.getStatus()); // K3 UC39
         if ("UC83".equals(order.getWorkflowModel()) && jdbcTemplate != null) {
@@ -321,6 +344,36 @@ public class OrderManagementService {
                 OrderEntity.STATUS_SELLER_CONFIRMED,
                 "Đã xác nhận đơn hàng thành công! Sản phẩm đã chuyển sang trạng thái ĐÃ BÁN."
         );
+    }
+
+    /**
+     * UC30 4a / UC82: Người bán từ chối nhận đơn đã thanh toán, hoặc hủy đơn đã tiếp nhận khi ĐVVC chưa lấy hàng
+     * (TASK-0157) → hủy và hoàn tiền/xu cho Người mua.
+     */
+    @Transactional
+    public OrderManagementDtos.OrderActionResponse rejectSellerOrder(Long sellerId, Long orderId, String reason) {
+        if (orderCancellationService == null) {
+            throw new IllegalStateException("Chức năng từ chối nhận đơn chưa sẵn sàng.");
+        }
+        return orderCancellationService.cancelPaidOrder(orderId, OrderCancellationService.Actor.SELLER, sellerId, reason);
+    }
+
+    /** BR-UC82-04 (TASK-0157): Người bán kiểm tra hàng hoàn về của đơn đã hủy rồi mở bán lại. */
+    @Transactional
+    public OrderManagementDtos.OrderActionResponse reopenReturnedStock(Long sellerId, Long orderId) {
+        if (orderCancellationService == null) {
+            throw new IllegalStateException("Chức năng mở bán lại hàng hoàn về chưa sẵn sàng.");
+        }
+        return orderCancellationService.reopenReturnedStock(sellerId, orderId);
+    }
+
+    /** UC82 BR-UC82-02 (TASK-0157): KTV hủy đơn đã thanh toán, bắt buộc lý do. */
+    @Transactional
+    public OrderManagementDtos.OrderActionResponse cancelOrderByKtv(Long ktvId, Long orderId, String reason) {
+        if (orderCancellationService == null) {
+            throw new IllegalStateException("Chức năng KTV hủy đơn chưa sẵn sàng.");
+        }
+        return orderCancellationService.cancelPaidOrder(orderId, OrderCancellationService.Actor.KTV, ktvId, reason);
     }
 
     /**
@@ -1392,7 +1445,10 @@ public class OrderManagementService {
                 order.getTotalPointsDiscountAmount(),
                 order.getReceivedAt(),
                 queryInspectionVideoOption(order.getId(), order.getReceivedAt()),
-                order.getReturnAllowed()
+                order.getReturnAllowed(),
+                order.getSellerAcceptDueAt(),
+                OrderEntity.STATUS_CANCELLED.equals(order.getStatus()) && orderCancellationService != null
+                        ? orderCancellationService.isStockAwaitingInspection(order.getId()) : null
         );
     }
 

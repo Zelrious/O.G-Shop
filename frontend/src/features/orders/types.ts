@@ -63,6 +63,10 @@ export interface OrderDetail {
   receivedAt?: string | null;
   inspectionVideoOption?: 'VIDEO_RECORDED' | 'SKIPPED_AFTER_WARNING' | null;
   returnAllowed?: boolean | null;
+  /** BR-UC30-04: hạn Người bán tiếp nhận; quá hạn thì hệ thống hủy và hoàn tiền (UC82). */
+  sellerAcceptDueAt?: string | null;
+  /** BR-UC82-04: đơn đã hủy có hàng hoàn về đang chờ Người bán kiểm tra để mở bán lại. */
+  stockAwaitingInspection?: boolean | null;
 }
 
 export interface OrderActionResponse {

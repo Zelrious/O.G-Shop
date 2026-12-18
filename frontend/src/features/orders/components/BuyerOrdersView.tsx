@@ -472,6 +472,7 @@ export const BuyerOrdersView: React.FC = () => {
             </h3>
             <p style={{ color: 'var(--og-color-text-secondary)', fontSize: '0.88rem', margin: '0 0 16px' }}>
               Bạn có chắc chắn muốn hủy đơn hàng này không? Sản phẩm sẽ được mở lại cho người mua khác.
+              Nếu đơn đã thanh toán, tiền được hoàn và xu đã dùng được trả về ví.
             </p>
 
             <div style={{

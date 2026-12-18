@@ -58,8 +58,27 @@ public class EkycWorkflowService {
         this.clock = clock;
     }
 
+    private com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerEkycValidityRepository ekycValidity;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    void setEkycValidity(com.oldbutgold.shop.modules.identity.infrastructure.persistence.SellerEkycValidityRepository ekycValidity) {
+        this.ekycValidity = ekycValidity;
+    }
+
+    /** TASK-0158: đã từng được duyệt eKYC nhưng mọi tham chiếu đều đã hết hạn (không còn quét khuôn mặt nhanh được). */
+    private boolean verifiedButExpired(long userId) {
+        return ekycValidity != null && repository.hasVerifiedProfile(userId) && !ekycValidity.hasValidEkyc(userId);
+    }
+
     @Transactional(readOnly = true)
     public EkycStatusResponse getStatus(long userId) {
+        EkycStatusResponse status = buildStatus(userId);
+        if (ekycValidity == null || !status.hasVerifiedProfile()) return status;
+        var expiresAt = ekycValidity.latestReferenceExpiry(userId).orElse(null);
+        return status.withReferenceExpiry(expiresAt, !ekycValidity.hasValidEkyc(userId));
+    }
+
+    private EkycStatusResponse buildStatus(long userId) {
         UserEntity user = userRepository.findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         boolean isSeller = user.getRoles().stream().anyMatch(r -> "SELLER".equals(r.getRoleName()));
@@ -140,7 +159,9 @@ public class EkycWorkflowService {
         var activeOpt = repository.findActiveProfile(userId);
         if (activeOpt.isEmpty()) {
             boolean hasVerified = repository.hasVerifiedProfile(userId);
-            if (hasVerified) {
+            // TASK-0158: eKYC đã hết hạn thì không còn ảnh mẫu để quét khuôn mặt nhanh; cho làm lại đầy đủ, khi nộp
+            // bắt buộc đúng số CCCD đã đăng ký (kiểm ở submitVerification) và vẫn qua KTV duyệt.
+            if (hasVerified && !verifiedButExpired(userId)) {
                 if (quickAuthResultId == null) {
                     return new EkycStartResponse(null, null, "QUICK_AUTH_REQUIRED");
                 }
@@ -337,7 +358,15 @@ public class EkycWorkflowService {
         // UC08: If user already has a VERIFIED profile and is re-verifying (changing CCCD), require quickAuthResultId
         boolean hasVerifiedKyc = repository.hasVerifiedProfile(userId);
         boolean isReverification = hasVerifiedKyc && profile.revisionNo() > 1;
-        if (isReverification) {
+        String normalizedCccdForRenewal = confirmed.cccdNumber().replaceAll("\\s+", "").trim();
+        if (isReverification && verifiedButExpired(userId)) {
+            // TASK-0158: gia hạn eKYC đã hết hạn chỉ được dùng đúng CCCD đã đăng ký trước đó.
+            String previousDigest = ekycValidity.latestVerifiedDocumentDigest(userId).orElse(null);
+            if (previousDigest == null || !previousDigest.equals(computeCccdDigest(normalizedCccdForRenewal))) {
+                throw new IllegalArgumentException("eKYC đã hết hạn chỉ được làm lại với đúng số CCCD đã đăng ký cho tài khoản này. "
+                        + "Nếu bạn đã đổi sang CCCD khác, vui lòng liên hệ bộ phận hỗ trợ.");
+            }
+        } else if (isReverification) {
             if (request.quickAuthResultId() == null) {
                 throw new IllegalArgumentException("Làm lại hồ sơ eKYC (đổi CCCD) yêu cầu xác thực nhanh khuôn mặt (UC08).");
             }

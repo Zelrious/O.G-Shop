@@ -198,7 +198,7 @@ public class BuyerRecommendationService {
             }
         }
 
-        Set<Long> blockedSellerIds = resolveBlockedSellers(buyerId);
+        Set<Long> blockedSellerIds = withSuspendedSellers(resolveBlockedSellers(buyerId));
         List<KeywordSignal> keywords = List.copyOf(keywordSignals.values());
         Map<Long, Double> semanticSimilarities = resolvePersonalizedSemanticSimilarities(
                 buyerId, blockedSellerIds, excludedProductIds, historyItems, now);
@@ -252,7 +252,7 @@ public class BuyerRecommendationService {
         }
 
         long viewer = viewerId != null ? viewerId : -1L;
-        Set<Long> blockedSellerIds = viewerId != null ? resolveBlockedSellers(viewerId) : Set.of();
+        Set<Long> blockedSellerIds = withSuspendedSellers(viewerId != null ? resolveBlockedSellers(viewerId) : Set.of());
         if (viewerId != null && blockedSellerIds.contains(source.getSellerId())) {
             return new CatalogDtos.RecommendationResponse(List.of(), 0, CatalogDtos.RecommendationResponse.SIMILAR);
         }
@@ -538,6 +538,15 @@ public class BuyerRecommendationService {
                 },
                 buyerId, sinceTs, buyerId, sinceTs, MAX_SIGNALS
         );
+    }
+
+    /** TASK-0158: thêm Người bán chưa có/hết hạn eKYC vào tập loại khỏi gợi ý (tin của họ tạm ngưng bán). */
+    private Set<Long> withSuspendedSellers(Set<Long> blocked) {
+        Set<Long> suspended = identityCatalogFacade.findSuspendedSellerIds();
+        if (suspended == null || suspended.isEmpty()) return blocked;
+        Set<Long> merged = new java.util.HashSet<>(blocked);
+        merged.addAll(suspended);
+        return merged;
     }
 
     private Set<Long> resolveBlockedSellers(long buyerId) {

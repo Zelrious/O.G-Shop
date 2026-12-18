@@ -15,6 +15,25 @@ public interface CatalogCommerceFacade {
 
     void markProductSold(long productId, long orderId, Instant now);
 
+    /**
+     * UC82 (TASK-0157): đơn đã được Người bán tiếp nhận bị hủy khi hàng chưa rời Người bán → trả số lượng đã bán
+     * về số lượng có thể bán. Commerce chịu trách nhiệm chỉ gọi một lần cho mỗi đơn.
+     */
+    void restockCancelledSale(long productId, long orderId, int quantity, Instant now);
+
+    /**
+     * UC82 / BR-UC82-04: hàng đã gửi rồi hoàn về → chuyển từ "đã bán" sang "không bán" chờ Người bán kiểm tra.
+     */
+    void holdReturnedStockForInspection(long productId, long orderId, int quantity, Instant now);
+
+    /** Người bán đã kiểm tra hàng hoàn về → mở bán lại phần đang giữ "không bán". */
+    void reopenInspectedStock(long productId, long orderId, int quantity, Instant now);
+
+    /**
+     * TASK-0156: số món còn mua được của tin: tin nhiều món theo bộ đếm khi đang mở bán, tin cũ 1 khi đang mở bán.
+     */
+    int sellableQuantity(long productId);
+
     record CommerceProductSummary(
             long productId,
             long sellerId,

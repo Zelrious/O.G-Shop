@@ -159,6 +159,13 @@ public class CatalogService {
             } catch (Exception ignored) {
             }
         }
+        // TASK-0158: tin của Người bán chưa có/hết hạn eKYC tạm ẩn khỏi chợ, tự hiện lại khi eKYC được duyệt lại.
+        Set<Long> suspendedSellerIds = identityCatalogFacade.findSuspendedSellerIds();
+        if (suspendedSellerIds != null && !suspendedSellerIds.isEmpty()) {
+            Set<Long> merged = new java.util.HashSet<>(hiddenSellerIds);
+            merged.addAll(suspendedSellerIds);
+            hiddenSellerIds = merged;
+        }
         Set<Long> finalHiddenSellerIds = hiddenSellerIds;
 
         Specification<ProductEntity> spec = (root, q, cb) -> {
@@ -306,6 +313,7 @@ public class CatalogService {
             }
         }
 
-        return CatalogDtos.ProductDetailResponse.from(product, categories, seller, mediaList, agreedPrice, acceptedOfferId);
+        return CatalogDtos.ProductDetailResponse.from(product, categories, seller, mediaList, agreedPrice, acceptedOfferId)
+                .withSellerSuspended(identityCatalogFacade.isSellerEkycSuspended(product.getSellerId()));
     }
 }

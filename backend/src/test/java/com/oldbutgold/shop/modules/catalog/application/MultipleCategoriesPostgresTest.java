@@ -1,5 +1,6 @@
 package com.oldbutgold.shop.modules.catalog.application;
 
+import com.oldbutgold.shop.shared.testsupport.SellerIdentityTestFixture;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.oldbutgold.shop.modules.catalog.api.CatalogDtos;
 import com.oldbutgold.shop.shared.PostgresTestSafetyGuard;
@@ -84,6 +85,8 @@ class MultipleCategoriesPostgresTest {
         reviewerId = jdbc.queryForObject("INSERT INTO users(email,password_hash,full_name) VALUES (?,?,?) RETURNING user_id",
                 Long.class, "category-rev-" + UUID.randomUUID() + "@example.test", "unused", "Category test reviewer");
         jdbc.update("INSERT INTO user_roles(user_id,role_id) SELECT ?,role_id FROM roles WHERE role_name='KTV'", reviewerId);
+        // TASK-0156: tin mới bán theo nhiều món, cần Người bán đã qua eKYC + địa chỉ lấy hàng + tài khoản ngân hàng.
+        SellerIdentityTestFixture.readyLegacySeller(jdbc, sellerId, reviewerId);
 
         electronics = category("electronics"); books = category("books-stationery"); other = category("other");
     }

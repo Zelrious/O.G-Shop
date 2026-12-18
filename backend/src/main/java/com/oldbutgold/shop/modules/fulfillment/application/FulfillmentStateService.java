@@ -269,6 +269,7 @@ public class FulfillmentStateService {
 
         if (shipment.isTerminal()) {
             log.warn("Bỏ qua sự kiện returned vì shipment đã ở trạng thái kết thúc ({})", shipment.getStatus());
+            cancelOrderAfterFailedOutbound(orderId, shipment, rawStatus); // gọi lại an toàn, chữa đơn kẹt cũ
             return;
         }
 
@@ -280,6 +281,23 @@ public class FulfillmentStateService {
         shipmentRepository.save(shipment);
 
         log.info("Đã đồng bộ trả hàng (RETURNED) cho orderId={} và trackingNumber={}", orderId, trackingNumber);
+        cancelOrderAfterFailedOutbound(orderId, shipment, rawStatus);
+    }
+
+    /**
+     * UC82 1b (TASK-0157): vận đơn chiều đi kết thúc RETURNED/FAILED → hủy đơn và hoàn tiền trong cùng transaction
+     * (đơn đã khóa trước vận đơn). Idempotent: đơn đã hủy thì commerce bỏ qua. Vận đơn chiều trả/thu hồi không
+     * đi qua đây.
+     */
+    private void cancelOrderAfterFailedOutbound(long orderId, ShipmentEntity shipment, String rawStatus) {
+        if (shipment.getLeg() != null && !ShipmentEntity.LEG_OUTBOUND.equals(shipment.getLeg())) return;
+        if (!ShipmentEntity.STATUS_RETURNED.equals(shipment.getStatus())
+                && !ShipmentEntity.STATUS_FAILED.equals(shipment.getStatus())) return;
+        boolean pickedUp = shipment.getShippedAt() != null;
+        if (commerceFacade.cancelAfterCarrierFailure(orderId, pickedUp, rawStatus)) {
+            log.info("UC82: đã hủy và hoàn tiền đơn #{} sau khi vận đơn {} kết thúc {} (đã lấy hàng: {})",
+                    orderId, shipment.getTrackingNumber(), shipment.getStatus(), pickedUp);
+        }
     }
 
     /**
@@ -308,6 +326,7 @@ public class FulfillmentStateService {
 
         if (shipment.isTerminal()) {
             log.warn("Bỏ qua sự kiện cancel/failed vì shipment đã ở trạng thái kết thúc ({})", shipment.getStatus());
+            cancelOrderAfterFailedOutbound(orderId, shipment, rawStatus);
             return;
         }
 
@@ -315,6 +334,7 @@ public class FulfillmentStateService {
         shipmentRepository.save(shipment);
 
         log.info("Đã đồng bộ hủy/thất bại (FAILED) cho orderId={} và trackingNumber={}", orderId, trackingNumber);
+        cancelOrderAfterFailedOutbound(orderId, shipment, rawStatus);
     }
 
     /**
@@ -431,6 +451,7 @@ public class FulfillmentStateService {
                 shipment.setNextReconciliationAt(null);
                 shipmentRepository.save(shipment);
                 resultMessage = "Đã xác nhận hoàn trả hàng (RETURNED) cho đơn hàng #" + orderId;
+                cancelOrderAfterFailedOutbound(orderId, shipment, "admin_marked_returned");
                 log.info("Admin [{}] đã xác nhận hoàn hàng (MARK_RETURNED) cho orderId={}, trackingNumber={}", user, orderId, shipment.getTrackingNumber());
             }
 
@@ -448,6 +469,7 @@ public class FulfillmentStateService {
                 shipment.setNextReconciliationAt(null);
                 shipmentRepository.save(shipment);
                 resultMessage = "Đã đánh dấu thất bại/hủy (FAILED) cho đơn hàng #" + orderId;
+                cancelOrderAfterFailedOutbound(orderId, shipment, "admin_marked_failed");
                 log.info("Admin [{}] đã đánh dấu thất bại (MARK_FAILED) cho orderId={}, trackingNumber={}", user, orderId, shipment.getTrackingNumber());
             }
 

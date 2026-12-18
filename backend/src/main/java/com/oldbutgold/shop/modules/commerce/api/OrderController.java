@@ -125,6 +125,28 @@ public class OrderController {
         return ResponseEntity.ok(orderManagementService.confirmSellerOrder(sellerId, orderId));
     }
 
+    /** UC30 4a / UC82: Người bán từ chối nhận đơn đã thanh toán (bắt buộc lý do) → hủy và hoàn cho Người mua. */
+    @PostMapping("/seller/orders/{orderId}/reject")
+    public ResponseEntity<OrderManagementDtos.OrderActionResponse> rejectSellerOrder(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long orderId,
+            @RequestBody(required = false) OrderManagementDtos.CancelOrderRequest request
+    ) {
+        long sellerId = extractUserId(jwt);
+        String reason = request != null ? request.reason() : null;
+        return ResponseEntity.ok(orderManagementService.rejectSellerOrder(sellerId, orderId, reason));
+    }
+
+    /** BR-UC82-04 (TASK-0157): Người bán kiểm tra hàng hoàn về của đơn đã hủy rồi mở bán lại. */
+    @PostMapping("/seller/orders/{orderId}/reopen-stock")
+    public ResponseEntity<OrderManagementDtos.OrderActionResponse> reopenReturnedStock(
+            @AuthenticationPrincipal Jwt jwt,
+            @PathVariable Long orderId
+    ) {
+        long sellerId = extractUserId(jwt);
+        return ResponseEntity.ok(orderManagementService.reopenReturnedStock(sellerId, orderId));
+    }
+
     @PostMapping("/seller/orders/{orderId}/ship")
     public ResponseEntity<OrderManagementDtos.OrderShipmentActionResponse> shipSellerOrder(
             @AuthenticationPrincipal Jwt jwt,

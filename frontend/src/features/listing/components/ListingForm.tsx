@@ -2,6 +2,7 @@ import { Icon } from '../../../shared/components/Icon/Icon';
 import React, { useState, useRef, useEffect } from 'react';
 import { Category, CONDITION_LABELS, ProductMedia } from '../../marketplace/types';
 import { CreateOrUpdateProductPayload, SellerProductDetail } from '../types';
+import { formatVnd } from '../../../shared/utils/currency';
 
 interface ListingFormProps {
   categories: Category[];
@@ -39,6 +40,12 @@ export const ListingForm: React.FC<ListingFormProps> = ({
   );
   const [condition, setCondition] = useState(initialData?.condition || 'GOOD');
   const [listedPrice, setListedPrice] = useState<string>(initialData?.listedPrice ? String(initialData.listedPrice) : '');
+  const [quantity, setQuantity] = useState<string>(String(initialData?.quantityTotal ?? 1));
+  // Tin cũ chỉ bán 1 món; tin mới (hoặc chưa lưu) bán được nhiều món.
+  const quantityEditable = !initialData || initialData.multiQuantity === true;
+  const quantityFloor = initialData
+    ? Math.max(1, (initialData.quantityTotal ?? 1) - (initialData.quantityAvailable ?? initialData.quantityTotal ?? 1))
+    : 1;
   const [description, setDescription] = useState(initialData?.description || '');
   const [usageDuration, setUsageDuration] = useState(initialData?.usageDuration || '');
   const [defects, setDefects] = useState(initialData?.defects || '');
@@ -94,6 +101,15 @@ export const ListingForm: React.FC<ListingFormProps> = ({
       errors.listedPrice = 'Giá niêm yết phải lớn hơn 0.';
     }
 
+    const quantityNum = Number(quantity);
+    if (quantityEditable) {
+      if (!Number.isInteger(quantityNum) || quantityNum < 1 || quantityNum > 999) {
+        errors.quantity = 'Số lượng phải là số nguyên từ 1 đến 999.';
+      } else if (quantityNum < quantityFloor) {
+        errors.quantity = `Đã bán hoặc đang giữ ${quantityFloor} món, không thể giảm xuống dưới số này.`;
+      }
+    }
+
     if (!description.trim()) {
       errors.description = 'Vui lòng nhập mô tả chi tiết sản phẩm.';
     } else if (description.trim().length > 5000) {
@@ -131,6 +147,7 @@ export const ListingForm: React.FC<ListingFormProps> = ({
       categoryIds,
       condition,
       listedPrice: Number(listedPrice),
+      ...(quantityEditable ? { quantity: Number(quantity) } : {}),
       description: description.trim(),
       usageDuration: usageDuration.trim() || undefined,
       defects: defects.trim() || undefined,
@@ -391,8 +408,41 @@ export const ListingForm: React.FC<ListingFormProps> = ({
               required
             />
             {fieldErrors.listedPrice && <span className="og-form-error">{fieldErrors.listedPrice}</span>}
-            <span className="og-form-hint">Giá người mua sẽ thấy trên thị trường (VND).</span>
+            <span className="og-form-hint">Giá mỗi món người mua sẽ thấy trên thị trường (VND).</span>
           </div>
+        </div>
+
+        <div className="og-form-group" style={{ marginTop: '16px' }}>
+          <label htmlFor="listing-quantity" className="og-form-label">
+            <span>Số lượng</span>
+            <span className="og-form-required">*</span>
+          </label>
+          <input
+            id="listing-quantity"
+            type="number"
+            min={quantityFloor}
+            max={999}
+            step={1}
+            className={`og-input ${fieldErrors.quantity ? 'og-input--error' : ''}`}
+            value={quantity}
+            onChange={(e) => setQuantity(e.target.value)}
+            disabled={isSubmitting || !quantityEditable}
+            aria-describedby="listing-quantity-hint"
+            required
+          />
+          {fieldErrors.quantity && <span className="og-form-error" role="alert">{fieldErrors.quantity}</span>}
+          <span id="listing-quantity-hint" className="og-form-hint">
+            {quantityEditable
+              ? (() => {
+                  const price = Number(listedPrice);
+                  const qty = Number(quantity);
+                  const total = price > 0 && Number.isInteger(qty) && qty > 0 ? price * qty : null;
+                  return total !== null && qty > 1
+                    ? `Bán ${qty} món giống nhau, giá mỗi món như trên. Phí đăng tin tính trên tổng giá trị ${formatVnd(total)}. Đổi số lượng sau khi đăng sẽ cần duyệt lại tin.`
+                    : 'Bán nhiều món giống nhau trong một tin. Phí đăng tin tính trên tổng giá trị (giá × số lượng).';
+                })()
+              : 'Tin đăng này chỉ bán 1 món. Hãy đăng tin mới để bán nhiều món.'}
+          </span>
         </div>
 
         {/* Khu vực giao dịch */}

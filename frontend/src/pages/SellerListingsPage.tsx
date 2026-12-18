@@ -10,6 +10,8 @@ import {
 import { ListingFeeDialog } from '../features/listing/components/ListingFeeDialog';
 import { Alert, ConfirmDialog, Select } from '../shared/components';
 import { Icon } from '../shared/components/Icon/Icon';
+import { ekycApi, type EkycStatus } from '../features/verification/ekycApi';
+import { EkycExpiryNotice } from '../features/verification/components/EkycExpiryNotice';
 
 type FilterTabKey = 'ALL' | 'ACTIVE' | 'PENDING' | 'APPROVED_AWAITING_FEE' | 'DRAFT' | 'SOLD' | 'REJECTED';
 type SortOption = 'newest' | 'oldest' | 'priceAsc' | 'priceDesc';
@@ -41,6 +43,24 @@ export const SellerListingsPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<FilterTabKey>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
+  // Hạn eKYC: hết hạn thì tin tạm ngưng bán; sắp hết hạn thì nhắc làm lại.
+  const [ekycStatus, setEkycStatus] = useState<EkycStatus | null>(null);
+
+  useEffect(() => {
+    if (!isSeller) return;
+    let ignore = false;
+    ekycApi
+      .getStatus()
+      .then((data) => {
+        if (!ignore) setEkycStatus(data);
+      })
+      .catch(() => {
+        // Không chặn trang tin đăng nếu không tải được trạng thái eKYC.
+      });
+    return () => {
+      ignore = true;
+    };
+  }, [isSeller]);
 
   useEffect(() => {
     if (!isSeller) {
@@ -211,6 +231,8 @@ export const SellerListingsPage: React.FC = () => {
           <span>Đăng tin mới</span>
         </button>
       </div>
+
+      <EkycExpiryNotice status={ekycStatus} onRenew={() => navigate('/seller-verification')} />
 
       {successMessage && (
         <div style={{ marginBottom: '12px' }}>

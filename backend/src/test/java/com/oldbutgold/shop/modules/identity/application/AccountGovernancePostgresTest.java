@@ -54,7 +54,9 @@ class AccountGovernancePostgresTest {
         for(String role:roles) jdbc.update("INSERT INTO og_compat.user_roles(user_id,role_id) SELECT ?,role_id FROM og_compat.roles WHERE role_name=?",id,role);
         return id;
     }
-    @BeforeEach void setup() { reset(outbox);ktv=user("KTV");buyer=user("BUYER");seller=user("BUYER","SELLER");admin=user("ADMIN","BUYER"); }
+    @BeforeEach void setup() { reset(outbox);ktv=user("KTV");buyer=user("BUYER");seller=user("BUYER","SELLER");admin=user("ADMIN","BUYER");
+        // TASK-0158: Người bán chỉ bán được khi eKYC còn hạn.
+        com.oldbutgold.shop.shared.testsupport.SellerIdentityTestFixture.verifiedEkyc(jdbc,seller,ktv); }
     @AfterEach void finish() { reset(outbox); }
     Command command(Action action,long version,String key,Scope scope) { return new Command(action,version,key,"Quyết định kiểm thử có căn cứ",scope,null,null,null,null,null,scope==null?null:2,null); }
     long version(long user) { return id("SELECT governance_version FROM public.users WHERE user_id=?",user); }

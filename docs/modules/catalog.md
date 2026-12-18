@@ -1,5 +1,9 @@
 # Catalog Module
 
+## TASK-0158 — Người bán hết hạn eKYC tạm ngưng bán (2026-12-15)
+
+- Mọi tin (cả tin cũ 1 món) chỉ bán khi Người bán có eKYC còn hạn (`IdentityCatalogFacade.isSellerEkycSuspended` / `findSuspendedSellerIds`). Hết hạn: `searchProductsMulti`, gợi ý (`BuyerRecommendationService`) và trang công khai Người bán bỏ tin của họ; `getProductDetail` trả `sellerSuspended = true`; gửi duyệt, mở bán lại, đóng phí tin và KTV duyệt tin → 409. Không đổi trạng thái tin, nên KTV duyệt eKYC mới là tin hiện lại. [Task](../progress/active/TASK-0158-seller-ekyc-expiry.md)
+
 ## Tin hết hàng vẫn công khai — TASK-0155 / 2026-12-15
 
 - `ProductEntity.isPubliclyVisible()` = chưa xóa + có `public_revision_id` + trạng thái `ACTIVE`/`RESERVED`/`SOLD`. Tìm kiếm (`searchProducts`) và chi tiết (`getProductDetail`) dùng định nghĩa này (BR-UC12-01, BR-UC13-01).
@@ -197,6 +201,13 @@ Reservation, giá offer được chấp nhận, thanh toán, upload Cloudinary v
 - [x] Triển khai `IdentityCatalogFacade` liên module để kiểm tra seller capability và batch lookup tóm tắt người bán.
 - [x] Triển khai Frontend Marketplace (`/marketplace`, `/products/:productId`) và Seller Listings (`/seller/listings`, `/seller/listings/new`, `/seller/listings/:productId/edit`).
 - [x] Kiểm thử toàn diện Backend (39/39 tests pass), Frontend (24/24 tests pass) và Database tests V1->V5 pass.
+
+## TASK-0156 — Số lượng khi đăng tin (2026-12-15)
+
+- Tin mới `workflow_model = 'UC83'` (bộ đếm `quantity_total/held/sold/unavailable`), tin cũ `LEGACY_V14` giữ 1 món. `ProductEntity` dùng `@DynamicUpdate`: lưu tin chỉ ghi cột đổi, không ghi đè bộ đếm do trigger giữ hàng cập nhật.
+- V78: chốt mở bán nhận phiên bản `MANUAL_V27`. Phiên bản tin chụp `return_allowed`, `delivery_options` cho tin nhiều món.
+- `CatalogCommerceFacade.sellableQuantity` cho commerce biết số món còn mua được.
+- Gửi/duyệt tin nhiều món gọi `IdentityCatalogFacade.ensureSellerProfileApproved` (xem [identity](identity.md)). [Task](../progress/active/TASK-0156-uc15-listing-quantity.md)
 
 ## Remaining tasks
 

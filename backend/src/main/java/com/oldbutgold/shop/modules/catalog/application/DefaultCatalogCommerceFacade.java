@@ -17,6 +17,7 @@ import java.util.Optional;
 @Component
 @Transactional
 public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
+    private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(DefaultCatalogCommerceFacade.class);
     private final ProductRepository productRepository;
     private final ProductMediaRepository productMediaRepository;
     private CartAvailabilityNotificationFacade cartAvailabilityNotifications;
@@ -84,6 +85,15 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    public int sellableQuantity(long productId) {
+        return productRepository.findById(productId)
+                .filter(ProductEntity::isPubliclyListed)
+                .map(p -> p.isMultiQuantity() ? Math.max(0, p.getQuantityAvailable() != null ? p.getQuantityAvailable() : 0) : 1)
+                .orElse(0);
+    }
+
+    @Override
     public void reserveProduct(long productId, long orderId, Instant reservedUntil, Instant now) {
         ProductEntity product = productRepository.findById(productId)
                 .filter(p -> p.getDeletedAt() == null)
@@ -147,6 +157,57 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
             productRepository.saveAndFlush(product);
             notifyCartAvailability(productId, "FACADE_SOLD", orderId);
         }
+    }
+
+    @Override
+    public void restockCancelledSale(long productId, long orderId, int quantity, Instant now) {
+        ProductEntity product = productRepository.findByIdForUpdate(productId).orElse(null);
+        if (product == null) {
+            log.warn("UC82: bỏ qua trả kho sản phẩm #{} của đơn #{} vì tin đã bị xóa", productId, orderId);
+            return;
+        }
+        if ("UC83".equals(product.getWorkflowModel())) {
+            int moved = Math.min(Math.max(quantity, 0), product.getQuantitySold());
+            product.setQuantitySold(product.getQuantitySold() - moved);
+        }
+        product.reopenAfterCancelledSale(now);
+        product.touch(now);
+        productRepository.saveAndFlush(product);
+        notifyCartAvailability(productId, "FACADE_RESTOCK", orderId);
+    }
+
+    @Override
+    public void holdReturnedStockForInspection(long productId, long orderId, int quantity, Instant now) {
+        ProductEntity product = productRepository.findByIdForUpdate(productId).orElse(null);
+        if (product == null) {
+            log.warn("UC82: bỏ qua giữ hàng hoàn về của sản phẩm #{} (đơn #{}) vì tin đã bị xóa", productId, orderId);
+            return;
+        }
+        if (!"UC83".equals(product.getWorkflowModel())) {
+            return; // LEGACY: tin giữ SOLD tới khi Người bán mở bán lại
+        }
+        int moved = Math.min(Math.max(quantity, 0), product.getQuantitySold());
+        product.setQuantitySold(product.getQuantitySold() - moved);
+        product.setQuantityUnavailable(product.getQuantityUnavailable() + moved);
+        product.reopenAfterCancelledSale(now); // còn 0 món có thể bán thì vẫn hiện "Hết hàng"
+        product.touch(now);
+        productRepository.saveAndFlush(product);
+    }
+
+    @Override
+    public void reopenInspectedStock(long productId, long orderId, int quantity, Instant now) {
+        ProductEntity product = productRepository.findByIdForUpdate(productId).orElse(null);
+        if (product == null) {
+            throw new ProductStateConflictException("Tin đăng đã bị xóa nên không mở bán lại được.");
+        }
+        if ("UC83".equals(product.getWorkflowModel())) {
+            int moved = Math.min(Math.max(quantity, 0), product.getQuantityUnavailable());
+            product.setQuantityUnavailable(product.getQuantityUnavailable() - moved);
+        }
+        product.reopenAfterCancelledSale(now);
+        product.touch(now);
+        productRepository.saveAndFlush(product);
+        notifyCartAvailability(productId, "FACADE_REOPEN", orderId);
     }
 
     private void notifyCartAvailability(long productId, String triggerSource, long orderId) {

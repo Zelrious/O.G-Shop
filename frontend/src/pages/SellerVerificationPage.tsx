@@ -7,6 +7,7 @@ import { returnCaseApi } from '../features/disputes/returnCaseApi';
 import { Card, Button, Alert, Badge, Input } from '../shared/components';
 import { sellerSettingsApi, SellerSettings } from '../features/seller/sellerSettingsApi';
 import { profileApi, UserAddress, UserProfile } from '../features/profile';
+import { EkycExpiryNotice } from '../features/verification/components/EkycExpiryNotice';
 
 export const SellerVerificationPage: React.FC = () => {
   const { user, reloadCurrentUser } = useAuth();
@@ -319,7 +320,8 @@ export const SellerVerificationPage: React.FC = () => {
   }, []);
 
   const handleStartReverification = async () => {
-    if (status?.state === 'VERIFIED' || user?.verifiedSeller) {
+    // eKYC đã hết hạn thì không còn ảnh mẫu để quét khuôn mặt nhanh: làm lại thẳng (đúng CCCD cũ, KTV duyệt).
+    if (!status?.referenceExpired && (status?.state === 'VERIFIED' || user?.verifiedSeller)) {
       setShowReverifyQuickAuth(true);
       return;
     }
@@ -490,7 +492,7 @@ export const SellerVerificationPage: React.FC = () => {
 
   // eKYC Handlers
   const handleStartEkyc = async () => {
-    if (status?.state === 'VERIFIED' || user?.verifiedSeller) {
+    if (!status?.referenceExpired && (status?.state === 'VERIFIED' || user?.verifiedSeller)) {
       setShowReverifyQuickAuth(true);
       return;
     }
@@ -661,7 +663,7 @@ export const SellerVerificationPage: React.FC = () => {
     }
 
     // Lấy quickAuthResultId nếu đang làm lại eKYC (đã có hồ sơ VERIFIED)
-    const needsQuickAuth = status?.state === 'VERIFIED' || user?.verifiedSeller;
+    const needsQuickAuth = !status?.referenceExpired && (status?.state === 'VERIFIED' || user?.verifiedSeller);
     const quickAuthResultId = needsQuickAuth ? (reverifyQuickAuthResultId || undefined) : undefined;
 
     setIsLoading(true);
@@ -736,6 +738,8 @@ export const SellerVerificationPage: React.FC = () => {
                 </div>
               </div>
             </Alert>
+
+            <EkycExpiryNotice status={status} onRenew={handleStartReverification} isLoading={isLoading} />
 
             <div
               style={{

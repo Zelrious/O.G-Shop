@@ -144,6 +144,10 @@ public class CheckoutService {
     }
     @Transactional(readOnly=true)
     public CheckoutDtos.CheckoutPreviewResponse getCheckoutPreview(long buyerId,long productId,String voucherCode,Long offerId) {
+        return getCheckoutPreview(buyerId,productId,voucherCode,offerId,null);
+    }
+
+    public CheckoutDtos.CheckoutPreviewResponse getCheckoutPreview(long buyerId,long productId,String voucherCode,Long offerId,Integer requestedQuantity) {
         CatalogCommerceFacade.CommerceProductSummary product = catalogCommerceFacade.getActiveProduct(productId)
                 .orElseThrow(() -> new ProductNotFoundException("Sản phẩm không tồn tại hoặc không ở trạng thái mở bán."));
 
@@ -180,7 +184,10 @@ public class CheckoutService {
                 .orElse(!addressDtos.isEmpty() ? addressDtos.get(0) : null);
 
         Instant now = clock.instant();
-        BigDecimal subtotal = agreement==null?product.listedPrice():agreement.price();
+        // TASK-0156: tin nhiều món xem giá theo số món chọn; giá thỏa thuận chỉ áp cho 1 món.
+        int available = catalogCommerceFacade.sellableQuantity(productId);
+        int quantity = checkoutQuantity(requestedQuantity, agreement != null, available);
+        BigDecimal subtotal = (agreement==null?product.listedPrice():agreement.price()).multiply(BigDecimal.valueOf(quantity));
         List<CheckoutDtos.VoucherSummaryResponse> voucherDtos = wallet.usable(buyerId,productId,subtotal).stream().map(g->toVoucherSummary(g.campaign())).toList();
         BigDecimal shippingFee = STANDARD_SHIPPING_FEE;
         if (shippingFacade != null && sellerAddress != null && sellerAddress.hasValidGhnCodes() && selectedAddress != null && selectedAddress.hasValidGhnCodes()) {
@@ -261,8 +268,29 @@ public class CheckoutService {
                 product.requiresBuyerEkyc(),
                 buyerCoinBalance,
                 maxRedeemableCoins,
-                BigDecimal.ZERO
+                BigDecimal.ZERO,
+                quantity,
+                available
         );
+    }
+
+    /**
+     * TASK-0156: số món của một lần mua ngay. Mặc định 1; giá thỏa thuận (UC19) chỉ áp cho đúng 1 món; không vượt số
+     * món còn mua được (tin cũ luôn 1).
+     */
+    static int checkoutQuantity(Integer requested, boolean negotiated, int available) {
+        int quantity = requested == null ? 1 : requested;
+        if (quantity < 1) throw new IllegalArgumentException("Số lượng mua phải từ 1.");
+        if (quantity == 1) return 1;
+        if (negotiated) {
+            throw new IllegalArgumentException("Giá thỏa thuận chỉ áp dụng cho 1 món. Muốn mua thêm, hãy đặt riêng theo giá niêm yết.");
+        }
+        if (quantity > available) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, available <= 0
+                    ? "Sản phẩm đã hết hàng."
+                    : "Chỉ còn " + available + " món có thể mua.");
+        }
+        return quantity;
     }
 
     public CheckoutDtos.OrderCreatedResponse buyNow(long buyerId, CheckoutDtos.BuyNowRequest request) {
@@ -394,7 +422,14 @@ public class CheckoutService {
                     .orElseThrow(() -> new IllegalStateException("Hệ thống chưa thiết lập chính sách phí hợp lệ."));
         }
 
-        BigDecimal subtotal = agreement==null?product.listedPrice():agreement.price();
+        // TASK-0156: dòng hàng mang giá mỗi món; tiền hàng = giá mỗi món × số món (giá thỏa thuận chỉ 1 món).
+        int quantity = checkoutQuantity(request.quantity(), agreement != null,
+                request.effectiveQuantity() == 1 ? 1 : catalogCommerceFacade.sellableQuantity(product.productId()));
+        if (quantity > 1 && !isUc83Product) {
+            throw new IllegalArgumentException("Tin đăng này chỉ bán 1 món.");
+        }
+        BigDecimal unitPrice = agreement==null?product.listedPrice():agreement.price();
+        BigDecimal subtotal = unitPrice.multiply(BigDecimal.valueOf(quantity));
         BigDecimal shippingFee = STANDARD_SHIPPING_FEE;
         if (shippingFacade != null && sellerAddress.hasValidGhnCodes() && address.hasValidGhnCodes()) {
             shippingFee = shippingFacade.calculateShippingFee(sellerAddress.ghnDistrictId(), sellerAddress.ghnWardCode(), address.ghnDistrictId(), address.ghnWardCode(), 500);
@@ -593,9 +628,9 @@ public class CheckoutService {
                         savedOrder.getId(),
                         product.productId(),
                         product.title(),
-                        (short) 1,
+                        (short) quantity,
                         product.listedPrice(),
-                        subtotal,
+                        unitPrice,
                         buyerFee,
                         sellerFee,
                         subtotal.add(buyerFee).subtract(voucherDiscount).subtract(coinDiscount),
