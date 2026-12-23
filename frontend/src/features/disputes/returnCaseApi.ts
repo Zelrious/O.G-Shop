@@ -58,15 +58,16 @@ export interface SettlementConfirmResult {
 
 export interface AdminEscalatedCaseSummary {
   caseId: number;
-  orderId: number;
-  caseType?: string;
-  state: string;
-  reasonCode?: string | null;
+  orderId: number | null;
+  orderCode?: string | null;
+  buyerId?: number | null;
+  sellerId?: number | null;
   assignedKtvId?: number | null;
-  roundNumber?: number;
+  caseState: string;
+  completeSubmissionAt?: string | null;
   escalatedAt?: string | null;
-  slaDeadline?: string | null;
-  createdAt?: string | null;
+  slaOverdueHours?: number | null;
+  escalationReason?: string | null;
 }
 
 export interface AdminEscalatedCasePage {

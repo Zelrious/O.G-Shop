@@ -9,7 +9,7 @@ describe('AdminAuditLogsPage (UC77 Real API)', () => {
     vi.restoreAllMocks();
   });
 
-  it('loads real audit logs and opens detail modal with sanitized values', async () => {
+  it('loads real audit logs and shows readable labels with sanitized values in the detail panel', async () => {
     vi.spyOn(adminAuditApi, 'list').mockResolvedValue({
       items: [
         {
@@ -39,18 +39,14 @@ describe('AdminAuditLogsPage (UC77 Real API)', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('#9001')).toBeInTheDocument();
-      expect(screen.getByText('CREATE_LISTING_FEE_POLICY')).toBeInTheDocument();
-      expect(screen.getByText('LISTING_FEE_POLICY #2')).toBeInTheDocument();
-    });
+    const panel = await screen.findByRole('article', { name: 'Chi tiết nhật ký #9001' });
+    expect(screen.getAllByText('Lên lịch biểu phí đăng tin').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Biểu phí đăng tin #2').length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toMatch(/CREATE_LISTING_FEE_POLICY|LISTING_FEE_POLICY #2|\bUC\d+/);
+    expect(panel).toHaveTextContent('Mã phiên bảnLISTING_V2');
+    expect(panel).toHaveTextContent('Đã ẩn vì nhạy cảm');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xem chi tiết' }));
-
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: 'Chi tiết nhật ký #9001' })).toBeInTheDocument();
-      expect(screen.getByText(/LISTING_V2/i)).toBeInTheDocument();
-      expect(screen.getByText(/\[REDACTED\]/i)).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Xem nhật ký #9001' }));
+    await waitFor(() => expect(panel.ownerDocument.activeElement).toHaveAccessibleName('Chi tiết nhật ký #9001'));
   });
 });

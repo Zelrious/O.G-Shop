@@ -55,21 +55,21 @@ describe('AdminBroadcastsPage (UC57 & UC58 Real API)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Thông báo lịch bảo trì')).toBeInTheDocument();
-      expect(screen.getByText('42')).toBeInTheDocument();
+      expect(screen.getByText('15/42')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Soạn thông báo mới/i }));
     await waitFor(() => {
       expect(previewSpy).toHaveBeenCalledWith('ALL_USERS');
       expect(screen.getByText(/48 tài khoản đang hoạt động/i)).toBeInTheDocument();
     });
 
     fireEvent.change(screen.getByLabelText(/Tiêu đề thông báo/i), { target: { value: 'Cập nhật quy định mới' } });
-    fireEvent.change(screen.getByLabelText(/Nội dung thông báo/i), { target: { value: 'Áp dụng từ tuần tới.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Xem trước trước khi gửi' }));
+    fireEvent.change(screen.getByLabelText(/^Nội dung thông báo/), { target: { value: 'Áp dụng từ tuần tới.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xem trước' }));
 
-    expect(screen.getByText(/Xem trước & Xác nhận phát thông báo \(UC58\)/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận phát thông báo ngay' }));
+    expect(screen.getByRole('dialog', { name: 'Xem trước và phát thông báo' })).toBeInTheDocument();
+    expect(sendSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Phát thông báo' }));
 
     await waitFor(() => {
       expect(sendSpy).toHaveBeenCalledWith(expect.objectContaining({
@@ -79,5 +79,24 @@ describe('AdminBroadcastsPage (UC57 & UC58 Real API)', () => {
       }));
       expect(screen.getByText(/thành công tới 48 người nhận/i)).toBeInTheDocument();
     });
+  });
+
+  it('keeps the draft and the same command key when a send is retried', async () => {
+    vi.spyOn(adminBroadcastApi, 'list').mockResolvedValue({ items: [], page: 0, size: 20, totalElements: 0, totalPages: 0 });
+    vi.spyOn(adminBroadcastApi, 'preview').mockResolvedValue({ targetAudience: 'ALL_USERS', recipientCount: 3 });
+    const sendSpy = vi.spyOn(adminBroadcastApi, 'send').mockRejectedValue(new Error('Mất kết nối'));
+    render(<AdminBroadcastsPage />);
+    await screen.findByText(/3 tài khoản đang hoạt động/);
+
+    fireEvent.change(screen.getByLabelText(/Tiêu đề thông báo/i), { target: { value: 'Lịch nghỉ' } });
+    fireEvent.change(screen.getByLabelText(/^Nội dung thông báo/), { target: { value: 'Nghỉ ba ngày.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xem trước' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Phát thông báo' }));
+    expect(await screen.findByText('Mất kết nối')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Phát thông báo' }));
+    await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(2));
+
+    expect(sendSpy.mock.calls[1][0].commandKey).toBe(sendSpy.mock.calls[0][0].commandKey);
+    expect(screen.getByLabelText(/Tiêu đề thông báo/i)).toHaveValue('Lịch nghỉ');
   });
 });

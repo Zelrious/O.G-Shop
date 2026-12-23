@@ -1,433 +1,195 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Button, Card, Select } from '../../shared/components';
+import {
+  Alert, Badge, Button, EmptyState, InfoList, LoadingSkeleton, Modal, PageHeader, ReasonField, Select, StatCard, StatRow,
+} from '../../shared/components';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import {
-  adminAlertsApi,
-  AdminAlertsOverview,
-  PaymentAlertItem,
-  PaymentAlertStatusFilter,
+  adminAlertsApi, type AdminAlertsOverview, type AdminNotificationAlert, type PaymentAlertItem, type PaymentAlertStatusFilter,
 } from '../../features/management/adminAlertsApi';
+import { formatDateTime, paymentCaseLabel, paymentSourceLabel, severityMeta } from '../../features/management/adminOpsLabels';
 import { notificationApi, notificationTarget } from '../../features/notifications/notificationApi';
 
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) return '---';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('vi-VN');
+const MIN_NOTE = 5;
+const FILTERS = [
+  { value: 'ALL', label: 'Tất cả cảnh báo' },
+  { value: 'OPEN', label: 'Chưa xử lý' },
+  { value: 'RESOLVED', label: 'Đã xử lý' },
+];
+const message = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+
+function PaymentAlert({ item, onResolve }: { item: PaymentAlertItem; onResolve: () => void }) {
+  const open = item.caseStatus === 'OPEN';
+  const severity = severityMeta(item.severity);
+  return (
+    <li className="og-cx-alert">
+      <header>
+        <h3>#{item.caseId} · {paymentCaseLabel(item.caseType)}</h3>
+        <Badge variant={open ? severity.variant : 'success'}>{open ? severity.label : 'Đã xử lý'}</Badge>
+      </header>
+      <InfoList
+        items={[
+          { label: 'Nguồn', value: paymentSourceLabel(item.sourceType) },
+          { label: 'Phát hiện', value: formatDateTime(item.createdAt) },
+          ...(item.orderId !== null ? [{ label: 'Đơn hàng', value: `ORD-${item.orderId}` }] : []),
+          ...(item.vnpTransactionNo ? [{ label: 'Mã giao dịch VNPay', value: item.vnpTransactionNo }] : []),
+          ...(item.resolutionNote ? [{ label: 'Biên bản khắc phục', value: <>{item.resolutionNote}<small className="og-cx-info__sub">{[item.assignedTo, item.resolvedAt && formatDateTime(item.resolvedAt)].filter(Boolean).join(' · ')}</small></> }] : []),
+        ]}
+      />
+      {open && <Button size="sm" onClick={onResolve}>Ghi nhận xử lý xong</Button>}
+    </li>
+  );
 }
 
-export const AdminEmergencyAlertsPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'NOTIFICATIONS' | 'PAYMENT_ALERTS'>('PAYMENT_ALERTS');
-  const [statusFilter, setStatusFilter] = useState<PaymentAlertStatusFilter>('ALL');
-  const [overview, setOverview] = useState<AdminAlertsOverview | null>(null);
+function AdminNotice({ item, busy, onRead }: { item: AdminNotificationAlert; busy: boolean; onRead: () => void }) {
+  const target = notificationTarget({ ...item, destination: item.destination as never, userId: item.targetUserId }, ['ADMIN']);
+  return (
+    <li className={`og-cx-notice ${item.read ? '' : 'og-cx-notice--unread'}`}>
+      <strong>{item.title}{!item.read && <span className="og-sr-only"> (chưa đọc)</span>}</strong>
+      <p>{item.content}</p>
+      <div>
+        <small>{formatDateTime(item.createdAt)}</small>
+        {target && <Link to={target}>Mở xử lý</Link>}
+        {!item.read && <Button variant="ghost" size="sm" disabled={busy} onClick={onRead}>Đánh dấu đã đọc</Button>}
+      </div>
+    </li>
+  );
+}
+
+export function AdminEmergencyAlertsPage() {
+  const [filter, setFilter] = useState<PaymentAlertStatusFilter>('ALL');
+  const [data, setData] = useState<AdminAlertsOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+  const [selected, setSelected] = useState<PaymentAlertItem | null>(null);
+  const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState('');
+  const [resolving, setResolving] = useState(false);
+  const [marking, setMarking] = useState(false);
+  const sequence = useRef(0);
 
-  const [selectedCase, setSelectedCase] = useState<PaymentAlertItem | null>(null);
-  const [resolutionNote, setResolutionNote] = useState('');
-  const [resolveError, setResolveError] = useState<string | null>(null);
-  const [isResolving, setIsResolving] = useState(false);
-
-  const loadAlerts = useCallback(async () => {
+  const load = useCallback(async () => {
+    const current = ++sequence.current;
     setLoading(true);
-    setError(null);
+    setError('');
     try {
-      const data = await adminAlertsApi.getOverview(statusFilter);
-      setOverview(data);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Không thể tải trung tâm cảnh báo & thông báo quản trị.');
+      const overview = await adminAlertsApi.getOverview(filter);
+      if (current === sequence.current) setData(overview);
+    } catch (err) {
+      if (current === sequence.current) setError(message(err, 'Không thể tải cảnh báo. Vui lòng thử lại.'));
     } finally {
-      setLoading(false);
+      if (current === sequence.current) setLoading(false);
     }
-  }, [statusFilter]);
+  }, [filter]);
 
   useEffect(() => {
-    void loadAlerts();
-  }, [loadAlerts]);
+    void load();
+  }, [load]);
 
-  const handleConfirmResolve = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedCase || isResolving) return;
-    if (resolutionNote.trim().length < 5) {
-      setResolveError('Ghi chú xử lý cần ít nhất 5 ký tự.');
-      return;
-    }
+  const openResolve = (item: PaymentAlertItem) => {
+    setSelected(item);
+    setNote('');
+    setNoteError('');
+  };
 
-    setIsResolving(true);
-    setResolveError(null);
-    setFeedback(null);
+  async function resolve() {
+    if (!selected) return;
+    setResolving(true);
+    setNoteError('');
     try {
-      const res = await adminAlertsApi.resolvePaymentCase(selectedCase.caseId, resolutionNote.trim());
-      setFeedback({ type: 'success', message: res.message });
-      setSelectedCase(null);
-      setResolutionNote('');
-      await loadAlerts();
-    } catch (err: unknown) {
-      setResolveError(err instanceof Error ? err.message : 'Cập nhật xử lý cảnh báo thất bại.');
+      const res = await adminAlertsApi.resolvePaymentCase(selected.caseId, note.trim());
+      setFeedback({ type: 'success', text: res.message });
+      setSelected(null);
+      await load();
+    } catch (err) {
+      setNoteError(message(err, 'Chưa ghi nhận được kết quả xử lý.'));
     } finally {
-      setIsResolving(false);
+      setResolving(false);
     }
-  };
+  }
 
-  const handleMarkNotificationRead = async (id: number) => {
+  async function markRead(id?: number) {
+    setMarking(true);
     try {
-      await notificationApi.read(id);
-      await loadAlerts();
-    } catch (err: unknown) {
-      setFeedback({
-        type: 'danger',
-        message: err instanceof Error ? err.message : 'Không thể đánh dấu đã đọc.',
-      });
+      await (id === undefined ? notificationApi.readAll() : notificationApi.read(id));
+      await load();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: message(err, 'Không thể đánh dấu đã đọc.') });
+    } finally {
+      setMarking(false);
     }
-  };
+  }
 
-  const handleMarkAllRead = async () => {
-    try {
-      await notificationApi.readAll();
-      setFeedback({ type: 'success', message: 'Đã đánh dấu đã đọc toàn bộ thông báo quản trị.' });
-      await loadAlerts();
-    } catch (err: unknown) {
-      setFeedback({
-        type: 'danger',
-        message: err instanceof Error ? err.message : 'Không thể đánh dấu đã đọc toàn bộ.',
-      });
-    }
-  };
-
-  const paymentAlerts = overview?.paymentAlerts ?? [];
-  const adminNotifications = overview?.adminNotifications ?? [];
+  const alerts = data?.paymentAlerts ?? [];
+  const notices = data?.adminNotifications ?? [];
+  const unread = data?.unreadAdminNotificationsCount ?? 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', margin: '0 0 6px', color: 'var(--og-color-text-primary)', fontWeight: 800 }}>
-            Trung tâm Thông báo & Cảnh báo vận hành Admin
-          </h1>
-          <p style={{ margin: 0, color: 'var(--og-color-text-secondary)', fontSize: '0.92rem' }}>
-            Tiếp nhận cảnh báo bất thường cổng thanh toán / đối soát (`payment_reconciliation_cases`) và hộp thư thông báo quản trị trực tiếp từ hệ thống.
-          </p>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void loadAlerts()} disabled={loading}>
-          <ConsoleIcons.Refresh size={15} />
-          <span style={{ marginLeft: '6px' }}>{loading ? 'Đang tải...' : 'Làm mới'}</span>
-        </Button>
-      </div>
-
-      {feedback && <Alert type={feedback.type}>{feedback.message}</Alert>}
+    <section className="og-cx-page" aria-label="Cảnh báo khẩn">
+      <PageHeader
+        title="Cảnh báo khẩn"
+        description="Cảnh báo đối soát thanh toán cần biên bản khắc phục, và thông báo quản trị từ KTV hoặc hệ thống."
+        actions={<Button variant="outline" disabled={loading} onClick={() => void load()}>Làm mới</Button>}
+      />
+      {feedback && <Alert type={feedback.type} role={feedback.type === 'success' ? 'status' : 'alert'}>{feedback.text}</Alert>}
       {error && <Alert type="danger">{error}</Alert>}
+      <StatRow>
+        <StatCard label="Cảnh báo thanh toán chưa xử lý" value={data?.openPaymentAlertsCount ?? '—'} tone={data?.openPaymentAlertsCount ? 'danger' : 'neutral'} icon={<ConsoleIcons.AlertTriangle size={18} />} />
+        <StatCard label="Thông báo chưa đọc" value={data ? unread : '—'} tone={unread > 0 ? 'info' : 'neutral'} icon={<ConsoleIcons.BellRing size={18} />} />
+      </StatRow>
 
-      {/* KPI Summary */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
-        <Card>
-          <div style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)', fontWeight: 600 }}>
-            Cảnh báo đối soát thanh toán đang mở
+      <div className="og-cx-wide">
+        <section className="og-cx-panel" aria-label="Cảnh báo đối soát thanh toán" aria-busy={loading}>
+          <div className="og-cx-panel__head">
+            <div>
+              <h2>Cảnh báo đối soát thanh toán</h2>
+              <p>Tối đa 50 cảnh báo, chưa xử lý xếp trước</p>
+            </div>
+            <Select hideLabel label="Trạng thái cảnh báo" size="sm" value={filter} onChange={(value) => setFilter(value as PaymentAlertStatusFilter)} options={FILTERS} />
           </div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--og-color-danger, #dc2626)', marginTop: '4px' }}>
-            {loading && !overview ? '...' : overview?.openPaymentAlertsCount ?? 0}
+          {!data ? loading && <LoadingSkeleton height={200} /> : alerts.length === 0 ? (
+            <EmptyState title="Không có cảnh báo" description={filter === 'ALL' ? 'Chưa ghi nhận bất thường thanh toán nào.' : 'Không có cảnh báo ở trạng thái này.'} />
+          ) : (
+            <ul className="og-cx-alerts">{alerts.map((item) => <PaymentAlert key={item.caseId} item={item} onResolve={() => openResolve(item)} />)}</ul>
+          )}
+        </section>
+
+        <section className="og-cx-panel" aria-label="Thông báo quản trị" aria-busy={loading}>
+          <div className="og-cx-panel__head">
+            <div>
+              <h2>Thông báo quản trị</h2>
+              <p>{unread} chưa đọc</p>
+            </div>
+            <Button variant="outline" size="sm" disabled={marking || unread === 0} onClick={() => void markRead()}>Đọc tất cả</Button>
           </div>
-        </Card>
-        <Card>
-          <div style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)', fontWeight: 600 }}>
-            Thông báo quản trị chưa đọc
-          </div>
-          <div style={{ fontSize: '1.6rem', fontWeight: 800, color: 'var(--og-color-primary)', marginTop: '4px' }}>
-            {loading && !overview ? '...' : overview?.unreadAdminNotificationsCount ?? 0}
-          </div>
-        </Card>
+          {!data ? loading && <LoadingSkeleton height={200} /> : notices.length === 0 ? (
+            <EmptyState title="Chưa có thông báo" description="Hồ sơ chuyển cấp và thay đổi hệ thống sẽ xuất hiện tại đây." />
+          ) : (
+            <ul className="og-cx-notices">{notices.map((item) => <AdminNotice key={item.id} item={item} busy={marking} onRead={() => void markRead(item.id)} />)}</ul>
+          )}
+        </section>
       </div>
 
-      {/* Tabs + Controls */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <Button
-            variant={activeTab === 'PAYMENT_ALERTS' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setActiveTab('PAYMENT_ALERTS')}
-          >
-            Cảnh báo đối soát thanh toán ({paymentAlerts.length})
-          </Button>
-          <Button
-            variant={activeTab === 'NOTIFICATIONS' ? 'primary' : 'outline'}
-            size="sm"
-            onClick={() => setActiveTab('NOTIFICATIONS')}
-          >
-            Thông báo của Admin ({overview?.unreadAdminNotificationsCount ?? 0} chưa đọc)
-          </Button>
-        </div>
-
-        {activeTab === 'PAYMENT_ALERTS' ? (
-          <Select
-            hideLabel
-            label="Lọc trạng thái cảnh báo"
-            value={statusFilter}
-            onChange={(val) => setStatusFilter(val as PaymentAlertStatusFilter)}
-            options={[
-              { value: 'ALL', label: 'Tất cả cảnh báo' },
-              { value: 'OPEN', label: 'Đang mở (OPEN)' },
-              { value: 'RESOLVED', label: 'Đã khắc phục (RESOLVED)' },
-            ]}
-          />
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={(overview?.unreadAdminNotificationsCount ?? 0) === 0}
-            onClick={() => void handleMarkAllRead()}
-          >
-            Đánh dấu tất cả đã đọc
-          </Button>
-        )}
-      </div>
-
-      {activeTab === 'PAYMENT_ALERTS' ? (
-        loading && !overview ? (
-          <Card>
-            <div style={{ padding: '24px', textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
-              Đang tải cảnh báo đối soát thanh toán...
-            </div>
-          </Card>
-        ) : paymentAlerts.length === 0 ? (
-          <Card>
-            <div style={{ padding: '40px 20px', textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
-              <div style={{ fontWeight: 700, color: 'var(--og-color-text-primary)', marginBottom: '6px' }}>
-                Hệ thống thanh toán vận hành ổn định
-              </div>
-              <div>Hiện không có cảnh báo bất thường thanh toán nào khớp bộ lọc.</div>
-            </div>
-          </Card>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-            {paymentAlerts.map((item) => {
-              const isOpen = item.caseStatus === 'OPEN';
-              return (
-                <Card key={item.caseId}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            padding: '3px 8px',
-                            borderRadius: '6px',
-                            fontSize: '0.73rem',
-                            fontWeight: 700,
-                            background: item.severity === 'CRITICAL'
-                              ? 'var(--og-color-danger-bg, rgba(220, 38, 38, 0.14))'
-                              : 'rgba(217, 119, 6, 0.14)',
-                            color: item.severity === 'CRITICAL'
-                              ? 'var(--og-color-danger, #dc2626)'
-                              : 'var(--og-color-warning, #d97706)',
-                          }}
-                        >
-                          {item.severity}
-                        </span>
-                        <strong style={{ color: 'var(--og-color-text-primary)' }}>
-                          Hồ sơ #{item.caseId} • {item.caseType}
-                        </strong>
-                        <span style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)' }}>
-                          Lúc {formatDateTime(item.createdAt)}
-                        </span>
-                      </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span
-                          style={{
-                            padding: '3px 9px',
-                            borderRadius: '12px',
-                            fontSize: '0.73rem',
-                            fontWeight: 700,
-                            background: isOpen ? 'var(--og-color-danger-bg, rgba(220, 38, 38, 0.14))' : 'rgba(22, 163, 74, 0.14)',
-                            color: isOpen ? 'var(--og-color-danger, #dc2626)' : 'var(--og-color-success, #16a34a)',
-                          }}
-                        >
-                          {isOpen ? 'CHƯA XỬ LÝ' : 'ĐÃ KHẮC PHỤC'}
-                        </span>
-                        {isOpen && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => {
-                              setSelectedCase(item);
-                              setResolutionNote(item.resolutionNote ?? '');
-                              setResolveError(null);
-                            }}
-                          >
-                            Ghi nhận xử lý xong
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-
-                    <div style={{ fontSize: '0.86rem', color: 'var(--og-color-text-secondary)' }}>
-                      Nguồn: <strong>{item.sourceType}</strong>
-                      {item.orderId !== null && <> • Đơn hàng: <strong>#OG-ORD-{item.orderId}</strong></>}
-                      {item.vnpTransactionNo && <> • Mã GD VNPay: <code>{item.vnpTransactionNo}</code></>}
-                    </div>
-
-                    {item.resolutionNote && (
-                      <div
-                        style={{
-                          padding: '10px 12px',
-                          borderRadius: '8px',
-                          background: 'var(--og-color-bg)',
-                          border: '1px solid var(--og-color-border)',
-                          fontSize: '0.85rem',
-                        }}
-                      >
-                        <strong>Kết quả xử lý ({item.assignedTo || 'Admin'}):</strong> {item.resolutionNote}
-                      </div>
-                    )}
-                  </div>
-                </Card>
-              );
-            })}
-          </div>
-        )
-      ) : adminNotifications.length === 0 ? (
-        <Card>
-          <div style={{ padding: '32px', textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
-            Hiện chưa có thông báo quản trị nào trong hộp thư của bạn.
-          </div>
-        </Card>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-          {adminNotifications.map((n) => {
-            const targetPath = notificationTarget(
-              {
-                id: n.id,
-                type: n.type,
-                title: n.title,
-                content: n.content,
-                read: n.read,
-                createdAt: n.createdAt,
-                destination: n.destination as never,
-                productId: n.productId,
-                userId: n.targetUserId,
-                orderId: n.orderId,
-              },
-              ['ADMIN'],
-            );
-            return (
-              <Card key={n.id}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', flexWrap: 'wrap' }}>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      {!n.read && (
-                        <span
-                          style={{
-                            padding: '2px 7px',
-                            borderRadius: '10px',
-                            fontSize: '0.7rem',
-                            fontWeight: 700,
-                            background: 'var(--og-color-danger-bg, rgba(220, 38, 38, 0.14))',
-                            color: 'var(--og-color-danger, #dc2626)',
-                          }}
-                        >
-                          MỚI
-                        </span>
-                      )}
-                      <strong style={{ color: 'var(--og-color-text-primary)' }}>{n.title}</strong>
-                      <span style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>
-                        {formatDateTime(n.createdAt)}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '0.88rem', color: 'var(--og-color-text-secondary)' }}>{n.content}</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: '8px' }}>
-                    {targetPath && (
-                      <Link to={targetPath} className="og-button og-button--outline og-button--sm">
-                        Mở xử lý →
-                      </Link>
-                    )}
-                    {!n.read && (
-                      <Button variant="outline" size="sm" onClick={() => void handleMarkNotificationRead(n.id)}>
-                        Đánh dấu đã đọc
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Resolve Payment Alert Modal */}
-      {selectedCase && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Đóng cảnh báo đối soát #${selectedCase.caseId}`}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(15, 23, 42, 0.55)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 1000,
-            padding: '16px',
-          }}
+      {selected && (
+        <Modal
+          title={`Ghi nhận xử lý cảnh báo #${selected.caseId}`}
+          busy={resolving}
+          onClose={() => setSelected(null)}
+          footer={
+            <>
+              <Button variant="ghost" size="sm" disabled={resolving} onClick={() => setSelected(null)}>Quay lại</Button>
+              <Button size="sm" isLoading={resolving} disabled={note.trim().length < MIN_NOTE} onClick={() => void resolve()}>Xác nhận hoàn tất</Button>
+            </>
+          }
         >
-          <div
-            style={{
-              background: 'var(--og-color-surface)',
-              borderRadius: '14px',
-              border: '1px solid var(--og-color-border)',
-              padding: '24px',
-              width: '100%',
-              maxWidth: '520px',
-            }}
-          >
-            <h2 style={{ margin: '0 0 8px', fontSize: '1.15rem', color: 'var(--og-color-text-primary)', fontWeight: 700 }}>
-              Xác nhận hoàn tất xử lý cảnh báo #{selectedCase.caseId}
-            </h2>
-            <p style={{ margin: '0 0 14px', fontSize: '0.85rem', color: 'var(--og-color-text-secondary)' }}>
-              Loại sự cố: <strong>{selectedCase.caseType}</strong>
-              {selectedCase.orderId !== null && <> • Đơn #OG-ORD-{selectedCase.orderId}</>}
-            </p>
-            {resolveError && <div style={{ marginBottom: '12px' }}><Alert type="danger">{resolveError}</Alert></div>}
-            <form onSubmit={handleConfirmResolve} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label htmlFor="alert-resolution-note" style={{ display: 'block', fontSize: '0.84rem', fontWeight: 600, marginBottom: '6px' }}>
-                  Biên bản / Ghi chú khắc phục (tối thiểu 5 ký tự) *
-                </label>
-                <textarea
-                  id="alert-resolution-note"
-                  rows={4}
-                  value={resolutionNote}
-                  onChange={(e) => setResolutionNote(e.target.value)}
-                  required
-                  disabled={isResolving}
-                  placeholder="VD: Đã đối soát giao dịch VNPay và cập nhật trạng thái hoàn tiền cho người mua..."
-                  style={{
-                    width: '100%',
-                    padding: '10px 12px',
-                    borderRadius: '8px',
-                    border: '1px solid var(--og-color-border-strong)',
-                    background: 'var(--og-color-surface)',
-                    color: 'var(--og-color-text-primary)',
-                    fontSize: '0.88rem',
-                    fontFamily: 'inherit',
-                    boxSizing: 'border-box',
-                  }}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-                <Button variant="outline" size="sm" type="button" disabled={isResolving} onClick={() => setSelectedCase(null)}>
-                  Hủy bỏ
-                </Button>
-                <Button variant="primary" size="sm" type="submit" isLoading={isResolving}>
-                  Xác nhận hoàn tất
-                </Button>
-              </div>
-            </form>
+          <div className="og-cx-stack">
+            <p>{paymentCaseLabel(selected.caseType)}{selected.orderId !== null && ` · Đơn ORD-${selected.orderId}`}</p>
+            {noteError && <Alert type="danger">{noteError}</Alert>}
+            <ReasonField id="alert-resolution-note" label="Biên bản khắc phục" required maxLength={1000} value={note} onChange={setNote} disabled={resolving} placeholder="Đã kiểm tra gì với VNPay, kết quả và cách khắc phục…" hint={`Ít nhất ${MIN_NOTE} ký tự. Bước này chỉ đóng cảnh báo, không tự hoàn tiền.`} />
           </div>
-        </div>
+        </Modal>
       )}
-    </div>
+    </section>
   );
-};
+}

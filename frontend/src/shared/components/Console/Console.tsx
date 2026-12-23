@@ -1,14 +1,55 @@
 import { useId, type ReactNode, type Ref } from 'react';
+import { ConsoleIcons } from '../../layout/ConsoleIcons';
+import { formatVnd } from '../../utils/currency';
 
-/** Thẻ một chỉ số: nhãn, giá trị và ghi chú ngắn. */
-export function StatCard({ label, value, hint, icon }: { label: string; value: ReactNode; hint?: ReactNode; icon?: ReactNode }) {
+export type StatTone = 'primary' | 'info' | 'gold' | 'success' | 'warning' | 'danger' | 'neutral';
+
+/** Số tiền trong ô nổi bật: con số lớn, đơn vị nhỏ hơn. */
+export function Money({ value }: { value: number }) {
+  return <>{formatVnd(value, false)} <small>VNĐ</small></>;
+}
+
+const DIRECTIONS = {
+  up: { label: 'Tăng', Icon: ConsoleIcons.TrendingUp },
+  down: { label: 'Giảm', Icon: ConsoleIcons.TrendingDown },
+  flat: { label: 'Không đổi', Icon: null },
+};
+
+/** Nhãn tăng hoặc giảm: mũi tên cho hướng, màu cho tốt hay xấu. */
+export function Trend({ direction, tone, title, children }: { direction: keyof typeof DIRECTIONS; tone: 'good' | 'bad' | 'neutral'; title?: string; children: ReactNode }) {
+  const { label, Icon } = DIRECTIONS[direction];
   return (
-    <article className="og-cx-stat">
+    <span className={`og-cx-trend og-cx-trend--${tone}`} title={title}>
+      {Icon && <Icon size={14} />}
+      <span className="og-sr-only">{label} </span>
+      {children}
+    </span>
+  );
+}
+
+/** Số liệu phụ chỉ hiện biểu tượng và giá trị; tên đầy đủ nằm ở chú giải khi rê chuột và cho trình đọc màn hình. */
+export function StatMeta({ icon, label, children }: { icon: ReactNode; label: string; children: ReactNode }) {
+  return (
+    <span className="og-cx-meta" title={label}>
+      <span aria-hidden="true">{icon}</span>
+      {children}
+      <span className="og-sr-only"> {label}</span>
+    </span>
+  );
+}
+
+/** Thẻ một chỉ số: biểu tượng màu, giá trị lớn, mức tăng giảm và số liệu phụ. */
+export function StatCard({ label, value, hint, icon, trend, tone = 'primary' }: { label: ReactNode; value: ReactNode; hint?: ReactNode; icon?: ReactNode; trend?: ReactNode; tone?: StatTone }) {
+  return (
+    <article className={`og-cx-stat og-cx-stat--${tone}`}>
       <header>
+        {icon && <span className="og-cx-stat__icon" aria-hidden="true">{icon}</span>}
         <h3>{label}</h3>
-        {icon && <span aria-hidden="true">{icon}</span>}
       </header>
-      <strong>{value}</strong>
+      <div className="og-cx-stat__value">
+        <strong>{value}</strong>
+        {trend}
+      </div>
       {hint && <p>{hint}</p>}
     </article>
   );
@@ -128,7 +169,7 @@ export interface DataColumn<T> {
 }
 
 /** Bảng dữ liệu cuộn ngang trong khung riêng để trang không bị tràn. */
-export function DataTable<T>({ caption, columns, rows, rowKey }: { caption: string; columns: DataColumn<T>[]; rows: T[]; rowKey: (row: T) => string | number }) {
+export function DataTable<T>({ caption, columns, rows, rowKey, isSelected }: { caption: string; columns: DataColumn<T>[]; rows: T[]; rowKey: (row: T) => string | number; isSelected?: (row: T) => boolean }) {
   return (
     <div className="og-cx-table" role="region" aria-label={caption} tabIndex={0}>
       <table>
@@ -142,7 +183,7 @@ export function DataTable<T>({ caption, columns, rows, rowKey }: { caption: stri
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={rowKey(row)}>
+            <tr key={rowKey(row)} className={isSelected?.(row) ? 'is-selected' : undefined}>
               {columns.map((column) => (
                 <td key={column.key} style={{ textAlign: column.align }}>{column.render(row)}</td>
               ))}

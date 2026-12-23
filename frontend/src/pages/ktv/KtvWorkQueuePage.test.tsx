@@ -28,7 +28,7 @@ describe('KtvWorkQueuePage', () => {
     vi.spyOn(listingApi, 'getPendingProducts').mockResolvedValue({ items: [], page: 0, size: 10, totalElements: 0, totalPages: 0, hasNext: false });
     vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue({ items: [], page: 0, size: 10, totalElements: 0, totalPages: 0 });
     vi.spyOn(chatModerationApi, 'getQueue').mockResolvedValue({ items: [], page: 0, size: 10, total: 0, pendingCount: 0 });
-    vi.spyOn(disputeApi, 'getDisputes').mockResolvedValue({ items: [], page: 0, size: 10, totalElements: 0, totalPages: 0 });
+    vi.spyOn(disputeApi, 'getDisputes').mockResolvedValue({ items: [], page: 0, size: 10, total: 0 });
     vi.spyOn(returnCaseApi, 'getKtvWorkQueue').mockResolvedValue([]);
     vi.spyOn(returnCaseApi, 'getKtvSystemIssues').mockResolvedValue([]);
   });
@@ -58,7 +58,7 @@ describe('KtvWorkQueuePage', () => {
 
   it('reads the last dispute page because the server lists the newest first', async () => {
     vi.mocked(disputeApi.getDisputes).mockImplementation(async (params) => ({
-      items: params?.page === 2 ? [dispute(1, 90)] : [dispute(30, 1)], page: params?.page ?? 0, size: 10, totalElements: 21, totalPages: 3,
+      items: params?.page === 2 ? [dispute(1, 90)] : [dispute(30, 1)], page: params?.page ?? 0, size: 10, total: 21,
     }));
     render(<MemoryRouter><KtvWorkQueuePage /></MemoryRouter>);
     expect((await rows())[0]).toHaveTextContent('Tranh chấp 1');

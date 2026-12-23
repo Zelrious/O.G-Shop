@@ -54,17 +54,15 @@ describe('AdminFulfillmentIncidentsPage', () => {
     expect(screen.getByText(/Đang tải danh sách sự cố/i)).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText('Sự Cố Vận Đơn (GHN Incidents)')).toBeInTheDocument();
-      expect(screen.getByText('#100')).toBeInTheDocument();
-      expect(screen.getByText('#200')).toBeInTheDocument();
-      expect(screen.getByText('GHN_TEST_100')).toBeInTheDocument();
-      expect(screen.getByText('GHN_TEST_200')).toBeInTheDocument();
-      expect(screen.getByText('damage')).toBeInTheDocument();
-      expect(screen.getByText('delivery_fail')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Sự cố vận đơn GHN' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Đơn ORD-100.*GHN_TEST_100.*Hư hỏng/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Đơn ORD-200.*GHN_TEST_200.*Giao thất bại/ })).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: 'Hư hỏng, mất hàng (1)' })).toBeInTheDocument();
+    expect(screen.queryByText(/delivery_fail|IN_TRANSIT/)).not.toBeInTheDocument();
   });
 
-  it('opens resolve modal and submits DISMISS_AND_RESUME decision', async () => {
+  it('submits DISMISS_AND_RESUME decision', async () => {
     (fulfillmentAdminApi.getIncidents as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(mockIncidents);
     (fulfillmentAdminApi.resolveIncident as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       orderId: 100,
@@ -79,19 +77,12 @@ describe('AdminFulfillmentIncidentsPage', () => {
     render(<AdminFulfillmentIncidentsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('#100')).toBeInTheDocument();
+      expect(screen.getByRole('article', { name: 'Sự cố đơn ORD-100' })).toBeInTheDocument();
     });
-
-    // Click on the first "Xử lý" button
-    const actionButtons = screen.getAllByRole('button', { name: /^Xử lý$/i });
-    fireEvent.click(actionButtons[0]);
-
-    // Verify modal is open
-    expect(screen.getByText('Xử Lý Sự Cố Vận Đơn #100')).toBeInTheDocument();
-    expect(screen.getByText(/Bỏ qua sự cố & Khôi phục đối soát tự động/i)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Bỏ qua và đối soát lại' })).toBeChecked();
 
     // Type admin notes
-    const textarea = screen.getByPlaceholderText(/Nhập căn cứ xử lý/i);
+    const textarea = screen.getByPlaceholderText(/Căn cứ xử lý/i);
     fireEvent.change(textarea, { target: { value: 'Đã làm việc với kho GHN' } });
 
     // Click confirm
@@ -103,11 +94,11 @@ describe('AdminFulfillmentIncidentsPage', () => {
         action: 'DISMISS_AND_RESUME',
         notes: 'Đã làm việc với kho GHN',
       });
-      expect(screen.getByText(/Đã gỡ cờ sự cố và khôi phục đối soát tự động/i)).toBeInTheDocument();
+      expect(screen.getByText('Đã xử lý sự cố đơn ORD-100: Bỏ qua và đối soát lại.')).toBeInTheDocument();
     });
   });
 
-  it('allows selecting MARK_DELIVERED action in modal', async () => {
+  it('asks for confirmation before marking an order delivered', async () => {
     (fulfillmentAdminApi.getIncidents as unknown as ReturnType<typeof vi.fn>).mockResolvedValue(mockIncidents);
     (fulfillmentAdminApi.resolveIncident as unknown as ReturnType<typeof vi.fn>).mockResolvedValue({
       orderId: 200,
@@ -122,11 +113,9 @@ describe('AdminFulfillmentIncidentsPage', () => {
     render(<AdminFulfillmentIncidentsPage />);
 
     await waitFor(() => {
-      expect(screen.getByText('#200')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Đơn ORD-200/ })).toBeInTheDocument();
     });
-
-    const actionButtons = screen.getAllByRole('button', { name: /^Xử lý$/i });
-    fireEvent.click(actionButtons[1]); // open modal for order #200
+    fireEvent.click(screen.getByRole('button', { name: /Đơn ORD-200/ }));
 
     // Select MARK_DELIVERED radio
     const radioDelivered = screen.getByDisplayValue('MARK_DELIVERED');
@@ -134,6 +123,8 @@ describe('AdminFulfillmentIncidentsPage', () => {
 
     const confirmButton = screen.getByRole('button', { name: /Xác nhận xử lý/i });
     fireEvent.click(confirmButton);
+    expect(fulfillmentAdminApi.resolveIncident).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận' }));
 
     await waitFor(() => {
       expect(fulfillmentAdminApi.resolveIncident).toHaveBeenCalledWith(200, {
@@ -141,5 +132,14 @@ describe('AdminFulfillmentIncidentsPage', () => {
         notes: '',
       });
     });
+  });
+
+  it('blocks outcomes the shipment status no longer allows', async () => {
+    vi.mocked(fulfillmentAdminApi.getIncidents).mockResolvedValue([{ ...mockIncidents[0], status: 'DELIVERED' }]);
+    render(<AdminFulfillmentIncidentsPage />);
+
+    expect(await screen.findByRole('radio', { name: 'Xác nhận đã hoàn về người bán' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Đánh dấu thất bại' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: 'Xác nhận đã giao' })).toBeEnabled();
   });
 });

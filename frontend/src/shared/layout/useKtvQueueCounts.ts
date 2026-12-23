@@ -26,7 +26,7 @@ export function useKtvQueueCounts(isKtvRole: boolean): KtvQueueCounts {
         // Admin xem không gian KTV chỉ có quyền đọc số tranh chấp.
         const [legacy] = await Promise.allSettled([disputesPromise]);
         if (active && legacy.status === 'fulfilled') {
-          setCounts({ ...EMPTY, disputes: legacy.value.totalElements || 0 });
+          setCounts({ ...EMPTY, disputes: legacy.value.total || 0 });
         }
         return;
       }
@@ -58,7 +58,7 @@ export function useKtvQueueCounts(isKtvRole: boolean): KtvQueueCounts {
           issues.status === 'fulfilled' && Array.isArray(issues.value)
             ? issues.value.filter((item) => !isClosedSystemIssue(item.state)).length
             : 0,
-        disputes: (legacy.status === 'fulfilled' ? legacy.value.totalElements || 0 : 0) + returnCaseIds.size,
+        disputes: (legacy.status === 'fulfilled' ? legacy.value.total || 0 : 0) + returnCaseIds.size,
       });
     };
 

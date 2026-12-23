@@ -31,7 +31,7 @@ export const voucherApi = {
   execute: (id: number, body: Bulk) => call<Batch>(`/ktv/vouchers/${id}/commands`, 'POST', body),
 };
 export const money = (v: number) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(v);
-export function benefit(c: Pick<Campaign, 'discountType' | 'discountValue' | 'maxDiscountAmount' | 'voucherType'>) {
-  return `${c.voucherType === 'SHIPPING_DISCOUNT' ? 'Giảm phí vận chuyển' : 'Giảm'} ${c.discountType === 'PERCENTAGE' ? `${c.discountValue}%${c.maxDiscountAmount ? ` · tối đa ${money(c.maxDiscountAmount)}` : ''}` : money(c.discountValue)}`;
+export function benefit(c: Pick<Campaign, 'discountType' | 'discountValue' | 'maxDiscountAmount' | 'voucherType'>, format: (value: number) => string = money) {
+  return `${c.voucherType === 'SHIPPING_DISCOUNT' ? 'Giảm phí vận chuyển' : 'Giảm'} ${c.discountType === 'PERCENTAGE' ? `${c.discountValue}%${c.maxDiscountAmount ? ` · tối đa ${format(c.maxDiscountAmount)}` : ''}` : format(c.discountValue)}`;
 }
 export const dateTime = (v: string) => new Date(v).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' });

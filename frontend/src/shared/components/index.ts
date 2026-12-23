@@ -1,5 +1,6 @@
 export * from './Button/Button';
 export * from './Input/Input';
+export * from './NumberInput/NumberInput';
 export * from './Card/Card';
 export * from './Badge/Badge';
 export * from './Alert/Alert';

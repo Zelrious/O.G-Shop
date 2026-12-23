@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Alert, Badge, Button, ConfirmDialog, DataTable, DetailSection, EmptyState, Input, LoadingSkeleton, Modal, PageHeader,
+  Alert, Badge, Button, ConfirmDialog, DataTable, DetailSection, EmptyState, InfoTooltip, Input, LoadingSkeleton, Modal, PageHeader,
   ReasonField, Select, StatCard, StatRow, type BadgeVariant,
 } from '../../shared/components';
+import { formatNumber } from '../../shared/utils/currency';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import {
   sellerKpiApi,
@@ -13,7 +14,7 @@ import {
 
 function formatCoins(value: number | null | undefined): string {
   const safe = typeof value === 'number' && Number.isFinite(value) ? value : 0;
-  return `${Math.round(safe).toLocaleString('vi-VN')} Xu`;
+  return `${formatNumber(Math.round(safe))} Xu`;
 }
 
 function formatDateTime(value: string | null | undefined): string {
@@ -272,10 +273,10 @@ export const SellerKpiRewardsPage: React.FC = () => {
       {error && <Alert type="danger">{error} <Button variant="outline" size="sm" onClick={() => void loadEvaluations()}>Thử lại</Button></Alert>}
 
       <StatRow>
-        <StatCard label="Chờ phê duyệt" value={hasLoadedOnce ? pendingCount : '…'} hint="Đủ 5 chỉ tiêu" icon={<ConsoleIcons.History size={18} />} />
-        <StatCard label="Đã cấp xu" value={hasLoadedOnce ? grantedCount : '…'} hint="Đã ghi vào ví xu" icon={<ConsoleIcons.CheckCircle size={18} />} />
-        <StatCard label="Chưa đạt" value={hasLoadedOnce ? ineligibleCount : '…'} hint="Thiếu ít nhất một chỉ tiêu" icon={<ConsoleIcons.XCircle size={18} />} />
-        <StatCard label="Cần đối soát" value={hasLoadedOnce ? reconciliationCount : '…'} hint="Kết quả cuối tháng khác lúc cấp" icon={<ConsoleIcons.AlertTriangle size={18} />} />
+        <StatCard label="Chờ phê duyệt" value={hasLoadedOnce ? pendingCount : '…'} tone="warning" icon={<ConsoleIcons.History size={18} />} />
+        <StatCard label="Đã cấp xu" value={hasLoadedOnce ? grantedCount : '…'} tone="success" icon={<ConsoleIcons.CheckCircle size={18} />} />
+        <StatCard label="Chưa đạt" value={hasLoadedOnce ? ineligibleCount : '…'} tone="neutral" icon={<ConsoleIcons.XCircle size={18} />} />
+        <StatCard label={<>Cần đối soát<InfoTooltip ariaLabel="Khi nào cần đối soát" content="Kết quả cuối tháng khác với lúc cấp xu." /></>} value={hasLoadedOnce ? reconciliationCount : '…'} tone="danger" icon={<ConsoleIcons.AlertTriangle size={18} />} />
       </StatRow>
 
       <div className="og-cx-wide">
@@ -306,7 +307,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
           )}
         </div>
         <div className="og-cx-panel">
-          <DetailSection title="5 chỉ tiêu xét thưởng" note="Thưởng tối đa 10.000 xu mỗi tháng.">
+          <DetailSection title="5 chỉ tiêu xét thưởng" note="Thưởng tối đa 10,000 xu mỗi tháng.">
             <ul className="og-cx-criteria">{CRITERIA.map((item) => <li key={item}>{item}</li>)}</ul>
           </DetailSection>
         </div>
@@ -333,7 +334,7 @@ export const SellerKpiRewardsPage: React.FC = () => {
               { key: 'tenure', header: 'Thâm niên', render: (row) => (row.tenureMet ? 'Đạt' : 'Chưa đạt') },
               { key: 'listings', header: 'Tin duyệt', align: 'end', render: (row) => row.approvedListingsCount },
               { key: 'orders', header: 'Đơn hoàn tất', align: 'end', render: (row) => row.completedOrders2m },
-              { key: 'returns', header: 'Tỷ lệ hoàn', align: 'end', render: (row) => <>{row.returnRatePercent == null ? '—' : `${Number(row.returnRatePercent).toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`}<small>{row.returnedOrders2m}/{row.deliveredOrders2m} đơn giao</small></> },
+              { key: 'returns', header: 'Tỷ lệ hoàn', align: 'end', render: (row) => <>{row.returnRatePercent == null ? '—' : `${Number(row.returnRatePercent).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`}<small>{row.returnedOrders2m}/{row.deliveredOrders2m} đơn giao</small></> },
               { key: 'reports', header: 'Vi phạm', align: 'end', render: (row) => row.verifiedReports2m },
               { key: 'reward', header: 'Thưởng', align: 'end', render: (row) => <strong>{formatCoins(row.rewardCoins)}</strong> },
               { key: 'status', header: 'Trạng thái', render: (row) => renderEvaluationBadge(row.status) },

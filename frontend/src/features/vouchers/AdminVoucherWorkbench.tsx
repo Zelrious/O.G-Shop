@@ -1,115 +1,177 @@
-import { Select } from '../../shared/components/Select/Select';
-import { useCallback, useRef, useState } from 'react';
-import { voucherApi, benefit, dateTime, money, type Campaign, type Save } from './voucherApi';
-import { useVoucherData, useVoucherClock } from './useVoucherData';
-import './vouchers.css';
-const localDate = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
-const initial = (): Save => ({ commandId: crypto.randomUUID(), version: 0, code: '', title: '', description: '', voucherType: 'ORDER_DISCOUNT', discountType: 'FIXED_AMOUNT', discountValue: 50000, maxDiscountAmount: null, minOrderAmount: 0, scope: 'CHECKOUT', productIds: [], quantity: 100, startTime: new Date(Date.now() - 60000).toISOString(), endTime: new Date(Date.now() + 30 * 86400000).toISOString(), active: true, selfClaim: true });
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  Alert, Badge, Button, DataTable, DateTimePicker, DecisionBar, DetailPanel, EmptyState, Input, LoadingSkeleton, NumberInput, PageHeader, ReasonField, Select, type BadgeVariant,
+} from '../../shared/components';
+import { formatNumber, formatVnd } from '../../shared/utils/currency';
+import { voucherApi, benefit, dateTime, type Campaign, type Save } from './voucherApi';
+import { useVoucherClock, useVoucherData } from './useVoucherData';
+
+type Phase = 'ACTIVE' | 'UPCOMING' | 'PAUSED' | 'EXPIRED';
+const PHASES: Record<Phase, { label: string; variant: BadgeVariant }> = {
+  ACTIVE: { label: 'Đang bật', variant: 'success' },
+  UPCOMING: { label: 'Sắp diễn ra', variant: 'info' },
+  PAUSED: { label: 'Dừng phát', variant: 'warning' },
+  EXPIRED: { label: 'Hết hạn', variant: 'neutral' },
+};
+const phaseOf = (campaign: Campaign, now: number): Phase => {
+  if (new Date(campaign.endTime).getTime() <= now) return 'EXPIRED';
+  if (!campaign.active) return 'PAUSED';
+  return new Date(campaign.startTime).getTime() > now ? 'UPCOMING' : 'ACTIVE';
+};
+
+const toLocal = (iso: string) => {
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+const initial = (): Save => ({
+  commandId: crypto.randomUUID(), version: 0, code: '', title: '', description: '', voucherType: 'ORDER_DISCOUNT', discountType: 'FIXED_AMOUNT', discountValue: 50000,
+  maxDiscountAmount: null, minOrderAmount: 0, scope: 'CHECKOUT', productIds: [], quantity: 100, startTime: new Date(Date.now() - 60_000).toISOString(),
+  endTime: new Date(Date.now() + 30 * 86_400_000).toISOString(), active: true, selfClaim: true,
+});
+
+function validate(body: Save): string {
+  const end = new Date(body.endTime).getTime();
+  if (end <= new Date(body.startTime).getTime()) return 'Ngày kết thúc phải sau ngày bắt đầu.';
+  if (body.active && end <= Date.now()) return 'Ngày kết thúc phải ở tương lai khi bật chương trình.';
+  if (body.discountType === 'PERCENTAGE') {
+    if (body.discountValue < 1 || body.discountValue > 100) return 'Giảm theo phần trăm cần giá trị từ 1% đến 100%.';
+    if (!body.maxDiscountAmount || body.maxDiscountAmount <= 0) return 'Giảm theo phần trăm cần có mức giảm tối đa lớn hơn 0.';
+  } else if (body.discountValue <= 0) return 'Số tiền giảm phải lớn hơn 0.';
+  if (body.minOrderAmount < 0) return 'Giá trị đơn tối thiểu không thể âm.';
+  if (body.scope === 'PRODUCTS' && body.productIds.length === 0) return 'Nhập ít nhất một mã sản phẩm.';
+  if (body.scope === 'PRODUCTS' && body.voucherType === 'SHIPPING_DISCOUNT') return 'Voucher giảm phí vận chuyển chỉ áp dụng cho toàn đơn.';
+  return '';
+}
+
+function Editor({ campaign, onSaved, onClose }: { campaign: Campaign | null; onSaved: (campaign: Campaign) => void; onClose: () => void }) {
+  const [body, setBody] = useState<Save>(() => (campaign ? { ...campaign, commandId: crypto.randomUUID() } : initial()));
+  const [products, setProducts] = useState(() => campaign?.productIds.join(', ') ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const panel = useRef<HTMLElement>(null);
+
+  useEffect(() => panel.current?.focus(), []);
+
+  // Mã lệnh đổi theo nội dung: gửi lại y nguyên sau lỗi mạng không tạo trùng.
+  const change = (patch: Partial<Save>) => setBody((current) => ({ ...current, ...patch, commandId: crypto.randomUUID() }));
+  const changeDate = (key: 'startTime' | 'endTime') => (value: string) => { if (value) change({ [key]: new Date(value).toISOString() }); };
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    const problem = validate(body);
+    setError(problem);
+    if (problem) return;
+    setBusy(true);
+    try {
+      onSaved(await voucherApi.save(campaign?.id ?? null, body));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Chưa lưu được chương trình.');
+      setBusy(false);
+    }
+  }
+
+  const percentage = body.discountType === 'PERCENTAGE';
+  return (
+    <DetailPanel label="Soạn chương trình voucher" title={campaign ? `Chỉnh sửa ${campaign.code}` : 'Tạo chương trình'} meta="Thay đổi chỉ áp dụng cho lần nhận mới" panelRef={panel}>
+      <form onSubmit={(event) => void save(event)}>
+        <div className="og-cx-detail__body">
+          <fieldset className="og-cx-fieldset" disabled={busy}>
+            <div className="og-cx-form">
+              <Input id="voucher-code" label="Mã voucher" required pattern="[A-Za-z0-9_\-]{3,50}" title="3 đến 50 ký tự: chữ không dấu, số, gạch ngang, gạch dưới" maxLength={50} readOnly={campaign !== null} value={body.code} onChange={(event) => change({ code: event.target.value.toUpperCase() })} />
+              <Select label="Loại ưu đãi" disabled={busy} value={body.voucherType} onChange={(value) => change(value === 'SHIPPING_DISCOUNT' ? { voucherType: value, scope: 'CHECKOUT', productIds: [] } : { voucherType: 'ORDER_DISCOUNT' })} options={[{ value: 'ORDER_DISCOUNT', label: 'Giảm tiền hàng' }, { value: 'SHIPPING_DISCOUNT', label: 'Giảm phí vận chuyển' }]} />
+              <div className="og-cx-form__full"><Input id="voucher-title" label="Tên chương trình" required maxLength={200} value={body.title} onChange={(event) => change({ title: event.target.value })} /></div>
+              <div className="og-cx-form__full"><ReasonField id="voucher-description" label="Mô tả" maxLength={2000} value={body.description || ''} onChange={(description) => change({ description })} /></div>
+              <Select label="Cách giảm" disabled={busy} value={body.discountType} onChange={(value) => change({ discountType: value as Save['discountType'] })} options={[{ value: 'FIXED_AMOUNT', label: 'Số tiền cố định' }, { value: 'PERCENTAGE', label: 'Phần trăm' }]} />
+              <NumberInput id="voucher-value" label={percentage ? 'Giá trị giảm (%)' : 'Giá trị giảm (VNĐ)'} required min={1} max={percentage ? 100 : undefined} value={String(body.discountValue)} onChange={(value) => change({ discountValue: Number(value) })} />
+              <NumberInput id="voucher-max" label="Giảm tối đa (VNĐ)" required={percentage} min={1} value={String(body.maxDiscountAmount ?? '')} onChange={(value) => change({ maxDiscountAmount: value ? Number(value) : null })} />
+              <NumberInput id="voucher-min" label="Đơn tối thiểu (VNĐ)" required value={String(body.minOrderAmount)} onChange={(value) => change({ minOrderAmount: Number(value) })} />
+              <NumberInput id="voucher-quantity" label="Số lượt phát" required min={1} max={1_000_000} value={String(body.quantity)} onChange={(value) => change({ quantity: Number(value) })} />
+              <Select label="Phạm vi" disabled={busy || body.voucherType === 'SHIPPING_DISCOUNT'} value={body.scope} onChange={(value) => change(value === 'CHECKOUT' ? { scope: value, productIds: [] } : { scope: 'PRODUCTS' })} options={[{ value: 'CHECKOUT', label: 'Toàn đơn' }, { value: 'PRODUCTS', label: 'Sản phẩm cụ thể' }]} />
+              {body.scope === 'PRODUCTS' && (
+                <div className="og-cx-form__full">
+                  <Input id="voucher-products" label="Mã sản phẩm, cách nhau bằng dấu phẩy" required pattern="\d+(\s*,\s*\d+)*" title="Ví dụ: 21, 35" helperText="Chỉ nhận sản phẩm đang mở bán" value={products} onChange={(event) => { setProducts(event.target.value); change({ productIds: event.target.value.split(',').map((item) => Number(item.trim())).filter((item) => item > 0) }); }} />
+                </div>
+              )}
+              <div className="og-cx-form__full"><DateTimePicker id="voucher-start" label="Bắt đầu" mode="datetime" required disabled={busy} value={toLocal(body.startTime)} onChange={changeDate('startTime')} /></div>
+              <div className="og-cx-form__full"><DateTimePicker id="voucher-end" label="Kết thúc" mode="datetime" required disabled={busy} value={toLocal(body.endTime)} onChange={changeDate('endTime')} /></div>
+              <label className="og-cx-check og-cx-form__full"><input type="checkbox" checked={body.active} onChange={(event) => change({ active: event.target.checked })} />Bật nhận và cấp mới</label>
+              <label className="og-cx-check og-cx-form__full"><input type="checkbox" checked={body.selfClaim} onChange={(event) => change({ selfClaim: event.target.checked })} />Cho phép khách tự nhận</label>
+            </div>
+          </fieldset>
+          <Alert type="info" role="note">Dừng phát không thu hồi voucher đã cấp. Khách đã nhận vẫn dùng được đến hết hạn.</Alert>
+          {error && <Alert type="danger">{error}</Alert>}
+        </div>
+        <DecisionBar>
+          <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Đóng</Button>
+          <Button type="submit" isLoading={busy}>Lưu chương trình</Button>
+        </DecisionBar>
+      </form>
+    </DetailPanel>
+  );
+}
 
 export function AdminVoucherWorkbench() {
   const now = useVoucherClock();
-  const data = useVoucherData(useCallback(() => voucherApi.campaigns('admin'), []));
-  const [query, setQuery] = useState(''), [status, setStatus] = useState('ALL');
-  const [editor, setEditor] = useState<{ id: number | null; body: Save } | null>(null);
-  const [busy, setBusy] = useState(false), [feedback, setFeedback] = useState('');
-  const [products, setProducts] = useState('');
-  const pending = useRef(false);
-  function edit(c: Campaign) { setFeedback(''); setProducts(c.productIds.join(', ')); setEditor({ id: c.id, body: { ...c, commandId: crypto.randomUUID() } }); }
-  function field<K extends keyof Save>(key: K, value: Save[K]) { setEditor(v => v ? { ...v, body: { ...v.body, [key]: value, commandId: crypto.randomUUID() } } : v); }
-  async function save() {
-    if (!editor || pending.current) return;
-    const body = editor.body;
+  const data = useVoucherData(useCallback(() => voucherApi.campaigns('admin'), []), true);
+  const [query, setQuery] = useState('');
+  const [phase, setPhase] = useState<Phase | 'ALL'>('ALL');
+  const [editing, setEditing] = useState<Campaign | 'new' | null>(null);
+  const [success, setSuccess] = useState('');
 
-    if (new Date(body.endTime).getTime() <= new Date(body.startTime).getTime()) {
-      setFeedback('Ngày kết thúc phải sau ngày bắt đầu.');
-      return;
-    }
-    if (body.active && new Date(body.endTime).getTime() <= Date.now()) {
-      setFeedback('Ngày kết thúc phải ở tương lai khi bật chương trình.');
-      return;
-    }
-    if (body.discountType === 'PERCENTAGE') {
-      if (body.discountValue < 1 || body.discountValue > 100) {
-        setFeedback('Giảm theo phần trăm cần giá trị từ 1% đến 100%.');
-        return;
-      }
-      if (!body.maxDiscountAmount || body.maxDiscountAmount <= 0) {
-        setFeedback('Giảm theo phần trăm bắt buộc phải nhập mức giảm tối đa lớn hơn 0.');
-        return;
-      }
-    } else if (body.discountValue <= 0) {
-      setFeedback('Số tiền giảm cố định phải lớn hơn 0.');
-      return;
-    }
-    if (body.minOrderAmount < 0) {
-      setFeedback('Giá trị đơn tối thiểu không thể âm.');
-      return;
-    }
-    if (body.scope === 'PRODUCTS' && (!body.productIds || body.productIds.length === 0)) {
-      setFeedback('Phạm vi sản phẩm cụ thể yêu cầu nhập ít nhất 1 mã ID sản phẩm.');
-      return;
-    }
-    if (body.scope === 'PRODUCTS' && body.voucherType === 'SHIPPING_DISCOUNT') {
-      setFeedback('Voucher giảm phí vận chuyển chỉ áp dụng cho phạm vi Toàn đơn.');
-      return;
-    }
+  const campaigns = data.data ?? [];
+  const rows = campaigns.filter((item) => `${item.code} ${item.title}`.toLowerCase().includes(query.trim().toLowerCase()) && (phase === 'ALL' || phaseOf(item, now) === phase));
+  const tabs: [Phase | 'ALL', string, number][] = [
+    ['ALL', 'Tất cả', campaigns.length],
+    ...(Object.keys(PHASES) as Phase[]).map((key): [Phase, string, number] => [key, PHASES[key].label, campaigns.filter((item) => phaseOf(item, now) === key).length]),
+  ];
+  const edit = (target: Campaign | 'new') => { setSuccess(''); setEditing(target); };
 
-    pending.current = true; setBusy(true); setFeedback('');
-    try { const c = await voucherApi.save(editor.id, editor.body); setFeedback(`Đã lưu ${c.code}. Chương trình ${c.active ? 'đang được bật' : 'đang dừng phát'}.`); setEditor(null); data.reload(); }
-    catch (e) { setFeedback(e instanceof Error ? e.message : 'Chưa lưu được voucher.'); }
-    finally { pending.current = false; setBusy(false); }
-  }
-  const body = editor?.body;
-  return <section className="og-vouchers">
-    <div className="og-vouchers__heading"><div><h1>Chương trình voucher</h1><p>Tạo chính sách ưu đãi. KTV cấp và thu hồi voucher trong ví khách hàng.</p></div><button className="og-button og-button--primary" disabled={busy} onClick={() => { setEditor({ id: null, body: initial() }); setProducts(''); setFeedback(''); }}>Tạo chương trình</button></div>
-    {feedback && <p role="status">{feedback}</p>}
-    {editor && body && <form className="og-vouchers__panel" onSubmit={e => { e.preventDefault(); void save(); }}>
-      <h2>{editor.id === null ? 'Tạo voucher' : `Chỉnh sửa ${body.code}`}</h2><p>Thay đổi chỉ áp dụng cho lần nhận mới. Dừng phát vẫn giữ quyền dùng voucher đã cấp.</p>
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}><div className="og-vouchers__form">
-        <label>Mã voucher<input required pattern="[A-Za-z0-9_-]{3,50}" maxLength={50} readOnly={editor.id !== null} value={body.code} onChange={e => field('code', e.target.value.toUpperCase())} /></label>
-        <label>Tên chương trình<input required maxLength={200} value={body.title} onChange={e => field('title', e.target.value)} /></label>
-        <label className="wide">Mô tả<textarea maxLength={2000} value={body.description || ''} onChange={e => field('description', e.target.value)} /></label>
-        <label>Loại ưu đãi<Select hideLabel label="Loại ưu đãi" value={String(body.voucherType)} onChange={value => { field('voucherType', value as Save['voucherType']); if (value === 'SHIPPING_DISCOUNT') { field('scope', 'CHECKOUT'); field('productIds', []); } }} options={[({ value: "ORDER_DISCOUNT", label: "Giảm tiền hàng" }), ({ value: "SHIPPING_DISCOUNT", label: "Giảm phí vận chuyển" })]} /></label>
-        <label>Cách giảm<Select hideLabel label="Cách giảm" value={String(body.discountType)} onChange={value => field('discountType', value as Save['discountType'])} options={[({ value: "FIXED_AMOUNT", label: "Số tiền cố định" }), ({ value: "PERCENTAGE", label: "Phần trăm" })]} /></label>
-        <label>
-          {body.discountType === 'PERCENTAGE' ? 'Giá trị giảm (%)' : 'Giá trị giảm (đ)'}
-          <input type="number" required min={1} max={body.discountType === 'PERCENTAGE' ? 100 : undefined} step="1" value={body.discountValue} onChange={e => field('discountValue', Number(e.target.value))} />
-          {body.discountType === 'FIXED_AMOUNT' && body.discountValue > 0 && (
-            <span style={{ fontSize: '0.8rem', color: 'var(--og-color-primary, #047857)', fontWeight: 600, display: 'block', marginTop: '2px' }}>
-              {money(body.discountValue)}
-            </span>
-          )}
-        </label>
-        <label>
-          Giảm tối đa (đ)
-          <input type="number" required={body.discountType === 'PERCENTAGE'} min={1} step="1" value={body.maxDiscountAmount ?? ''} onChange={e => field('maxDiscountAmount', e.target.value ? Number(e.target.value) : null)} />
-          {body.maxDiscountAmount && body.maxDiscountAmount > 0 && (
-            <span style={{ fontSize: '0.8rem', color: 'var(--og-color-primary, #047857)', fontWeight: 600, display: 'block', marginTop: '2px' }}>
-              {money(body.maxDiscountAmount)}
-            </span>
-          )}
-        </label>
-        <label>
-          Đơn tối thiểu (đ)
-          <input type="number" required min={0} step="1" value={body.minOrderAmount} onChange={e => field('minOrderAmount', Number(e.target.value))} />
-          {body.minOrderAmount > 0 && (
-            <span style={{ fontSize: '0.8rem', color: 'var(--og-color-primary, #047857)', fontWeight: 600, display: 'block', marginTop: '2px' }}>
-              {money(body.minOrderAmount)}
-            </span>
-          )}
-        </label>
-        <label>Số lượt phát<input type="number" required min={1} max={1000000} step="1" value={body.quantity} onChange={e => field('quantity', Number(e.target.value))} /></label>
-        <label>Phạm vi<Select hideLabel label="Phạm vi" value={String(body.scope)} onChange={value => { field('scope', value as Save['scope']); if (value === 'CHECKOUT') field('productIds', []); }} options={[({ value: "CHECKOUT", label: "Toàn đơn" }), ({ value: "PRODUCTS", label: "Sản phẩm cụ thể" })]} disabled={body.voucherType === 'SHIPPING_DISCOUNT'} /></label>
-        {body.scope === 'PRODUCTS' && <label>ID sản phẩm, cách nhau bằng dấu phẩy<input required pattern="\d+(\s*,\s*\d+)*" value={products} onChange={e => { setProducts(e.target.value); field('productIds', e.target.value.split(',').map(v => Number(v.trim())).filter(v => v > 0)); }} /><small>Server kiểm tra sản phẩm đang mở bán.</small></label>}
-        <label>Bắt đầu<input type="datetime-local" required value={localDate(body.startTime)} onChange={e => { if (e.target.value) field('startTime', new Date(e.target.value).toISOString()); }} /></label>
-        <label>Kết thúc<input type="datetime-local" required value={localDate(body.endTime)} onChange={e => { if (e.target.value) field('endTime', new Date(e.target.value).toISOString()); }} /></label>
-        <label className="og-vouchers__check"><input type="checkbox" checked={body.active} onChange={e => field('active', e.target.checked)} />Bật nhận và cấp mới</label>
-        <label className="og-vouchers__check"><input type="checkbox" checked={body.selfClaim} onChange={e => field('selfClaim', e.target.checked)} />Cho phép khách tự nhận</label>
-      </div></fieldset><div className="og-vouchers__actions"><button className="og-button og-button--primary" disabled={busy}>{busy ? 'Đang lưu…' : 'Lưu chương trình'}</button><button type="button" className="og-button og-button--secondary" disabled={busy} onClick={() => setEditor(null)}>Đóng</button></div>
-    </form>}
-    <div className="og-vouchers__filters"><label>Tìm chương trình<input placeholder="Mã hoặc tên voucher" value={query} onChange={e => setQuery(e.target.value)} /></label><label>Trạng thái<Select hideLabel label="Trạng thái" value={String(status)} onChange={value => setStatus(value)} options={[({ value: "ALL", label: "Tất cả" }), ({ value: "ACTIVE", label: "Đang bật" }), ({ value: "PAUSED", label: "Dừng phát" }), ({ value: "EXPIRED", label: "Hết hạn" })]} /></label></div>
-    {data.loading && <p role="status">Đang tải chương trình…</p>}{data.error && <p role="alert">{data.error} <button onClick={data.reload}>Thử lại</button></p>}
-    <div className="og-vouchers__grid">{data.data?.filter(c => `${c.code} ${c.title}`.toLowerCase().includes(query.toLowerCase()) && (status === 'ALL' || (status === 'EXPIRED' ? new Date(c.endTime).getTime() <= now : status === 'ACTIVE' ? c.active : !c.active))).map(c => <article key={c.id} className="og-voucher-card"><span className="og-voucher-card__code">{c.code}</span><h2>{c.title}</h2><strong>{benefit(c)}</strong><p>{c.active ? 'Đang bật' : 'Dừng phát'} · {c.selfClaim ? 'Khách tự nhận' : 'KTV cấp trực tiếp'}</p><p>Đã cấp {c.issued}/{c.quantity} · Đã dùng {c.used}</p><p>{dateTime(c.startTime)} → {dateTime(c.endTime)}</p><button className="og-button og-button--secondary" disabled={busy} onClick={() => edit(c)}>Chỉnh sửa</button></article>)}</div>
-    {data.data && !data.data.filter(c => `${c.code} ${c.title}`.toLowerCase().includes(query.toLowerCase()) && (status === 'ALL' || (status === 'EXPIRED' ? new Date(c.endTime).getTime() <= now : status === 'ACTIVE' ? c.active : !c.active))).length && <p className="og-vouchers__empty">Không có chương trình phù hợp.</p>}
-  </section>;
+  const list = !data.data ? (data.loading ? <LoadingSkeleton height={260} /> : null) : rows.length === 0 ? (
+    <EmptyState title="Không có chương trình phù hợp" description="Thử đổi từ khóa, trạng thái hoặc tạo chương trình mới." />
+  ) : (
+    <section className="og-cx-panel" aria-label="Danh sách chương trình">
+      <DataTable
+        caption="Chương trình voucher"
+        rows={rows}
+        rowKey={(item) => item.id}
+        isSelected={(item) => editing !== 'new' && editing?.id === item.id}
+        columns={[
+          { key: 'code', header: 'Chương trình', render: (item) => <><strong>{item.code}</strong><small>{item.title}</small></> },
+          { key: 'benefit', header: 'Ưu đãi', render: (item) => <>{benefit(item, formatVnd)}<small>{item.minOrderAmount > 0 ? `Đơn từ ${formatVnd(item.minOrderAmount)}` : 'Mọi giá trị đơn'}{item.scope === 'PRODUCTS' && ` · ${item.productIds.length} sản phẩm`}</small></> },
+          { key: 'issued', header: 'Đã phát', render: (item) => <>{formatNumber(item.issued)}/{formatNumber(item.quantity)}<small>Đã dùng {formatNumber(item.used)}</small></> },
+          { key: 'time', header: 'Thời gian', render: (item) => <>{dateTime(item.startTime)}<small>đến {dateTime(item.endTime)}</small></> },
+          { key: 'phase', header: 'Trạng thái', render: (item) => <><Badge variant={PHASES[phaseOf(item, now)].variant}>{PHASES[phaseOf(item, now)].label}</Badge><small>{item.selfClaim ? 'Khách tự nhận' : 'KTV cấp'}</small></> },
+          { key: 'edit', header: <span className="og-sr-only">Thao tác</span>, align: 'end', render: (item) => <Button variant="outline" size="sm" aria-label={`Chỉnh sửa ${item.code}`} onClick={() => edit(item)}>Sửa</Button> },
+        ]}
+      />
+    </section>
+  );
+
+  return (
+    <section className="og-cx-page" aria-label="Chương trình voucher">
+      <PageHeader title="Chương trình voucher" description="Tạo chính sách ưu đãi. KTV cấp và thu hồi voucher trong ví khách hàng theo chương trình đang bật." actions={<Button onClick={() => edit('new')}>Tạo chương trình</Button>} />
+      {success && <Alert type="success" role="status">{success}</Alert>}
+      {data.error && <Alert type="danger">{data.error} <Button variant="outline" size="sm" onClick={data.reload}>Thử lại</Button></Alert>}
+      <div className="og-cx-tabs" role="group" aria-label="Trạng thái chương trình">
+        {tabs.map(([key, label, total]) => <button key={key} type="button" aria-pressed={phase === key} onClick={() => setPhase(key)}>{label}{data.data && ` (${total})`}</button>)}
+      </div>
+      <div className="og-cx-filters"><input type="search" className="og-input" aria-label="Tìm chương trình" placeholder="Mã hoặc tên chương trình…" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+      {editing ? (
+        <div className="og-cx-wide">
+          <div className="og-cx-stack">{list}</div>
+          <Editor
+            key={editing === 'new' ? 'new' : editing.id}
+            campaign={editing === 'new' ? null : editing}
+            onClose={() => setEditing(null)}
+            onSaved={(saved) => {
+              setEditing(null);
+              setSuccess(`Đã lưu ${saved.code}. Chương trình ${saved.active ? 'đang được bật' : 'đang dừng phát'}.`);
+              data.reload();
+            }}
+          />
+        </div>
+      ) : list}
+    </section>
+  );
 }

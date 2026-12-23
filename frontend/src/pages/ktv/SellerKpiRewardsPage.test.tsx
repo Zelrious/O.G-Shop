@@ -121,7 +121,7 @@ describe('SellerKpiRewardsPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Người bán #102')).toBeInTheDocument();
-      expect(screen.getByText('200.000 Xu')).toBeInTheDocument();
+      expect(screen.getByText('200,000 Xu')).toBeInTheDocument();
     });
 
     // Dry-run evaluation
@@ -141,7 +141,7 @@ describe('SellerKpiRewardsPage', () => {
 
     await waitFor(() => {
       expect(approveSpy).toHaveBeenCalledWith(sampleEval.evaluationId, 'Đạt chuẩn');
-      expect(screen.getByText(/Đã phê duyệt và cấp 200\.000 Xu cho người bán #102/i)).toBeInTheDocument();
+      expect(screen.getByText(/Đã phê duyệt và cấp 200,000 Xu cho người bán #102/i)).toBeInTheDocument();
     });
 
     // Grant History & Clawback
@@ -165,7 +165,7 @@ describe('SellerKpiRewardsPage', () => {
           reason: 'Phát hiện gian lận đơn ảo',
         }),
       );
-      expect(screen.getByText(/Đã thu hồi 200\.000 Xu từ người bán #102/i)).toBeInTheDocument();
+      expect(screen.getByText(/Đã thu hồi 200,000 Xu từ người bán #102/i)).toBeInTheDocument();
     });
   });
 

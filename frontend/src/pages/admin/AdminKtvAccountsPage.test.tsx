@@ -54,11 +54,11 @@ describe('AdminKtvAccountsPage (UC66 Real API)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Trần Minh KTV')).toBeInTheDocument();
-      expect(screen.getByText('25 vụ')).toBeInTheDocument();
+      expect(screen.getByRole('cell', { name: '25' })).toBeInTheDocument();
     });
 
     // Create new KTV
-    fireEvent.click(screen.getByRole('button', { name: /Tạo tài khoản KTV mới/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tạo tài khoản KTV' }));
     fireEvent.change(screen.getByLabelText(/Họ và tên KTV/i), { target: { value: 'Lê Thị Hoa' } });
     fireEvent.change(screen.getByLabelText(/Email làm việc/i), { target: { value: 'ktv.hoa@ogshop.vn' } });
     fireEvent.change(screen.getByLabelText(/Mật khẩu khởi tạo/i), { target: { value: 'StrongPass123' } });
@@ -74,9 +74,14 @@ describe('AdminKtvAccountsPage (UC66 Real API)', () => {
 
     // Deactivate KTV
     fireEvent.click(screen.getByRole('button', { name: 'Thao tác cho Trần Minh KTV' }));
-    fireEvent.click(screen.getByText('Vô hiệu hóa tài khoản'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Vô hiệu hóa tài khoản' }));
+    // Lý do chỉ có khoảng trắng bị chặn và hộp thoại vẫn mở
+    fireEvent.change(screen.getByLabelText(/Lý do/i), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Vô hiệu hóa' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Vui lòng nhập lý do vô hiệu hóa.');
+    expect(statusSpy).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/Lý do/i), { target: { value: 'Chuyển bộ phận khác' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận vô hiệu hóa' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Vô hiệu hóa' }));
 
     await waitFor(() => {
       expect(statusSpy).toHaveBeenCalledWith(40, { status: 'DEACTIVATED', reason: 'Chuyển bộ phận khác' });

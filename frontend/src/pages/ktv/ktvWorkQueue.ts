@@ -102,7 +102,8 @@ async function loadDisputes(isKtvRole: boolean): Promise<WorkQueue> {
   const query = { status: 'WAITING_KTV_REVIEW', size: TAKE };
   const first = await disputeApi.getDisputes({ ...query, page: 0 });
   // Máy chủ trả tranh chấp mới trước, nên việc chờ lâu nhất nằm ở trang cuối.
-  const last = first.totalPages > 1 ? (await disputeApi.getDisputes({ ...query, page: first.totalPages - 1 })).items : [];
+  const lastPage = Math.ceil(first.total / first.size) - 1;
+  const last = lastPage > 0 ? (await disputeApi.getDisputes({ ...query, page: lastPage })).items : [];
   const legacy = [...new Map([...first.items, ...last].map((item) => [item.disputeId, item])).values()];
 
   const returns = new Map<number, ReturnCaseDetail & { round: 1 | 2 }>();
@@ -119,7 +120,7 @@ async function loadDisputes(isKtvRole: boolean): Promise<WorkQueue> {
   }
 
   return {
-    total: first.totalElements + returns.size,
+    total: first.total + returns.size,
     items: [
       ...legacy.map((item): WorkItem => ({
         id: `dispute-${item.disputeId}`,

@@ -33,8 +33,7 @@ describe('KtvLayoutShell Component', () => {
       items: [],
       page: 0,
       size: 1,
-      totalElements: 2,
-      totalPages: 2,
+      total: 2,
     });
     vi.spyOn(returnCaseApi, 'getKtvWorkQueue').mockImplementation(async (scope, round) => {
       if (scope === 'AVAILABLE' && round === 1) return [stubCase(10, 'OPEN'), stubCase(11, 'OPEN')];
