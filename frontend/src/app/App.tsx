@@ -44,6 +44,7 @@ import {
   KtvUsersPage,
   KtvDisputesPage,
   KtvKycPage,
+  KtvWorkQueuePage,
   KtvComplaintsPage,
   KtvVouchersPage,
   KtvChatModerationPage,
@@ -222,7 +223,7 @@ export function App() {
                     </ProtectedRoute>
                   }
                 >
-                  <Route path="/ktv" element={<ModerationPage />} />
+                  <Route path="/ktv" element={<KtvWorkQueuePage />} />
                   <Route path="/ktv/moderation" element={<ModerationPage />} />
                   <Route path="/moderation" element={<ModerationPage />} />
                   <Route path="/ktv/escrow" element={<KtvEscrowPage />} />

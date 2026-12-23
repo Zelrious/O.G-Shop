@@ -1,3 +1,4 @@
+export * from './KtvWorkQueuePage';
 export * from './KtvEscrowPage';
 export * from './KtvEscrowOrderDetailPage';
 export * from './KtvUsersPage';

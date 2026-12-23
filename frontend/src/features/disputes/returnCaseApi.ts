@@ -22,7 +22,7 @@ export interface ReturnCaseDetail {
   createdBy?: number | null;
   returnShipment?: { deliveryMethod: string; trackingNumber?: string | null } | null;
   pendingEvidenceRequest?: { requestId: string; reason: string; deadlineAt: string } | null;
-  currentRound?: { validDamageRequestAt?: string | null } | null;
+  currentRound?: { roundNo?: number | null; ktvDueAt?: string | null; validDamageRequestAt?: string | null } | null;
   fullDescription?: string | null;
   evidence?: { evidenceId: string; objectKey?: string | null; mediaType?: string; textContent?: string }[];
   events?: { eventId: string; eventType: string; reason: string; metadata?: string; occurredAt: string }[];

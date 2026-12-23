@@ -210,73 +210,25 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   if (selectedCount === 0) return null;
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '12px',
-        padding: '12px 18px',
-        background: 'var(--og-color-primary-light)',
-        border: '1px solid var(--og-color-border)',
-        borderRadius: '10px',
-        marginBottom: '16px',
-        boxShadow: '0 2px 4px rgba(37, 99, 235, 0.05)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minWidth: '24px',
-            height: '24px',
-            borderRadius: '12px',
-            background: 'var(--og-color-primary)',
-            color: 'var(--og-color-surface)',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            padding: '0 6px',
-          }}
-        >
-          {selectedCount}
-        </span>
-        <span style={{ fontSize: '0.9rem', color: 'var(--og-color-text-primary)', fontWeight: 600 }}>
-          Đã chọn <strong>{selectedCount}</strong> hàng
-        </span>
-        <button
-          type="button"
-          onClick={onClearSelection}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--og-color-primary)',
-            fontSize: '0.84rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-            textDecoration: 'underline',
-            padding: '2px 6px',
-          }}
-        >
-          Bỏ chọn tất cả
-        </button>
+    <div className="og-bulk-bar">
+      <div>
+        <span>Đã chọn <strong>{selectedCount}</strong></span>
+        <button type="button" onClick={onClearSelection}>Bỏ chọn tất cả</button>
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        {actions.map((action, idx) => {
-          return (
-            <Button key={idx}
-              type="button"
-              disabled={action.disabled}
-              onClick={action.onClick}
-              variant={action.variant === 'primary' ? 'primary' : action.variant === 'danger' ? 'danger-outline' : 'secondary'}>
-              {action.icon}
-              <span>{action.label}</span>
-            </Button>
-          );
-        })}
+      <div>
+        {actions.map((action) => (
+          <Button
+            key={action.label}
+            type="button"
+            size="sm"
+            disabled={action.disabled}
+            onClick={action.onClick}
+            variant={action.variant === 'primary' ? 'primary' : action.variant === 'danger' ? 'danger-outline' : 'secondary'}
+          >
+            {action.icon}
+            {action.label}
+          </Button>
+        ))}
       </div>
     </div>
   );

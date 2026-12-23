@@ -126,12 +126,6 @@
 .og-utility-empty p { margin: 8px 0; }
 .og-utility-error { font-size: 12px; padding: 8px; color: var(--og-color-danger); }
 .og-utility-footer { width: 100%; display: block; padding: 10px; margin-top: 8px; background: var(--og-color-bg-subtle); color: var(--og-color-primary); border: 0; border-radius: 8px; text-align: center; font: inherit; font-size: 13px; font-weight: 600; text-decoration: none; cursor: pointer; }
-.og-console-utilities { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 18px; }
-.og-admin-shell, .og-admin-content { background: var(--og-color-bg); color: var(--og-color-text-primary); font-family: var(--og-font-sans); }
-.og-admin-sidebar { background: var(--og-color-surface); border-color: var(--og-color-border); }
-.og-admin-sidebar__item { color: var(--og-color-text-secondary); }
-.og-admin-sidebar__item:hover { background: var(--og-color-surface-subtle); color: var(--og-color-text-primary); }
-.og-admin-sidebar__item--active { background: var(--og-color-primary-light); color: var(--og-color-primary); border-color: var(--og-color-border); }
 .og-home-hero { padding: 22px 24px; background: var(--og-color-surface); border: 1px solid var(--og-color-border); color: var(--og-color-text-primary); border-radius: var(--og-radius-lg); box-shadow: var(--og-shadow-sm); }
 .og-home-hero__main { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr); gap: 28px; align-items: center; }
 .og-home-hero__intro { min-width: 0; }

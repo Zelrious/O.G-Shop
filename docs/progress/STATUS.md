@@ -1,5 +1,9 @@
 # Project Status
 
+## Làm lại giao diện KTV và Admin (đợt 3/6) — TASK-0159 / 2026-12-23
+
+- Khung mới cho không gian KTV và Admin: menu chia nhóm, thanh trên hiện vị trí trang, menu mở đè trên màn hẹp; Admin có lại mục "Sự cố vận đơn GHN". Thêm bộ component console dùng chung. Đã làm lại Kiểm duyệt tin, Duyệt eKYC, Khiếu nại, Escrow, Người dùng, Voucher KTV, Thưởng KPI và thêm trang Việc cần làm tại `/ktv`; các trang Admin, Kiểm duyệt tin nhắn, Tranh chấp chưa đổi. Chưa commit, chưa chạy với backend thật. [Task](active/TASK-0159-console-redesign-v2.md)
+
 ## Người bán hết hạn eKYC: tạm ngưng bán, nhắc hạn, làm lại — TASK-0158 / 2026-12-15
 
 - Một luật cho mọi tin (cả tin cũ 1 món): Người bán phải có eKYC còn hạn (tối đa 3 tháng) mới đăng và bán được. Hết hạn thì tin tự ẩn khỏi tìm kiếm, gợi ý, trang Người bán; trang chi tiết báo "Người bán đang tạm ngưng bán…" và khóa nút mua; mua/đặt giỏ → 409 `SELLER_EKYC_EXPIRED`; không gửi, mở bán hay đóng phí tin. KTV duyệt eKYC mới là tin tự hiện lại.

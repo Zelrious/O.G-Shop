@@ -120,13 +120,13 @@ describe('SellerKpiRewardsPage', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Seller #102')).toBeInTheDocument();
+      expect(screen.getByText('Người bán #102')).toBeInTheDocument();
       expect(screen.getByText('200.000 Xu')).toBeInTheDocument();
     });
 
     // Dry-run evaluation
     fireEvent.change(screen.getByLabelText(/^ID Người bán \*/i), { target: { value: '102' } });
-    fireEvent.click(screen.getByRole('button', { name: /Chạy thử \(Dry-run\)/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Chạy thử' }));
 
     await waitFor(() => {
       expect(evalSpy).toHaveBeenCalledWith(expect.objectContaining({ sellerId: 102, dryRun: true }));
@@ -134,24 +134,24 @@ describe('SellerKpiRewardsPage', () => {
     });
 
     // Approve & Grant
-    fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt & Cấp xu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt và cấp xu cho người bán #102' }));
     fireEvent.change(screen.getByLabelText(/Ghi chú phê duyệt/i), { target: { value: 'Đạt chuẩn' } });
-    const confirmButtons = screen.getAllByRole('button', { name: 'Phê duyệt & Cấp xu' });
-    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
+    expect(approveSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Phê duyệt và cấp xu' }));
 
     await waitFor(() => {
       expect(approveSpy).toHaveBeenCalledWith(sampleEval.evaluationId, 'Đạt chuẩn');
-      expect(screen.getByText(/Đã phê duyệt và cấp 200\.000 Xu cho Seller #102/i)).toBeInTheDocument();
+      expect(screen.getByText(/Đã phê duyệt và cấp 200\.000 Xu cho người bán #102/i)).toBeInTheDocument();
     });
 
     // Grant History & Clawback
     fireEvent.click(screen.getByRole('button', { name: 'Lịch sử / Thu hồi' }));
     await waitFor(() => {
       expect(grantsSpy).toHaveBeenCalledWith(102);
-      expect(screen.getByRole('button', { name: 'Thu hồi xu (Clawback)' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Thu hồi xu' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi xu (Clawback)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi xu' }));
     fireEvent.change(screen.getByLabelText(/Lý do thu hồi/i), {
       target: { value: 'Phát hiện gian lận đơn ảo' },
     });
@@ -165,7 +165,32 @@ describe('SellerKpiRewardsPage', () => {
           reason: 'Phát hiện gian lận đơn ảo',
         }),
       );
-      expect(screen.getByText(/Đã thu hồi 200\.000 Xu từ Seller #102/i)).toBeInTheDocument();
+      expect(screen.getByText(/Đã thu hồi 200\.000 Xu từ người bán #102/i)).toBeInTheDocument();
     });
+  });
+
+  it('keeps the counters complete while the table is filtered by status', async () => {
+    const list = vi.spyOn(sellerKpiApi, 'listEvaluations').mockResolvedValue([
+      sampleEval,
+      { ...sampleEval, evaluationId: 'second', sellerId: 103, status: 'INELIGIBLE', returnRatePercent: null },
+    ]);
+    render(<MemoryRouter><SellerKpiRewardsPage /></MemoryRouter>);
+    await screen.findByText('Người bán #103');
+    fireEvent.click(screen.getByRole('combobox', { name: 'Trạng thái đánh giá' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Chờ phê duyệt' }));
+    expect(screen.queryByText('Người bán #103')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Chưa đạt' }).closest('article')).toHaveTextContent('1');
+    expect(list).toHaveBeenCalledOnce();
+  });
+
+  it('allows only a dry run for the month in progress', async () => {
+    vi.spyOn(sellerKpiApi, 'listEvaluations').mockResolvedValue([]);
+    render(<MemoryRouter><SellerKpiRewardsPage /></MemoryRouter>);
+    const save = await screen.findByRole('button', { name: 'Đánh giá và lưu' });
+    expect(save).toBeEnabled();
+    fireEvent.click(screen.getByRole('combobox', { name: 'Chu kỳ' }));
+    fireEvent.click(screen.getByRole('option', { name: /đang diễn ra/ }));
+    expect(save).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Chạy thử' })).toBeEnabled();
   });
 });

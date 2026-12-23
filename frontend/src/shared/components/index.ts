@@ -10,6 +10,7 @@ export * from './Feedback/LoadingSkeleton';
 export * from './Feedback/EmptyState';
 export * from './Feedback/ErrorState';
 export * from './Dialog/ConfirmDialog';
+export * from './Dialog/Modal';
 
 export * from './Select/Select';
 export * from './DateTimePicker/DateTimePicker';
@@ -17,4 +18,4 @@ export * from './Pagination/Pagination';
 export * from './PageHeader/PageHeader';
 export * from './InfoTooltip/InfoTooltip';
 export * from './MediaLightboxModal';
-
+export * from './Console/Console';

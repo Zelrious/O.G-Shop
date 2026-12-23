@@ -1,5 +1,7 @@
-import React, { useEffect, useLayoutEffect, useRef, useId } from 'react';
+import React, { useRef, useId } from 'react';
 import { Button } from '../Button/Button';
+import { Icon } from '../Icon/Icon';
+import { useDialogFocus } from './useDialogFocus';
 
 export interface ConfirmDialogProps {
   isOpen: boolean;
@@ -9,6 +11,7 @@ export interface ConfirmDialogProps {
   cancelText?: string;
   variant?: 'danger' | 'primary' | 'warning';
   isLoading?: boolean;
+  confirmDisabled?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -21,38 +24,13 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   cancelText = 'Hủy bỏ',
   variant = 'primary',
   isLoading = false,
+  confirmDisabled = false,
   onConfirm,
   onCancel,
 }) => {
   const dialog = useRef<HTMLDivElement>(null);
-  const cancel = useRef(onCancel), loading = useRef(isLoading);
   const titleId = useId();
-  useLayoutEffect(() => { cancel.current = onCancel; loading.current = isLoading; }, [onCancel, isLoading]);
-  useEffect(() => {
-    if (!isOpen) return;
-    const previous = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
-    const focusable = () => Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not(:disabled), a[href], [tabindex="0"]') ?? []);
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !loading.current) {
-        cancel.current();
-      }
-      if (e.key === 'Tab') {
-        const items = focusable(), first = items[0], last = items.at(-1);
-        if (!first) { e.preventDefault(); dialog.current?.focus(); }
-        else if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { e.preventDefault(); last?.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-      }
-    };
-    document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', handleKeyDown);
-    (focusable()[0] ?? dialog.current)?.focus();
-    return () => {
-      document.body.style.overflow = overflow;
-      window.removeEventListener('keydown', handleKeyDown);
-      previous?.focus();
-    };
-  }, [isOpen]);
+  useDialogFocus(dialog, { isOpen, busy: isLoading, onClose: onCancel, initialFocus: 'first' });
 
   if (!isOpen) return null;
 
@@ -71,7 +49,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       <div className="og-modal-dialog">
         <div className="og-modal-dialog__header">
           <h3 id={titleId} className="og-modal-dialog__title">
-            {variant === 'danger' ? '⚠️ ' : ''}
+            {variant === 'danger' && <><Icon name="alert" size={18} />{' '}</>}
             {title}
           </h3>
         </div>
@@ -87,6 +65,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
             size="sm"
             onClick={onConfirm}
             isLoading={isLoading}
+            disabled={confirmDisabled}
           >
             {confirmText}
           </Button>

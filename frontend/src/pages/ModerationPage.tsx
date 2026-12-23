@@ -1,7 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { ApiError, listingApi, ModerationProduct } from '../features/listing';
 import { ModerationWorkbench } from '../features/listing/components/ModerationWorkbench';
-import '../features/listing/review.css';
 
 function isConflictError(err: unknown): boolean {
   if (err instanceof ApiError) {
@@ -132,15 +131,15 @@ export const ModerationPage: React.FC = () => {
   };
 
   const handleRejectSubmit = async (item: ModerationProduct) => {
-    if (inFlightRef.current.has(item.productId)) return;
+    if (inFlightRef.current.has(item.productId)) return false;
     const trimmed = rejectReason.trim();
     if (!trimmed) {
       setError('Vui lòng nhập lý do từ chối tin đăng (không được để trống hoặc chỉ có khoảng trắng).');
-      return;
+      return false;
     }
     if (trimmed.length > 500) {
       setError(`Lý do từ chối không được vượt quá 500 ký tự (hiện tại: ${trimmed.length} ký tự).`);
-      return;
+      return false;
     }
 
     inFlightRef.current.add(item.productId);
@@ -156,7 +155,7 @@ export const ModerationPage: React.FC = () => {
         commandKey,
       });
       clearCommandKey('rej', item.productId, item.version, trimmed);
-      setSuccessMessage(res.message || `Đã từ chối tin #${item.productId}. Tin đã chuyển sang trạng thái REJECTED.`);
+      setSuccessMessage(res.message || `Đã từ chối tin #${item.productId}. Người bán có thể sửa và gửi duyệt lại.`);
       setRejectReasonId(null);
       setRejectReason('');
       if ((queueVersionsRef.current.get(item.productId) ?? Number.POSITIVE_INFINITY) <= item.version) {
@@ -169,12 +168,14 @@ export const ModerationPage: React.FC = () => {
         next.delete(item.productId);
         return next;
       });
+      return true;
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : 'Từ chối tin thất bại.';
       setError(errMsg);
       if (isConflictError(err)) {
         setIsConflict(true);
       }
+      return false;
     } finally {
       inFlightRef.current.delete(item.productId);
       setActionLoadingId(null);

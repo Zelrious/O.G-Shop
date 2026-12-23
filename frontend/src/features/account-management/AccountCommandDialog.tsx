@@ -1,9 +1,15 @@
-import { Select } from '../../shared/components/Select/Select';
-import { useEffect, useRef, useState } from 'react';
-import { Alert } from '../../shared/components';
+import { useRef, useState } from 'react';
+import { Alert, Button, Modal, OptionCards, ReasonField, Select } from '../../shared/components';
 import { accountApi, actionLabels, scopeLabels, type AccountAction, type AccountCommand, type AccountDetail, type AccountScope } from './accountApi';
-import '../listing/review.css';
-import './accounts.css';
+
+const ACTION_NOTES: Record<AccountAction, string> = {
+  RESTRICT: 'Chỉ chặn một phạm vi (đăng tin, mua hàng, nhắn tin…). Các phần khác vẫn dùng bình thường.',
+  LOCK: 'Chặn mọi hoạt động mới. Vẫn đăng nhập để hoàn tất đơn hàng và khiếu nại cũ.',
+  DEACTIVATE: 'Ngừng toàn bộ hoạt động mới, giữ nguyên dữ liệu và lịch sử giao dịch.',
+  ACTIVATE: 'Khôi phục hoạt động bình thường. Hạn chế riêng vẫn giữ đến khi được gỡ hoặc hết hạn.',
+  LIFT: 'Bỏ một hạn chế riêng đang áp dụng.',
+  COMPENSATE: 'Bù hạn phản hồi hồ sơ đúng bằng thời gian hệ thống gián đoạn. Không đổi thời hạn hạn chế.',
+};
 interface Props { detail: AccountDetail; initialAction: AccountAction; onClose: () => void; onDone: (message: string) => void }
 export function AccountCommandDialog({ detail, initialAction, onClose, onDone }: Props) {
   const [action, setAction] = useState(initialAction);
@@ -17,15 +23,8 @@ export function AccountCommandDialog({ detail, initialAction, onClose, onDone }:
   const [outageIndex, setOutageIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const dialog = useRef<HTMLDivElement>(null);
   const inFlight = useRef(false);
   const command = useRef<{ signature: string; key: string } | null>(null);
-  useEffect(() => {
-    const prior = document.activeElement as HTMLElement | null;
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden'; dialog.current?.focus();
-    return () => { document.body.style.overflow = overflow; prior?.focus(); };
-  }, []);
   const submit = async () => {
     if (inFlight.current || !reason.trim()) return;
     const data: Omit<AccountCommand, 'commandKey'> = { action, reason: reason.trim(), expectedVersion: detail.user.version };
@@ -58,55 +57,37 @@ export function AccountCommandDialog({ detail, initialAction, onClose, onDone }:
   };
   const retryPayload = useRef<{ signature: string; data: Omit<AccountCommand, 'commandKey'> } | null>(null);
 
-  const getActionExplanation = (act: AccountAction) => {
-    switch (act) {
-      case 'RESTRICT':
-        return 'Hạn chế chức năng (RESTRICT): Chỉ giới hạn phạm vi tính năng được chọn (Đăng tin, Mua hàng, Nhắn tin, v.v.). Tài khoản vẫn hoạt động ở các phần khác, vẫn đăng nhập và tiếp tục xử lý các đơn hàng/nghĩa vụ cũ.';
-      case 'LOCK':
-        return 'Khóa hoạt động mới (LOCK): Chặn toàn bộ giao dịch hoặc hoạt động tạo mới. Tài khoản bị khóa vẫn đăng nhập vào hệ thống để tra cứu và hoàn tất các đơn hàng, khiếu nại hoặc nghĩa vụ cũ còn dang dở.';
-      case 'DEACTIVATE':
-        return 'Ngừng mềm (DEACTIVATE): Ngừng toàn bộ hoạt động mới. Dữ liệu tài khoản và lịch sử giao dịch được bảo toàn nguyên vẹn để phục vụ nghĩa vụ cũ và đối soát.';
-      case 'ACTIVATE':
-        return 'Kích hoạt lại (ACTIVATE): Khôi phục trạng thái hoạt động bình thường của tài khoản. Các hạn chế tính năng riêng biệt (nếu có) vẫn được giữ cho đến khi được gỡ bỏ hoặc hết hạn.';
-      case 'LIFT':
-        return 'Gỡ bỏ hạn chế (LIFT): Hủy bỏ hạn chế chức năng cụ thể đã áp dụng trước đó.';
-      case 'COMPENSATE':
-        return 'Bù hạn thời gian (COMPENSATE): Chỉ bù đúng khoảng thời gian hệ thống gián đoạn đã xác nhận cho hạn phản hồi hồ sơ khiếu nại. Không thay đổi thời hạn hạn chế tài khoản.';
-      default:
-        return 'Biện pháp chỉ chặn chức năng tương ứng. Không tự hủy đơn, hoàn tiền hoặc trừ điểm uy tín.';
-    }
-  };
+  const options = detail.allowedActions.map((value) => ({ value, title: actionLabels[value], description: ACTION_NOTES[value] }));
 
-  return <div className="og-modal-backdrop" onClick={() => { if (!busy) onClose(); }}><div className="og-fee-dialog og-account-dialog" role="dialog" aria-modal="true" aria-labelledby="account-command-title" ref={dialog} tabIndex={-1}
-    onClick={e => e.stopPropagation()} onKeyDown={e => {
-      if (e.key === 'Escape' && !busy) onClose();
-      if (e.key === 'Tab') {
-        const nodes = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled)');
-        if (!nodes?.length) { e.preventDefault(); return; }
-        const first = nodes[0], last = nodes[nodes.length - 1];
-        if (e.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && (document.activeElement === last || document.activeElement === dialog.current)) { e.preventDefault(); first.focus(); }
+  return (
+    <Modal
+      title={`Biện pháp cho ${detail.user.fullName} #${detail.user.userId}`}
+      closeLabel="Đóng quyết định"
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose} disabled={busy}>Hủy</Button>
+          <Button type="submit" form="account-command" disabled={busy || !reason.trim()}>{busy ? 'Đang ghi nhận...' : 'Xác nhận quyết định'}</Button>
+        </>
       }
-    }}>
-    <header><div><span className="og-eyebrow">QUYẾT ĐỊNH TÀI KHOẢN</span><h2 id="account-command-title">Xác nhận biện pháp</h2></div><button className="og-button og-button--ghost" onClick={onClose} disabled={busy} aria-label="Đóng quyết định">×</button></header>
-    <p><strong>{detail.user.fullName}</strong> · #{detail.user.userId}</p>
-    <form onSubmit={e => { e.preventDefault(); void submit(); }}>
-      <label>Biện pháp<Select hideLabel label="Biện pháp" value={String(action)} onChange={value => setAction(value as AccountAction)} options={[...detail.allowedActions.map(a => ({ value: String(a), label: actionLabels[a] }))]} disabled={busy} /></label>
-      {action === 'RESTRICT' && <label>Phạm vi hạn chế<Select hideLabel label="Phạm vi hạn chế" value={String(scope)} onChange={value => setScope(value as AccountScope)} options={[...detail.allowedScopes.map(s => ({ value: String(s), label: scopeLabels[s] }))]} disabled={busy} /></label>}
-      {action === 'LIFT' && <label>Hạn chế cần gỡ<Select hideLabel label="Hạn chế cần gỡ" value={String(restrictionId)} onChange={value => setRestrictionId(value)} options={[...activeRestrictions.map(r => ({ value: String(r.id), label: `${scopeLabels[r.scope] || r.scope} · ${r.reason}` }))]} disabled={busy} /></label>}
-      {action === 'LOCK' && <label className="og-account-check"><input type="checkbox" checked={temporary} onChange={e => setTemporary(e.target.checked)} disabled={busy} />Khóa tạm thời</label>}
-      {(action === 'RESTRICT' || action === 'LOCK' && temporary) && <label>Thời hạn<Select hideLabel label="Thời hạn" value={String(weeks)} onChange={value => setWeeks(Number(value))} options={[...detail.allowedWeeks.map(w => ({ value: String(w), label: `${w} tuần` }))]} disabled={busy} /></label>}
-      {action === 'COMPENSATE' && <><label>Hồ sơ đơn cũ cần bù hạn<Select hideLabel label="Hồ sơ đơn cũ cần bù hạn" value={String(caseId)} onChange={value => setCaseId(Number(value))} options={[...detail.cases.filter(c => c.canCompensate).map(c => ({ value: String(c.caseId), label: `Hồ sơ #${c.caseId} · Đơn #${c.orderId}` }))]} disabled={busy} /></label>
-        <label>Khoảng gián đoạn đã được xác nhận<Select hideLabel label="Khoảng gián đoạn đã được xác nhận" value={String(outageIndex)} onChange={value => setOutageIndex(Number(value))} options={[...detail.outages.map((o, i) => ({ value: String(i), label: `Lỗi #${o.systemCaseId} · ${new Date(o.affectedFrom).toLocaleString('vi-VN')} → ${new Date(o.affectedUntil).toLocaleString('vi-VN')}` }))]} disabled={busy} /></label></>}
-      <label>Lý do quyết định<textarea rows={4} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} disabled={busy} placeholder="Nêu căn cứ, phần đã kiểm tra và lý do áp dụng..." required /></label>
-      <Alert type="warning">
-        <p style={{ margin: 0 }}>{getActionExplanation(action)}</p>
-        <p style={{ margin: '6px 0 0', fontSize: '0.82rem' }}>
-          Lưu ý: Biện pháp không tự hủy đơn, hoàn tiền hoặc trừ điểm uy tín. Tài khoản bị hạn chế hoặc khóa vẫn đăng nhập và xử lý nghĩa vụ cũ được.
-        </p>
-      </Alert>
-      {error && <div role="alert"><Alert type="danger">{error}</Alert><p>Chưa xác nhận hoàn tất. Nếu dữ liệu đã thay đổi, đóng hộp này và làm mới hồ sơ.</p></div>}
-      <footer><button type="button" className="og-button og-button--outline" onClick={onClose} disabled={busy}>Hủy</button><button className="og-button og-button--primary" disabled={busy || !reason.trim()}>{busy ? 'Đang ghi nhận...' : 'Xác nhận quyết định'}</button></footer>
-    </form>
-  </div></div>;
+    >
+      <form id="account-command" className="og-cx-stack" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
+        <OptionCards legend="Biện pháp" options={options} value={action} onChange={setAction} disabled={busy} />
+        {action === 'RESTRICT' && <Select label="Phạm vi hạn chế" value={scope} onChange={(value) => setScope(value as AccountScope)} options={detail.allowedScopes.map((value) => ({ value, label: scopeLabels[value] }))} disabled={busy} />}
+        {action === 'LIFT' && <Select label="Hạn chế cần gỡ" value={restrictionId} onChange={setRestrictionId} options={activeRestrictions.map((item) => ({ value: item.id, label: scopeLabels[item.scope] || item.scope, description: item.reason }))} disabled={busy} />}
+        {action === 'LOCK' && <label className="og-cx-check"><input type="checkbox" checked={temporary} onChange={(event) => setTemporary(event.target.checked)} disabled={busy} />Khóa tạm thời</label>}
+        {(action === 'RESTRICT' || (action === 'LOCK' && temporary)) && <Select label="Thời hạn" value={String(weeks)} onChange={(value) => setWeeks(Number(value))} options={detail.allowedWeeks.map((value) => ({ value: String(value), label: `${value} tuần` }))} disabled={busy} />}
+        {action === 'COMPENSATE' && (
+          <>
+            <Select label="Hồ sơ đơn cũ cần bù hạn" value={String(caseId)} onChange={(value) => setCaseId(Number(value))} options={detail.cases.filter((item) => item.canCompensate).map((item) => ({ value: String(item.caseId), label: `Hồ sơ #${item.caseId} · Đơn #${item.orderId}` }))} disabled={busy} />
+            <Select label="Khoảng gián đoạn đã được xác nhận" value={String(outageIndex)} onChange={(value) => setOutageIndex(Number(value))} options={detail.outages.map((item, index) => ({ value: String(index), label: `Lỗi #${item.systemCaseId} · ${new Date(item.affectedFrom).toLocaleString('vi-VN')} → ${new Date(item.affectedUntil).toLocaleString('vi-VN')}` }))} disabled={busy} />
+          </>
+        )}
+        <ReasonField id="account-command-reason" label="Lý do quyết định" maxLength={500} value={reason} onChange={setReason} disabled={busy} placeholder="Nêu căn cứ, phần đã kiểm tra và lý do áp dụng..." hint="Bắt buộc. Người dùng thấy lý do này." />
+        <Alert type="info" role="note">Biện pháp không tự hủy đơn, hoàn tiền hoặc trừ điểm uy tín. Tài khoản bị hạn chế hoặc khóa vẫn đăng nhập và xử lý nghĩa vụ cũ được.</Alert>
+        {error && <Alert type="danger"><strong>{error}</strong><br />Chưa xác nhận hoàn tất. Nếu dữ liệu đã thay đổi, đóng hộp này và làm mới hồ sơ.</Alert>}
+      </form>
+    </Modal>
+  );
 }

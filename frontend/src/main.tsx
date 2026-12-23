@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './app/App'
 import './app/styles.css'
 import './shared/components/ui-system.css'
+import './shared/components/Console/console.css'
 
 const rootElement = document.getElementById('root')
 

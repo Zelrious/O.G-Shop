@@ -1,8 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { listingApi } from '../listingApi';
 import type { ModerationProduct } from '../types';
-import { Alert, EmptyState, PageHeader, Pagination } from '../../../shared/components';
+import {
+  Alert, Badge, Button, ConfirmDialog, DecisionBar, DetailPanel, DetailSection, EmptyState, InfoList, PageHeader,
+  Pagination, QueueItem, QueueLayout, QueuePanel, ReasonField, Timeline,
+} from '../../../shared/components';
 import { BulkActionBar, TableCheckbox } from '../../../shared/layout/ConsoleTableActions';
+import { ConsoleIcons } from '../../../shared/layout/ConsoleIcons';
+import { formatWaiting } from '../../../shared/utils/elapsed';
 import { CONDITION_LABELS } from '../../marketplace/types';
 
 interface Props {
@@ -11,7 +16,8 @@ interface Props {
   conflict: boolean; selectedIds: Set<number>; rejectId: number | null; reason: string;
   onRefresh: () => void; onPage: (page: number) => void; onSize: (size: number) => void;
   onToggleAll: () => void; onToggle: (id: number) => void; onClear: () => void; onBulk: () => void;
-  onApprove: (item: ModerationProduct) => void; onReject: (item: ModerationProduct) => void;
+  /** Trả true khi máy chủ đã ghi nhận, để chuyển sang tin kế tiếp. */
+  onApprove: (item: ModerationProduct) => Promise<boolean>; onReject: (item: ModerationProduct) => Promise<boolean>;
   onBeginReject: (id: number) => void; onReason: (reason: string) => void; onCancelReject: () => void;
 }
 const money = (price: number) => new Intl.NumberFormat('vi-VN').format(price) + ' ₫';
@@ -28,7 +34,7 @@ export function ModerationWorkbench(p: Props) {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailRefresh, setDetailRefresh] = useState(0);
-  const mediaFocus = useRef<HTMLDivElement>(null);
+  const mediaFocus = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!targetId) return;
     let ignore = false;
@@ -43,8 +49,12 @@ export function ModerationWorkbench(p: Props) {
 
   const item = detail?.productId === targetId ? detail : queueItem;
   const canDecide = item?.status === 'PENDING' && !p.busy && !detailLoading && !detailError;
-  const hasMedia = item?.media.some(m => m.mediaType === 'IMAGE') && item.media.some(m => m.mediaType === 'VIDEO');
+  const images = item?.media.filter(m => m.mediaType === 'IMAGE') ?? [];
+  const videos = item?.media.filter(m => m.mediaType === 'VIDEO') ?? [];
+  const hasMedia = images.length > 0 && videos.length > 0;
   const choose = (id: number) => { setSelectedId(id); p.onCancelReject(); mediaFocus.current?.focus(); };
+
+  const advance = async (decision: Promise<boolean>) => { if (await decision) setSelectedId(null); };
 
   const [inspectedIds, setInspectedIds] = useState<Set<number>>(() => new Set(targetId ? [targetId] : []));
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
@@ -59,140 +69,127 @@ export function ModerationWorkbench(p: Props) {
   const uninspectedCount = selectedItems.filter(i => !inspectedIds.has(i.productId)).length;
 
   return (
-    <section className="og-review-workspace" aria-label="Kiểm duyệt tin đăng">
-      <PageHeader eyebrow="KÊNH KỸ THUẬT VIÊN" title="Kiểm duyệt tin đăng" description="Đối chiếu nội dung và media. Tin được duyệt chỉ mở bán khi đủ phí và quyền bán." actions={<button className="og-button og-button--outline" onClick={p.onRefresh} disabled={p.isLoading || p.busy}>Làm mới danh sách</button>} />
+    <section className="og-cx-page" aria-label="Kiểm duyệt tin đăng">
+      <PageHeader title="Kiểm duyệt tin đăng" description="Đối chiếu nội dung và media. Tin được duyệt chỉ mở bán khi đủ phí và quyền bán." actions={<Button variant="outline" onClick={p.onRefresh} disabled={p.isLoading || p.busy}>Làm mới danh sách</Button>} />
       {p.success && <div role="status"><Alert type="success">{p.success}</Alert></div>}
-      {p.error && <Alert type="danger">{p.error}{p.conflict && <button className="og-button og-button--outline og-button--sm" onClick={() => { p.onRefresh(); setDetailRefresh(n => n + 1); }}>Tải lại dữ liệu mới nhất (HTTP 409)</button>}</Alert>}
-      <div className="og-review-columns">
-        <aside className="og-review-queue" aria-label="Danh sách tin chờ duyệt">
-          <div className="og-review-queue__heading"><strong>Tổng {p.total} tin chờ duyệt</strong>
-            <TableCheckbox checked={p.items.length > 0 && p.items.every(i => p.selectedIds.has(i.productId))}
+      {p.error && <Alert type="danger">{p.error}{p.conflict && <> <Button variant="outline" size="sm" onClick={() => { p.onRefresh(); setDetailRefresh(n => n + 1); }}>Tải lại dữ liệu mới nhất</Button></>}</Alert>}
+      <QueueLayout
+        queue={
+          <QueuePanel
+            label="Danh sách tin chờ duyệt"
+            title={`Tổng ${p.total} tin chờ duyệt`}
+            meta={<TableCheckbox checked={p.items.length > 0 && p.items.every(i => p.selectedIds.has(i.productId))}
               indeterminate={p.items.some(i => p.selectedIds.has(i.productId)) && !p.items.every(i => p.selectedIds.has(i.productId))}
-              onChange={p.onToggleAll} ariaLabel="Chọn tất cả tin" /></div>
-          <BulkActionBar selectedCount={p.selectedIds.size} totalCount={p.items.length} onClearSelection={p.onClear}
-            actions={[{ label: 'Duyệt nhanh các tin đã chọn', variant: 'primary', onClick: () => setShowBulkConfirm(true), disabled: p.busy || p.isLoading || p.selectedIds.size === 0 }]} />
-          {p.isLoading ? <p className="og-review-empty" aria-busy="true">Đang tải danh sách tin chờ duyệt...</p> : p.items.length === 0
-            ? <EmptyState title="Không có tin nào đang chờ duyệt" description="Bạn đã xử lý tất cả tin hiện tại." actionText="Làm mới" onAction={p.onRefresh} />
-            : <ul className="og-review-queue__list">{p.items.map(row => (
-              <li key={row.productId} className={targetId === row.productId ? 'is-selected' : ''}>
-                <TableCheckbox checked={p.selectedIds.has(row.productId)} onChange={() => p.onToggle(row.productId)} ariaLabel={`Chọn tin #${row.productId}`} />
-                <button className="og-review-queue__item" onClick={() => choose(row.productId)} aria-current={targetId === row.productId ? 'true' : undefined}>
-                  {row.media.find(m => m.mediaType === 'IMAGE') ? <ReviewImage src={row.media.find(m => m.mediaType === 'IMAGE')!.mediaUrl} alt="" /> : <span className="og-review-thumb">Ảnh</span>}
-                  <span>
-                    <small>
-                      #{row.productId} · Chờ duyệt {inspectedIds.has(row.productId) ? '· ✓ Đã xem' : '· ⚠️ Chưa xem'}
-                    </small>
-                    <strong>{row.title}</strong>
-                    <span>{money(row.listedPrice)}</span>
-                    <small>{row.sellerName || `Người bán #${row.sellerId}`}</small>
-                  </span>
-                </button>
-              </li>))}</ul>}
-          <div className="og-review-pagination"><Pagination total={p.total} page={p.page} totalPages={p.totalPages} size={p.size} onSize={p.onSize} onPage={p.onPage} disabled={p.busy || p.isLoading} /></div>
-        </aside>
-        <div className="og-review-detail" ref={mediaFocus} tabIndex={-1} aria-label="Chi tiết tin được chọn" aria-busy={detailLoading}>
-          {detailError && <Alert type="danger">{detailError}<button className="og-button og-button--outline og-button--sm" onClick={() => setDetailRefresh(n => n + 1)}>Thử lại chi tiết</button></Alert>}
-          {item ? <>
-            <header className="og-review-detail__heading"><div><span className="og-status-pill">{statusLabels[item.status] || item.status}</span><span className="og-review-meta">Bản nội dung đang xét · phiên bản {item.version}</span>
-              <h2>{item.title}</h2><p>{item.sellerName || `Người bán #${item.sellerId}`} · {item.categories?.map(c => c.categoryName).join(' · ') || item.category?.categoryName}</p></div>
-              <div className="og-review-price"><strong>{money(item.listedPrice)}</strong><span>Giá mỗi sản phẩm · số lượng {item.quantity ?? 1}</span></div></header>
-            <div className="og-review-inspection">
-              <div className="og-review-media"><h3>Ảnh và video cận cảnh</h3>
-                <p className="og-review-meta">{item.media.filter(m => m.mediaType === 'IMAGE').length} ảnh · {item.media.filter(m => m.mediaType === 'VIDEO').length} video</p>
-                <div className="og-review-gallery">{item.media.filter(m => m.mediaType === 'IMAGE').map(m => <a key={m.mediaId} href={m.mediaUrl} target="_blank" rel="noopener noreferrer" aria-label={`Xem ảnh sản phẩm ${m.displayOrder + 1}`}><ReviewImage key={m.mediaUrl} src={m.mediaUrl} alt={`Ảnh kiểm duyệt ${item.title}`} /></a>)}</div>
-                {item.media.filter(m => m.mediaType === 'VIDEO').map(m => <video key={m.mediaId} controls preload="metadata" aria-label="Video quay cận cảnh" src={m.mediaUrl} />)}
+              onChange={p.onToggleAll} ariaLabel="Chọn tất cả tin" />}
+            footer={<Pagination total={p.total} page={p.page} totalPages={p.totalPages} size={p.size} onSize={p.onSize} onPage={p.onPage} disabled={p.busy || p.isLoading} />}
+          >
+            <BulkActionBar selectedCount={p.selectedIds.size} totalCount={p.items.length} onClearSelection={p.onClear}
+              actions={[{ label: 'Duyệt nhanh các tin đã chọn', variant: 'primary', onClick: () => setShowBulkConfirm(true), disabled: p.busy || p.isLoading || p.selectedIds.size === 0 }]} />
+            {p.isLoading && p.items.length === 0 ? <p className="og-cx-empty" role="status">Đang tải danh sách tin chờ duyệt...</p> : p.items.length === 0
+              ? !p.error && <EmptyState title="Không có tin nào đang chờ duyệt" description="Bạn đã xử lý tất cả tin hiện tại." actionText="Làm mới" onAction={p.onRefresh} />
+              : <ul aria-busy={p.isLoading}>{p.items.map(row => {
+                const cover = row.media.find(m => m.mediaType === 'IMAGE');
+                return <QueueItem
+                  key={row.productId}
+                  title={row.title}
+                  time={formatWaiting(row.updatedAt ?? row.createdAt) ?? undefined}
+                  description={`${money(row.listedPrice)} · ${row.sellerName || `Người bán #${row.sellerId}`}`}
+                  extra={`#${row.productId} · ${inspectedIds.has(row.productId) ? 'Đã xem' : 'Chưa xem'}`}
+                  icon={cover ? <ReviewImage src={cover.mediaUrl} alt="" /> : <ConsoleIcons.FileCheck size={18} />}
+                  selected={targetId === row.productId}
+                  onSelect={() => choose(row.productId)}
+                  checkbox={<TableCheckbox checked={p.selectedIds.has(row.productId)} onChange={() => p.onToggle(row.productId)} ariaLabel={`Chọn tin #${row.productId}`} />}
+                />;
+              })}</ul>}
+          </QueuePanel>
+        }
+        detail={
+          <DetailPanel
+            label="Chi tiết tin được chọn"
+            panelRef={mediaFocus}
+            busy={detailLoading}
+            title={item?.title ?? 'Chọn một tin để kiểm duyệt'}
+            badges={item && <Badge variant={item.status === 'PENDING' ? 'warning' : 'neutral'}>{statusLabels[item.status] || item.status}</Badge>}
+            meta={item ? <>{[`#${item.productId}`, item.sellerName || `Người bán #${item.sellerId}`].join(' · ')} · <span>{item.categories?.map(c => c.categoryName).join(' · ') || item.category?.categoryName}</span> · <span>phiên bản {item.version}</span></> : 'Ảnh, video và thông tin đối chiếu sẽ xuất hiện ở đây.'}
+            aside={item && <div className="og-cx-detail__price"><strong>{money(item.listedPrice)}</strong><span>Giá mỗi sản phẩm · số lượng {item.quantity ?? 1}</span></div>}
+          >
+            {(item || detailError) && <div className="og-cx-detail__body">
+              {detailError && <Alert type="danger">{detailError} <Button variant="outline" size="sm" onClick={() => setDetailRefresh(n => n + 1)}>Thử lại chi tiết</Button></Alert>}
+              {item && <>
+                <DetailSection title="Ảnh và video cận cảnh" note={`${images.length} ảnh · ${videos.length} video`}>
+                  <div className="og-cx-media">
+                    {images.map(m => <a key={m.mediaId} href={m.mediaUrl} target="_blank" rel="noopener noreferrer" aria-label={`Xem ảnh sản phẩm ${m.displayOrder + 1}`}><ReviewImage key={m.mediaUrl} src={m.mediaUrl} alt={`Ảnh kiểm duyệt ${item.title}`} /></a>)}
+                    {videos.map(m => <video key={m.mediaId} controls preload="metadata" aria-label="Video quay cận cảnh" src={m.mediaUrl} />)}
+                  </div>
+                </DetailSection>
                 {!hasMedia && <Alert type="warning">Thiếu ảnh hoặc video bắt buộc. Chỉ rõ phần cần bổ sung khi từ chối.</Alert>}
-                <h3>Mô tả của Người bán</h3><p className="og-review-description">{item.description}</p>
-              </div>
-              <div className="og-review-checklist"><h3>Thông tin đối chiếu</h3><dl>
-                {([['Tình trạng', CONDITION_LABELS[item.condition] || item.condition], ['Thời gian sử dụng', item.usageDuration], ['Khuyết điểm', item.defects], ['Lịch sử sửa chữa', item.repairHistory], ['Phụ kiện kèm theo', item.includedAccessories], ['Khu vực', item.location]] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value?.trim() || 'Chưa cung cấp'}</dd></div>)}
-              </dl><div className="og-review-note"><strong>Chưa kiểm tra AI</strong><p>KTV đối chiếu thủ công và quyết định trên nội dung hiện tại.</p></div>
-                <div className="og-review-note"><strong>{item.requiresBuyerEkyc ? 'Yêu cầu eKYC Người mua' : 'Không yêu cầu eKYC Người mua'}</strong><p>Phí đăng tin được tính sau duyệt; phí đã đóng của cùng tin được bảo toàn.</p></div></div>
-            </div>
-            <section className="og-review-history"><h3>Lịch sử kiểm duyệt</h3>{detailLoading ? <p role="status">Đang tải lịch sử...</p> : detailError ? <p>Lịch sử chưa tải được.</p> : item.history?.length ? <ol>{item.history.map(entry => <li key={entry.decisionId}><strong>{entry.decision === 'APPROVED' ? 'Đã phê duyệt' : 'Đã từ chối'}</strong><span>Người duyệt #{entry.reviewerId} · {new Date(entry.reviewedAt).toLocaleString('vi-VN')} · bản {entry.contentRevision ?? 'legacy'}</span>{entry.reason && <p>{entry.reason}</p>}</li>)}</ol> : <p>Chưa có quyết định được ghi nhận.</p>}</section>
-            {p.rejectId === item.productId && <form className="og-review-rejection" onSubmit={e => { e.preventDefault(); p.onReject(item); }}>
-              <label htmlFor="review-reason">Lý do từ chối <span>(bắt buộc)</span></label><textarea id="review-reason" rows={4} maxLength={500} value={p.reason} onChange={e => p.onReason(e.target.value)} placeholder="Chỉ rõ nội dung, ảnh hoặc video cần sửa..." autoFocus />
-              <span className="og-review-meta">{p.reason.length}/500 ký tự</span><div><button type="button" className="og-button og-button--outline" onClick={p.onCancelReject} disabled={p.busy}>Hủy</button><button className="og-button og-button--danger" disabled={!canDecide || !p.reason.trim()}>Xác nhận từ chối</button></div>
-              {!p.reason.trim() && <p>Vui lòng nhập lý do từ chối tin đăng.</p>}
-            </form>}
-            <footer className="og-review-actions"><p>Phê duyệt xác nhận nội dung. Hệ thống kiểm tra phí và quyền bán trước khi mở bán.</p><div>
-              <button className="og-button og-button--outline" disabled={!canDecide} onClick={() => p.onBeginReject(item.productId)}>Từ chối tin</button>
-              <button className="og-button og-button--primary" disabled={!canDecide || !hasMedia} onClick={() => p.onApprove(item)}>Phê duyệt</button></div></footer>
-          </> : <div className="og-review-empty"><h2>Chọn một tin để kiểm duyệt</h2><p>Ảnh, video và thông tin đối chiếu sẽ xuất hiện ở đây.</p></div>}
-        </div>
-      </div>
+                <div className="og-cx-columns">
+                  <DetailSection title="Mô tả của người bán"><p className="og-cx-text">{item.description}</p></DetailSection>
+                  <DetailSection title="Thông tin đối chiếu">
+                    <InfoList items={[
+                      ...([['Tình trạng', CONDITION_LABELS[item.condition] || item.condition], ['Thời gian sử dụng', item.usageDuration], ['Khuyết điểm', item.defects], ['Lịch sử sửa chữa', item.repairHistory], ['Phụ kiện kèm theo', item.includedAccessories], ['Khu vực', item.location]] as const).map(([label, value]) => ({ label, value: value?.trim() || 'Chưa cung cấp' })),
+                      { label: 'Điều kiện mua', value: item.requiresBuyerEkyc ? 'Yêu cầu eKYC Người mua' : 'Không yêu cầu eKYC Người mua' },
+                    ]} />
+                  </DetailSection>
+                </div>
+                <Alert type="info" role="note"><strong>Chưa kiểm tra AI</strong><br />KTV đối chiếu thủ công trên nội dung hiện tại. Phí đăng tin được tính sau duyệt; phí đã đóng của cùng tin được bảo toàn.</Alert>
+                <DetailSection title="Lịch sử kiểm duyệt">
+                  {detailLoading ? <p className="og-cx-text" role="status">Đang tải lịch sử...</p> : detailError ? <p className="og-cx-text">Lịch sử chưa tải được.</p> : item.history?.length
+                    ? <Timeline items={item.history.map(entry => ({
+                      key: entry.decisionId,
+                      title: entry.decision === 'APPROVED' ? 'Đã phê duyệt' : 'Đã từ chối',
+                      meta: `Người duyệt #${entry.reviewerId} · ${new Date(entry.reviewedAt).toLocaleString('vi-VN')} · ${entry.contentRevision == null ? 'bản cũ' : `bản ${entry.contentRevision}`}`,
+                      note: entry.reason,
+                    }))} />
+                    : <p className="og-cx-text">Chưa có quyết định được ghi nhận.</p>}
+                </DetailSection>
+                {p.rejectId === item.productId && <form id="review-rejection" onSubmit={e => { e.preventDefault(); void advance(p.onReject(item)); }}>
+                  <ReasonField id="review-reason" label="Lý do từ chối" required autoFocus maxLength={500} value={p.reason} onChange={p.onReason} disabled={p.busy} placeholder="Chỉ rõ nội dung, ảnh hoặc video cần sửa..." hint="Người bán sẽ thấy nội dung này." />
+                </form>}
+              </>}
+            </div>}
+            {item && (p.rejectId === item.productId
+              ? <DecisionBar note="Người bán sửa theo lý do rồi gửi duyệt lại.">
+                <Button type="button" variant="outline" onClick={p.onCancelReject} disabled={p.busy}>Hủy</Button>
+                <Button type="submit" form="review-rejection" variant="danger" disabled={!canDecide || !p.reason.trim()}>Xác nhận từ chối</Button>
+              </DecisionBar>
+              : <DecisionBar note="Phê duyệt xác nhận nội dung. Hệ thống kiểm tra phí và quyền bán trước khi mở bán.">
+                <Button variant="danger-outline" disabled={!canDecide} onClick={() => p.onBeginReject(item.productId)}>Từ chối tin</Button>
+                <Button variant="primary" disabled={!canDecide || !hasMedia} onClick={() => void advance(p.onApprove(item))}>Phê duyệt</Button>
+              </DecisionBar>)}
+          </DetailPanel>
+        }
+      />
 
-      {showBulkConfirm && (
-        <div className="og-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="bulk-confirm-heading">
-          <div className="og-bulk-dialog">
-            <header>
-              <h2 id="bulk-confirm-heading">Xác nhận duyệt hàng loạt</h2>
-              <p>Danh sách bài đăng sẽ áp dụng duyệt ({selectedItems.length} tin)</p>
-            </header>
-            {uninspectedCount > 0 && (
-              <Alert type="warning">
-                Cảnh báo: Có {uninspectedCount} tin chưa được người kiểm duyệt bấm xem chi tiết/hình ảnh/nội dung trước đó.
-              </Alert>
-            )}
-            <ul className="og-bulk-list" aria-label="Danh sách tin duyệt hàng loạt">
-              {selectedItems.map(row => {
-                const inspected = inspectedIds.has(row.productId);
-                return (
-                  <li key={row.productId} className="og-bulk-item">
-                    <div className="og-bulk-item__info">
-                      <div className="og-bulk-item__title">#{row.productId} · {row.title}</div>
-                      <div className="og-bulk-item__sub">{money(row.listedPrice)} · {row.sellerName || `Người bán #${row.sellerId}`}</div>
-                      <span className={`og-bulk-item__badge ${inspected ? 'og-bulk-item__badge--inspected' : 'og-bulk-item__badge--uninspected'}`}>
-                        {inspected ? '✓ Đã xem chi tiết/media' : '⚠️ Chưa xem chi tiết/media'}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="og-button og-button--outline og-button--sm"
-                      onClick={() => p.onToggle(row.productId)}
-                      aria-label={`Gỡ tin #${row.productId} khỏi danh sách`}
-                    >
-                      Gỡ khỏi danh sách
-                    </button>
-                  </li>
-                );
-              })}
-              {selectedItems.length === 0 && (
-                <p style={{ textAlign: 'center', padding: '16px', color: 'var(--og-color-text-secondary)' }}>
-                  Không còn tin nào trong danh sách duyệt.
-                </p>
-              )}
-            </ul>
-            <footer className="og-bulk-footer">
-              <button
-                type="button"
-                className="og-button og-button--outline"
-                onClick={() => setShowBulkConfirm(false)}
-                disabled={p.busy}
-              >
-                Hủy
-              </button>
-              <button
-                type="button"
-                className="og-button og-button--primary"
-                disabled={p.busy || selectedItems.length === 0}
-                onClick={() => {
-                  setShowBulkConfirm(false);
-                  p.onBulk();
-                }}
-              >
-                Xác nhận duyệt {selectedItems.length} tin
-              </button>
-            </footer>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        isOpen={showBulkConfirm}
+        title="Xác nhận duyệt hàng loạt"
+        confirmText={`Xác nhận duyệt ${selectedItems.length} tin`}
+        cancelText="Hủy"
+        isLoading={p.busy}
+        confirmDisabled={selectedItems.length === 0}
+        onCancel={() => setShowBulkConfirm(false)}
+        onConfirm={() => { setShowBulkConfirm(false); p.onBulk(); }}
+        message={<>
+          {uninspectedCount > 0 && <Alert type="warning">Có {uninspectedCount} tin bạn chưa mở xem nội dung và ảnh.</Alert>}
+          {selectedItems.length === 0 ? <p>Không còn tin nào trong danh sách duyệt.</p> : <ul className="og-cx-bulk" aria-label="Danh sách tin duyệt hàng loạt">
+            {selectedItems.map(row => <li key={row.productId}>
+              <div>
+                <strong>#{row.productId} · {row.title}</strong>
+                <span>{money(row.listedPrice)} · {row.sellerName || `Người bán #${row.sellerId}`}</span>
+                <Badge variant={inspectedIds.has(row.productId) ? 'success' : 'warning'}>{inspectedIds.has(row.productId) ? 'Đã xem chi tiết/media' : 'Chưa xem chi tiết/media'}</Badge>
+              </div>
+              <Button type="button" variant="outline" size="sm" onClick={() => p.onToggle(row.productId)} aria-label={`Gỡ tin #${row.productId} khỏi danh sách`}>Gỡ</Button>
+            </li>)}
+          </ul>}
+        </>}
+      />
     </section>
   );
 }
 
 function ReviewImage({ src, alt }: { src: string; alt: string }) {
   const [failed, setFailed] = useState(false);
-  return failed ? <span className="og-review-image-error" role="img" aria-label={alt || 'Ảnh chưa tải được'}>Ảnh chưa tải được</span>
+  return failed ? <span className="og-cx-media__error" role="img" aria-label={alt || 'Ảnh chưa tải được'}>Ảnh chưa tải được</span>
     : <img src={src} alt={alt} onError={() => setFailed(true)} />;
 }

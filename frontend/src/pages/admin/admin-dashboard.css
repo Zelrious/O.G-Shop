@@ -35,10 +35,6 @@
   --og-dash-barlist-fill-danger-edge: rgb(242 140 151 / 56%);
 }
 
-.og-admin-content {
-  scrollbar-gutter: stable;
-}
-
 .og-dash {
   display: flex;
   flex-direction: column;

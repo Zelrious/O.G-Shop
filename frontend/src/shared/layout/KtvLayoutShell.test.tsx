@@ -69,21 +69,21 @@ describe('KtvLayoutShell Component', () => {
     expect(screen.getByText('Nguyễn Văn KTV')).toBeInTheDocument();
 
     // Verify KTV Navigation Links (NO AD-XX codes)
-    expect(screen.getByRole('link', { name: /^Kiểm duyệt tin$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Kiểm duyệt tin đăng/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Dòng tiền Escrow/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Quản lý người dùng/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Phân xử tranh chấp/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Kiểm duyệt eKYC/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Xử lý khiếu nại/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Tranh chấp & trả hàng/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Duyệt eKYC người bán/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Khiếu nại hệ thống/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Tặng & Thu hồi Voucher/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Kiểm duyệt tin nhắn/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Thưởng KPI Seller/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Thưởng KPI người bán/i })).toBeInTheDocument();
 
     // Verify real API counts (legacy 2 + unique UC83 2 = 4; eKYC 3; open complaints 2; chat reports 5)
     await waitFor(() => {
-      expect(within(screen.getByRole('link', { name: /Phân xử tranh chấp/i })).getByText('4')).toBeInTheDocument();
-      expect(within(screen.getByRole('link', { name: /Kiểm duyệt eKYC/i })).getByText('3')).toBeInTheDocument();
-      expect(within(screen.getByRole('link', { name: /Xử lý khiếu nại/i })).getByText('2')).toBeInTheDocument();
+      expect(within(screen.getByRole('link', { name: /Tranh chấp & trả hàng/i })).getByText('4')).toBeInTheDocument();
+      expect(within(screen.getByRole('link', { name: /Duyệt eKYC người bán/i })).getByText('3')).toBeInTheDocument();
+      expect(within(screen.getByRole('link', { name: /Khiếu nại hệ thống/i })).getByText('2')).toBeInTheDocument();
       expect(within(screen.getByRole('link', { name: /Kiểm duyệt tin nhắn/i })).getByText('5')).toBeInTheDocument();
     });
 
