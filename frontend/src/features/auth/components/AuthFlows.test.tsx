@@ -60,13 +60,13 @@ describe('login and reset OTP', () => {
     await screen.findByLabelText(/^Mật khẩu mới/);
     fireEvent.change(screen.getByLabelText(/^Mật khẩu mới/), { target: { value: 'NewPassword123@' } });
     fireEvent.change(screen.getByLabelText(/^Xác nhận mật khẩu mới/), { target: { value: 'Mismatch123@' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mật khẩu mới' }));
     expect(authApi.finishReset).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(/^Xác nhận mật khẩu mới/), { target: { value: 'NewPassword123@' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mật khẩu mới' }));
     await screen.findByText('Mật khẩu mới không được trùng với mật khẩu cũ.');
     expect(screen.getByLabelText(/^Mật khẩu mới/)).toHaveValue('NewPassword123@');
-    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại mật khẩu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lưu mật khẩu mới' }));
     await screen.findByText(/Đã đặt lại mật khẩu/);expect(success).not.toHaveBeenCalled();
     expect(authApi.finishReset).toHaveBeenLastCalledWith('grant', 'NewPassword123@', 'NewPassword123@');
     fireEvent.click(screen.getByRole('button', { name: 'Đăng nhập' }));expect(success).toHaveBeenCalledTimes(1);

@@ -20,22 +20,22 @@ export const SellerBankStep: React.FC<SellerBankStepProps> = ({
 
   return (
     <div className="og-step-enter">
-      <div className="og-form-section-header" style={{ marginBottom: '16px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <h4 className="og-form-section-title" style={{ margin: 0, fontSize: '1rem', fontWeight: 700 }}>
+      <div className="og-form-section-header">
+        <div className="og-lawful-bank-heading">
+          <h2 className="og-form-section-title">
             Tài khoản ngân hàng nhận thanh toán
-          </h4>
+          </h2>
           <InfoTooltip
             content="Tài khoản này dùng để nhận giải ngân tự động từ hệ thống ký quỹ O.G Shop Escrow khi người mua xác nhận đã nhận hàng thành công."
             ariaLabel="Chỉ dẫn thanh toán người bán"
           />
         </div>
-        <p className="og-form-section-desc" style={{ marginTop: '4px', fontSize: '0.85rem' }}>
+        <p className="og-form-section-desc">
           Vui lòng chọn ngân hàng có hỗ trợ chuyển khoản nhanh 24/7 và nhập chính xác thông tin thụ hưởng.
         </p>
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      <div className="og-lawful-bank-fields">
         {/* SEARCHABLE BANK COMBOBOX (NAME ON LEFT, LOGO ON RIGHT) */}
         <BankSelect
           label="Ngân hàng thụ hưởng"

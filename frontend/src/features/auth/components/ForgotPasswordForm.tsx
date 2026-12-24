@@ -5,7 +5,6 @@ import { acceptsNewPassword, NEW_PASSWORD_HINT } from '../passwordPolicy';
 import type { AuthChallenge } from '../types';
 import { AuthOtpForm } from './AuthOtpForm';
 import { PasswordInput } from './PasswordInput';
-import { ForgotPasswordStepIndicator } from './ForgotPasswordStepIndicator';
 
 interface ForgotPasswordFormProps {
   onSuccess?: () => void;
@@ -64,58 +63,46 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
     }
   };
 
-  const handleStepClick = (targetStep: 1 | 2 | 3) => {
-    if (targetStep === 1 && challenge) {
-      void run(async () => {
-        try {
-          await authApi.cancelChallenge(challenge.challengeId);
-        } catch {
-          // ignore cancel error
-        }
-        setChallenge(null);
-        setError('');
-        setPassword('');
-        setConfirmation('');
-      });
-    }
-  };
+  const hasMinLen = acceptsNewPassword(password);
+  const matchesConfirm = password.length > 0 && password === confirmation;
 
   if (done) {
     return (
-      <div className="og-step-enter">
+      <div className="og-step-enter og-register-form-stack">
         <Alert type="success">
           Đã đặt lại mật khẩu. Các phiên đăng nhập cũ đã bị thu hồi. Hãy đăng nhập bằng mật khẩu mới.
         </Alert>
-        <div style={{ marginTop: '20px' }}>
-          <Button
-            type="button"
-            fullWidth
-            onClick={() => {
-              onSuccess?.();
-              if (!onSuccess) onNavigateToLogin?.();
-            }}
-          >
-            Đăng nhập
-          </Button>
-        </div>
+        <Button
+          type="button"
+          fullWidth
+          onClick={() => {
+            onSuccess?.();
+            if (!onSuccess) onNavigateToLogin?.();
+          }}
+        >
+          Đăng nhập
+        </Button>
       </div>
     );
   }
 
   return (
-    <div className="og-forgot-form-wrapper">
-      {/* 1. PROGRESS STEPPER (REUSABLE LIKE REGISTRATION) */}
-      <ForgotPasswordStepIndicator
-        currentStep={currentStep}
-        onStepClick={handleStepClick}
-      />
-
+    <div className="og-register-form-stack">
       {error && <Alert type="danger">{error}</Alert>}
 
-      {/* 2. STEP CONTENT */}
+      {/* STEP 05b: VERIFY OTP */}
       {challenge?.status === 'OTP_REQUIRED' ? (
-        /* STEP 2: VERIFY OTP */
-        <div className="og-step-enter">
+        <div className="og-step-enter og-register-form-stack">
+          <div className="og-lawful-mail">
+            <img src="/auth/email-verify-illustration.svg" alt="" width={164} height={106} />
+          </div>
+          <header className="og-lawful-heading">
+            <h1>Xác thực mã OTP</h1>
+            <p>
+              Nhập mã OTP 6 chữ số đã được gửi đến<br />
+              <strong>{challenge.email}</strong>
+            </p>
+          </header>
           <AuthOtpForm
             key={challenge.challengeId}
             challenge={challenge}
@@ -131,10 +118,10 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
           />
         </div>
       ) : challenge ? (
-        /* STEP 3: NEW PASSWORD */
+        /* STEP 05c: NEW PASSWORD (MATCHES FIGMA 05c + 3-ITEM REPO POLICY CHECKLIST) */
         <form
           key="new-password"
-          className="og-step-enter"
+          className="og-step-enter og-register-form-stack"
           onSubmit={(e) => {
             e.preventDefault();
             if (!acceptsNewPassword(password)) {
@@ -153,13 +140,28 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             });
           }}
         >
+          <div className="og-auth-badge-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M14 3L23 6.8V14.2C23 20.4 19.2 25.7 14 27.8C8.8 25.7 5 20.4 5 14.2V6.8L14 3Z" stroke="#1A4D2E" strokeWidth="2.2" strokeLinejoin="round"/>
+              <rect x="10.5" y="14" width="7" height="5.5" rx="1.4" fill="#1A4D2E"/>
+              <path d="M12 14V12.2C12 11.1 12.9 10.2 14 10.2C15.1 10.2 16 11.1 16 12.2V14" stroke="#1A4D2E" strokeWidth="2" strokeLinecap="round"/>
+            </svg>
+          </div>
+          <header className="og-lawful-heading">
+            <h1>Thiết lập mật khẩu mới</h1>
+            <p>
+              Tạo mật khẩu mới cho tài khoản của bạn.<br />
+              Đảm bảo mật khẩu đáp ứng các yêu cầu bên dưới.
+            </p>
+          </header>
+
           <PasswordInput
             label="Mật khẩu mới"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
             autoComplete="new-password"
-            helperText={NEW_PASSWORD_HINT}
+            placeholder="Mật khẩu mới"
             disabled={busy}
           />
           <PasswordInput
@@ -168,38 +170,37 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             onChange={(e) => setConfirmation(e.target.value)}
             required
             autoComplete="new-password"
+            placeholder="Nhập lại mật khẩu mới"
             disabled={busy}
           />
 
-          <div style={{ marginTop: '20px' }}>
-            <Button type="submit" fullWidth isLoading={busy}>
-              Đặt lại mật khẩu
-            </Button>
+          <div className="og-reset-checklist">
+            <p className="og-reset-checklist-title">Mật khẩu của bạn cần có:</p>
+            <ul className="og-reset-checklist-items" aria-label="Yêu cầu mật khẩu mới">
+              <li className={`og-reset-check-item${hasMinLen ? ' is-met' : ''}`}>
+                <span className="og-reset-check-circle" aria-hidden="true">{hasMinLen ? '✓' : ''}</span>
+                <span>Ít nhất 8 ký tự (không chỉ gồm khoảng trắng)</span>
+              </li>
+              <li className="og-reset-check-item">
+                <span className="og-reset-check-circle" aria-hidden="true" />
+                <span>Không trùng với mật khẩu cũ</span>
+              </li>
+              <li className={`og-reset-check-item${matchesConfirm ? ' is-met' : ''}`}>
+                <span className="og-reset-check-circle" aria-hidden="true">{matchesConfirm ? '✓' : ''}</span>
+                <span>Xác nhận mật khẩu trùng khớp</span>
+              </li>
+            </ul>
           </div>
 
-          <div style={{ marginTop: '12px', textAlign: 'center' }}>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={busy}
-              onClick={() =>
-                void run(async () => {
-                  await authApi.cancelChallenge(challenge.challengeId);
-                  setChallenge(null);
-                  setPassword('');
-                  setConfirmation('');
-                })
-              }
-            >
-              Đổi email / bắt đầu lại
-            </Button>
-          </div>
+          <Button type="submit" fullWidth isLoading={busy}>
+            Lưu mật khẩu mới
+          </Button>
         </form>
       ) : (
-        /* STEP 1: ENTER EMAIL */
+        /* STEP 05a: ENTER EMAIL */
         <form
           key="email"
-          className="og-step-enter"
+          className="og-step-enter og-register-form-stack"
           onSubmit={(e) => {
             e.preventDefault();
             if (!wait) {
@@ -209,6 +210,20 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             }
           }}
         >
+          <div className="og-auth-badge-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <circle cx="10.5" cy="10.5" r="5.5" stroke="#1A4D2E" strokeWidth="2.2"/>
+              <path d="M14.5 14.5L22 22M18.5 18.5L21.5 15.5M16 21L19 18" stroke="#1A4D2E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
+            </svg>
+          </div>
+          <header className="og-lawful-heading">
+            <h1>Khôi phục mật khẩu</h1>
+            <p>
+              Nhập địa chỉ email đã đăng ký để nhận mã<br />
+              xác minh OTP đặt lại mật khẩu.
+            </p>
+          </header>
+
           <Input
             label="Địa chỉ Email"
             type="email"
@@ -218,10 +233,10 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             disabled={busy}
-            placeholder="name@example.com"
+            placeholder="Nhập địa chỉ email của bạn"
           />
 
-          <div style={{ marginTop: '20px' }}>
+          <div className="og-register-btn-stack">
             <Button
               type="submit"
               fullWidth
@@ -231,15 +246,13 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             >
               {wait > 0 ? `Gửi lại sau ${wait} giây` : 'Gửi mã đặt lại mật khẩu'}
             </Button>
-          </div>
 
-          {wait > 0 && (
-            <p role="timer" aria-live="off" style={{ fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', textAlign: 'center', marginTop: '8px' }}>
-              Vui lòng chờ {wait} giây trước khi gửi lại.
-            </p>
-          )}
+            {wait > 0 && (
+              <p role="timer" aria-live="off" style={{ fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', textAlign: 'center', margin: 0 }}>
+                Vui lòng chờ {wait} giây trước khi gửi lại.
+              </p>
+            )}
 
-          <div style={{ marginTop: '16px' }}>
             <Button
               type="button"
               variant="outline"
@@ -247,7 +260,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
               disabled={busy}
               onClick={onNavigateToLogin}
             >
-              Quay lại Đăng nhập
+              Quay lại đăng nhập
             </Button>
           </div>
         </form>

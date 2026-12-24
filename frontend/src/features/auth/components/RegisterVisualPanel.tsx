@@ -1,147 +1,75 @@
-import React from 'react';
+import type { ReactNode } from 'react';
+import './RegisterVisualPanel.css';
 
-interface RegisterVisualPanelProps {
-  accountType: 'BUYER' | 'SELLER';
-  step: number;
+type TagIcon = 'check' | 'shield' | 'lock' | 'mail';
+
+export interface AuthTag {
+  /** Đổi key thì thẻ đung đưa một nhịp; gõ chữ không làm thẻ đung đưa. */
+  id: string;
+  icon?: TagIcon;
+  title: ReactNode;
+  rows?: { label: string; value: string; muted?: boolean }[];
+  flip?: boolean;
 }
 
-export const RegisterVisualPanel: React.FC<RegisterVisualPanelProps> = ({ accountType, step }) => {
-  // Contextual step message for Seller onboarding
-  const getSellerStepContext = () => {
-    if (step === 2) {
-      return 'Thiết lập địa chỉ lấy hàng và tài khoản ngân hàng để sẵn sàng nhận tiền bán hàng.';
-    }
-    if (step === 3) {
-      return 'Hoàn tất xác thực email để kích hoạt quyền truy cập gian hàng và bảo vệ tài khoản.';
-    }
-    return 'Khám phá giải pháp thanh lý và mở gian hàng second-hand an toàn cùng O.G Shop.';
-  };
+/* Nét vẽ lấy nguyên từ Figma v3 (v3/Icon/*, Nền thẻ, Đầu thẻ). */
+const ICONS: Record<TagIcon, { x: number; y: number; d: string }> = {
+  check: { x: 6.667, y: 9.333, d: 'M0 6.667 6.667 13.333 20 0' },
+  shield: { x: 3.994, y: 2.667, d: 'M6.673 13.333 10.673 17.333 17.339 10.667M12.006 26.667 4.006 21.333C2.698 20.165 1.661 18.723.97 17.111.279 15.498-.05 13.754.006 12V4L12.006 0l12 4v8c.056 1.754-.273 3.498-.964 5.111-.691 1.612-1.727 3.054-3.036 4.222l-8 5.334Z' },
+  lock: { x: 6.667, y: 2.667, d: 'M4 10.667V5.333C4 3.919 4.562 2.562 5.562 1.562 6.562.562 7.919 0 9.333 0c1.415 0 2.771.562 3.772 1.562 1 1 1.562 2.357 1.562 3.771v5.334M9.333 16v4M0 10.667h18.667v14.666H0V10.667Z' },
+  mail: { x: 2.667, y: 5.333, d: 'M0 0h26.667M0 0v21.333h26.667V0M0 0l13.333 10.667L26.667 0' },
+};
 
+const TAG_PATH = 'M90 0H270L360 84V440a10 10 0 0 1-10 10H10a10 10 0 0 1-10-10V84L90 0ZM180 34a17 17 0 1 0 0 34 17 17 0 0 0 0-34Z';
+const TIP_PATH = 'M17 0H13.6L0 10.88V23.12L13.6 34H17V0ZM8.84 13.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8Z';
+
+function Tag({ tag }: { tag: AuthTag }) {
+  const icon = tag.icon && ICONS[tag.icon];
   return (
-    <div className="og-register-visual-panel" data-role={accountType} aria-hidden="true">
-      {/* 1. BUYER VISUAL STATE */}
-      <div className="og-visual-state og-visual-state--buyer">
-        {/* Full-bleed background hero photography */}
-        <div className="og-visual-bg-media">
-          <img
-            src="/auth/buyer-visual.jpg"
-            alt="Món đồ second-hand độc đáo tuyển chọn"
-            className="og-visual-bg-img"
-          />
-          <div className="og-visual-bg-scrim" />
-        </div>
-
-        {/* Top & Bottom Content Container */}
-        <div className="og-visual-content">
-          <div className="og-visual-top">
-            <div className="og-visual-badge">
-              <span className="og-visual-badge-dot" />
-              <span>Mua sắm bền vững</span>
-            </div>
-
-            <h2 className="og-visual-headline">
-              Tìm lại giá trị trong những món đồ cũ.
-            </h2>
-
-            <p className="og-visual-sub">
-              Khám phá hàng ngàn sản phẩm độc đáo, đã qua kiểm định chất lượng, phù hợp với phong cách và ngân sách của bạn.
-            </p>
-
-            <ul className="og-visual-points">
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Nhận ngay 3.000 xu khi hoàn tất xác thực tài khoản</span>
-              </li>
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Sản phẩm đa dạng & kiểm định minh bạch</span>
-              </li>
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Bảo vệ quyền lợi người mua với chính sách đổi trả</span>
-              </li>
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Đánh giá thực tế từ cộng đồng người mua</span>
-              </li>
-            </ul>
+    <div className="og-tag" key={tag.id} data-flip={tag.flip || undefined}>
+      <svg className="og-tag-shape" viewBox="0 0 360 450" fill="currentColor">
+        <path fillRule="evenodd" d={TAG_PATH} />
+      </svg>
+      <div className="og-tag-body">
+        {icon && (
+          <svg className="og-tag-icon" viewBox="0 0 32 32" fill="none" stroke="currentColor" strokeWidth="1.458" strokeLinecap="round" strokeLinejoin="round">
+            <path transform={`translate(${icon.x} ${icon.y})`} d={icon.d} />
+          </svg>
+        )}
+        <p className="og-tag-title">{tag.title}</p>
+        {tag.rows?.map((row) => (
+          <div key={row.label} className="og-tag-row">
+            <span>{row.label}</span>
+            <strong data-muted={row.muted || undefined}>{row.value}</strong>
           </div>
-
-          {/* Frosted Bottom Overlay Card */}
-          <div className="og-visual-card">
-            <div className="og-visual-card-title">Mua sắm thông minh cùng O.G Shop</div>
-            <p className="og-visual-card-text">
-              Hơn 10.000+ món đồ second-hand chất lượng cao đang sẵn sàng chuyển tới bạn.
-            </p>
-            <div className="og-visual-indicator" aria-label="Trạng thái chọn người mua">
-              <span className="og-indicator-bar og-indicator-bar--active" />
-              <span className="og-indicator-bar" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. SELLER VISUAL STATE */}
-      <div className="og-visual-state og-visual-state--seller">
-        {/* Full-bleed background hero photography */}
-        <div className="og-visual-bg-media">
-          <img
-            src="/auth/seller-visual.jpg"
-            alt="Không gian đóng gói và kinh doanh của người bán"
-            className="og-visual-bg-img"
-          />
-          <div className="og-visual-bg-scrim" />
-        </div>
-
-        {/* Top & Bottom Content Container */}
-        <div className="og-visual-content">
-          <div className="og-visual-top">
-            <div className="og-visual-badge og-visual-badge--gold">
-              <span className="og-visual-badge-dot og-visual-badge-dot--gold" />
-              <span>Gian hàng cá nhân</span>
-            </div>
-
-            <h2 className="og-visual-headline">
-              Biến món đồ cũ thành giá trị mới.
-            </h2>
-
-            <p className="og-visual-sub">
-              Tạo gian hàng, đăng sản phẩm nhanh chóng và tiếp cận cộng đồng người mua văn minh, trân trọng đồ cũ.
-            </p>
-
-            <ul className="og-visual-points">
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Nhận ngay 3.000 xu khi hoàn tất xác thực tài khoản</span>
-              </li>
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Tiếp cận hàng ngàn người mua tiềm năng mỗi ngày</span>
-              </li>
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Đơn vị vận chuyển hỗ trợ lấy hàng tận nơi</span>
-              </li>
-              <li className="og-visual-point">
-                <span className="og-visual-check">✓</span>
-                <span>Thanh toán an toàn, đối soát rõ ràng và minh bạch</span>
-              </li>
-            </ul>
-          </div>
-
-          {/* Frosted Bottom Overlay Card */}
-          <div className="og-visual-card">
-            <div className="og-visual-card-title">Kinh doanh đồ cũ bền vững</div>
-            <p className="og-visual-card-text">
-              {getSellerStepContext()}
-            </p>
-            <div className="og-visual-indicator" aria-label="Trạng thái chọn người bán">
-              <span className="og-indicator-bar" />
-              <span className="og-indicator-bar og-indicator-bar--active" />
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
     </div>
   );
-};
+}
+
+/** Nửa trái của split panel. Không truyền `tag` thì hiện ảnh đồ cũ + "Mừng bạn quay lại". */
+export function RegisterVisualPanel({ tag }: { tag?: AuthTag }) {
+  return (
+    <aside className="og-tagpanel" data-kind={tag ? 'tag' : 'photo'} aria-hidden="true">
+      <div className="og-tagpanel-stage">
+        {tag ? (
+          <>
+            <div className="og-tagpanel-string" />
+            <Tag tag={tag} />
+          </>
+        ) : (
+          <>
+            <img className="og-tagpanel-photo" src="/auth/buyer-visual.jpg" alt="" />
+            <Tag tag={{ id: 'welcome', title: <>Mừng bạn<br />quay lại</> }} />
+          </>
+        )}
+        <div className="og-tagpanel-logo">
+          <svg viewBox="0 0 17 34" fill="currentColor"><path fillRule="evenodd" d={TIP_PATH} /></svg>
+          <b>O.G</b>
+          <span>Shop</span>
+        </div>
+      </div>
+    </aside>
+  );
+}

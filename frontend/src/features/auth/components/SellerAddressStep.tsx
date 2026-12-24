@@ -37,7 +37,6 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
           maxLength={120}
           disabled={disabled}
           placeholder={defaultFullName ? `Mặc định: ${defaultFullName}` : 'Tên gian hàng hoặc Họ tên của bạn'}
-          tooltip="Đối với bán đồ cũ cá nhân, bạn có thể để nguyên Họ tên của mình hoặc đặt biệt hiệu gian hàng."
         />
         <Input
           label="Số điện thoại liên hệ"
@@ -48,7 +47,6 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
           pattern="(0|\+84)[35789][0-9]{8}"
           disabled={disabled}
           placeholder="0912345678"
-          tooltip="Số điện thoại bưu tá liên hệ khi đến nhận hàng (có thể khác với SĐT tài khoản mua hàng)."
         />
       </div>
 
@@ -57,6 +55,7 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
         title="Địa chỉ lấy hàng"
         subtitle="Chọn Tỉnh/Thành, Quận/Huyện, Phường/Xã và địa chỉ chi tiết để đơn vị vận chuyển (GHN) đến nhận hàng."
         prefix="pickup"
+        requireParentAddress
         value={value.pickupAddress}
         disabled={disabled}
         onChange={(address) =>
@@ -103,6 +102,7 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
           title="Địa chỉ trả hàng"
           subtitle="Địa chỉ nhận lại hàng khi người mua trả hàng hoặc giao không thành công."
           prefix="return"
+          requireParentAddress
           value={value.returnAddress}
           disabled={disabled}
           onChange={(address) => onChange({ ...value, returnAddress: address })}

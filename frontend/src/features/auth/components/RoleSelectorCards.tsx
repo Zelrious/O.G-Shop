@@ -16,7 +16,7 @@ export const RoleSelectorCards: React.FC<RoleSelectorCardsProps> = ({
   const isSeller = value === 'SELLER';
 
   return (
-    <div className="og-seller-optin-container" style={{ margin: '14px 0 6px' }}>
+    <div className="og-seller-optin-container">
       <label
         htmlFor="account-type-seller"
         className={`og-seller-optin-card ${isSeller ? 'og-seller-optin-card--active' : ''}`}
@@ -24,7 +24,6 @@ export const RoleSelectorCards: React.FC<RoleSelectorCardsProps> = ({
           display: 'flex',
           alignItems: 'center',
           gap: '12px',
-          padding: '12px 14px',
           background: isSeller ? 'var(--og-color-primary-light, #eaf1ed)' : 'var(--og-color-surface)',
           border: `1.5px solid ${isSeller ? 'var(--og-color-primary, #276347)' : 'var(--og-color-border, #d2d8d5)'}`,
           borderRadius: '10px',

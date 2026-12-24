@@ -1,17 +1,18 @@
-import { Icon } from '../shared/components/Icon/Icon';
-import React, { useEffect, useCallback } from 'react';
-import { useNavigate, useLocation, Link } from 'react-router-dom';
+import React, { useEffect, useCallback, useState } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 
 import { Alert } from '../shared/components';
-import { LoginForm, LoginVisualPanel, useAuth, UserPrincipal } from '../features/auth';
+import { LoginForm, RegisterVisualPanel, useAuth, UserPrincipal } from '../features/auth';
 import { notificationHomePath } from '../features/notifications/notificationApi';
 import { PENDING_RESUME_STORAGE_KEY } from '../features/notifications/useNotificationRouting';
+import './register.css';
 
 export const LoginPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const notice = (location.state as { notice?: string } | null)?.notice;
   const from = (location.state as { from?: { pathname?: string; search?: string } } | null)?.from;
+  const [twoFactor, setTwoFactor] = useState(false);
   const { user, isAuthenticated, isLoading } = useAuth();
 
   const resolveRedirectPath = useCallback((targetUser: UserPrincipal) => {
@@ -48,38 +49,57 @@ export const LoginPage: React.FC = () => {
 
 
   return (
-    <div className="og-register-split-container og-login-split-container">
-      {/* LEFT VISUAL STORYTELLING PANEL */}
-      <LoginVisualPanel />
+    <div className="og-lawful-register" data-screen="login">
+      <div className="og-lawful-card">
+        <RegisterVisualPanel tag={twoFactor ? { id: '2fa', icon: 'shield', title: <>Thêm một<br />lớp khóa</> } : undefined} />
+        <div className="og-lawful-panel">
+          <header className="og-lawful-nav">
+            <button
+              type="button"
+              className="og-lawful-back"
+              onClick={() => navigate('/')}
+              aria-label="Quay lại"
+            >
+              <img src="/auth/lawful-back.svg" alt="" />
+            </button>
+            <button
+              type="button"
+              className="og-lawful-brand"
+              onClick={() => navigate('/')}
+              title="Old but Gold (O.G Shop) — Về trang chủ"
+            >
+              <span className="og-lawful-mark" aria-hidden="true">OG</span>
+              O.G Shop
+            </button>
+            <button
+              type="button"
+              className="og-lawful-close"
+              onClick={() => navigate('/')}
+              aria-label="Đóng đăng nhập"
+            >
+              <img src="/auth/lawful-close.svg" alt="" />
+            </button>
+          </header>
 
-      {/* RIGHT FUNCTIONAL FORM PANEL */}
-      <div className="og-register-form-panel og-login-form-panel">
-        <div className="og-form-panel-header">
-          <div className="og-form-panel-top-row">
-            <div className="og-form-panel-title-group">
-              <h1 className="og-form-panel-title">Đăng nhập O.G Shop</h1>
-              <p className="og-form-panel-sub">
-                Chào mừng bạn quay lại với sàn đồ cũ đáng tin cậy.
-              </p>
-            </div>
-
-            {/* COMPACT LOGO AT TOP RIGHT */}
-            <Link to="/" className="og-form-compact-logo" title="Old but Gold (O.G Shop) — Về trang chủ">
-              <span className="og-compact-logo-coin"><Icon name="credit" style={{ width: '1em', height: '1em' }} /></span>
-              <span className="og-compact-logo-text">O.G</span>
-              <span className="og-compact-logo-dot" />
-            </Link>
+          <div className="og-lawful-content">
+            {notice && <Alert type="success">{notice}</Alert>}
+            <LoginForm
+              onChallengeChange={setTwoFactor}
+              onSuccess={(loggedInUser) => {
+                navigate(resolveRedirectPath(loggedInUser), { replace: true });
+              }}
+              onNavigateToRegister={googleRegistration => navigate('/register', { state: { googleRegistration } })}
+              onNavigateToForgot={() => navigate('/forgot-password')}
+            />
           </div>
-        </div>
 
-        {notice && <Alert type="success">{notice}</Alert>}
-        <LoginForm
-          onSuccess={(loggedInUser) => {
-            navigate(resolveRedirectPath(loggedInUser), { replace: true });
-          }}
-          onNavigateToRegister={googleRegistration => navigate('/register', { state: { googleRegistration } })}
-          onNavigateToForgot={() => navigate('/forgot-password')}
-        />
+          <footer className="og-lawful-login">
+            Chưa có tài khoản?{' '}
+            <button type="button" onClick={() => navigate('/register')}>
+              Đăng ký ngay
+            </button>
+          </footer>
+        </div>
       </div>
     </div>
   );

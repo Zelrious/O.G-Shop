@@ -4,8 +4,15 @@ import { Outlet, Link, useLocation } from 'react-router-dom';
 
 export const GuestLayout: React.FC = () => {
   const location = useLocation();
-  const isSplitAuth =
+  if (
     location.pathname.startsWith('/register') ||
+    location.pathname.startsWith('/login') ||
+    location.pathname.startsWith('/forgot-password')
+  ) {
+    return <Outlet />;
+  }
+
+  const isSplitAuth =
     location.pathname.startsWith('/login') ||
     location.pathname.startsWith('/forgot-password');
 

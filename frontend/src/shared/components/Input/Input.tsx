@@ -7,11 +7,22 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   error?: string;
   helperText?: string;
   tooltip?: string;
+  startIcon?: React.ReactNode;
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, helperText, tooltip, id, className = '', ...props }, ref) => {
+  ({ label, error, helperText, tooltip, startIcon, id, className = '', ...props }, ref) => {
     const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
+    const inputEl = (
+      <input
+        ref={ref}
+        id={inputId}
+        className={`og-input ${startIcon ? 'og-input--with-icon' : ''} ${error ? 'og-input--error' : ''} ${className}`}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${inputId}-error` : helperText ? `${inputId}-helper` : undefined}
+        {...props}
+      />
+    );
 
     return (
       <div className="og-form-group">
@@ -24,14 +35,14 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             {tooltip && <InfoTooltip content={tooltip} ariaLabel="Xem chỉ dẫn" />}
           </div>
         )}
-        <input
-          ref={ref}
-          id={inputId}
-          className={`og-input ${error ? 'og-input--error' : ''} ${className}`}
-          aria-invalid={Boolean(error)}
-          aria-describedby={error ? `${inputId}-error` : helperText ? `${inputId}-helper` : undefined}
-          {...props}
-        />
+        {startIcon ? (
+          <div className="og-input-icon-wrap">
+            <span className="og-input-start-icon" aria-hidden="true">{startIcon}</span>
+            {inputEl}
+          </div>
+        ) : (
+          inputEl
+        )}
         {error && (
           <div id={`${inputId}-error`} className="og-error-msg" role="alert">
             <span><Icon name="alert" style={{ width: '1em', height: '1em' }} /></span> {error}

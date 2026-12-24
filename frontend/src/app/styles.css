@@ -6818,14 +6818,88 @@ body.og-header-collapsed .og-listing-fixed-header-action {
 .og-register-glass-card {
   position: relative;
   z-index: 10;
-  max-width: 660px;
+  max-width: 480px;
   width: 100%;
-  padding: 30px 32px;
+  padding: 24px;
   background: var(--og-color-surface);
   border: 1px solid var(--og-color-border);
-  border-radius: 20px;
+  border-radius: 16px;
   box-shadow: 0 12px 32px rgba(20, 35, 28, 0.08), 0 2px 6px rgba(20, 35, 28, 0.04);
   transition: all var(--og-transition-base);
+}
+
+.og-register-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.og-register-form-stack .og-field {
+  margin-bottom: 0;
+}
+
+.og-register-help-text {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--og-color-text-secondary);
+}
+
+.og-register-pw-rules {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--og-color-text-secondary);
+}
+
+.og-register-pw-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.og-register-pw-rule.is-met {
+  color: var(--og-color-primary);
+  font-weight: 600;
+}
+
+.og-register-email-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 16px;
+  background: var(--og-color-bg-subtle, #f1f5f2);
+  border: 1px solid var(--og-color-border);
+  border-radius: 8px;
+}
+
+.og-register-email-label {
+  font-size: 13px;
+  color: var(--og-color-text-secondary);
+}
+
+.og-register-email-value {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--og-color-text-primary);
+  word-break: break-all;
+}
+
+.og-register-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.og-register-btn-stack .og-button {
+  min-height: 44px;
+  width: 100%;
+  justify-content: center;
 }
 
 [data-theme='dark'] .og-register-glass-card {
