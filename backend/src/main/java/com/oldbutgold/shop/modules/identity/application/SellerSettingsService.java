@@ -59,16 +59,20 @@ public class SellerSettingsService {
         boolean allowPublicAvatar = false;
 
         String sql = """
-            SELECT store_name, pickup_address_id, return_address_id, allow_public_avatar
+            SELECT store_name, contact_phone, pickup_address_id, return_address_id, allow_public_avatar
             FROM public.seller_profiles
             WHERE user_id = ? AND record_type = 'seller_profiles'
             ORDER BY seller_profile_id DESC LIMIT 1
             """;
+        String contactPhone = user.getPhoneNumber();
         List<Map<String, Object>> rows = jdbc.queryForList(sql, userId);
         if (!rows.isEmpty()) {
             Map<String, Object> row = rows.get(0);
             if (row.get("store_name") != null) {
                 storeName = (String) row.get("store_name");
+            }
+            if (row.get("contact_phone") instanceof String cp && !cp.isBlank()) {
+                contactPhone = cp;
             }
             if (row.get("pickup_address_id") instanceof Number n) {
                 pickupAddressId = n.longValue();
@@ -87,7 +91,7 @@ public class SellerSettingsService {
         return new SellerSettingsResponse(
                 user.getId(),
                 storeName,
-                user.getPhoneNumber(),
+                contactPhone,
                 pickupAddressId,
                 returnAddressId,
                 user.getBankName(),
@@ -113,6 +117,14 @@ public class SellerSettingsService {
                     .orElseThrow(() -> new IllegalArgumentException("Địa chỉ trả hàng không hợp lệ hoặc không thuộc tài khoản."));
         }
 
+        String normalizedContactPhone = null;
+        if (request.contactPhone() != null && !request.contactPhone().isBlank()) {
+            normalizedContactPhone = request.contactPhone().replaceAll("[\\s\\-().]", "");
+            if (!normalizedContactPhone.matches("^(0|\\+84)[35789][0-9]{8}$")) {
+                throw new IllegalArgumentException("Số điện thoại liên hệ không đúng định dạng Việt Nam.");
+            }
+        }
+
         Instant now = clock.instant();
         String checkSql = """
             SELECT seller_profile_id, state, pickup_address_id, allow_public_avatar
@@ -128,11 +140,12 @@ public class SellerSettingsService {
 
         if (rows.isEmpty()) {
             consentChanged = request.allowPublicAvatar() != null && newConsent != previousConsent;
+            String effectivePhone = normalizedContactPhone != null ? normalizedContactPhone : user.getPhoneNumber();
             String insertSql = """
                 INSERT INTO public.seller_profiles(user_id, state, store_name, contact_phone, pickup_address_id, return_address_id, bank_snapshot, allow_public_avatar, updated_at, record_type)
                 VALUES(?, 'PENDING_EKYC', ?, ?, ?, ?, '{}'::jsonb, ?, ?, 'seller_profiles')
                 """;
-            jdbc.update(insertSql, userId, request.storeName(), user.getPhoneNumber(), request.pickupAddressId(), request.returnAddressId(), newConsent, Timestamp.from(now));
+            jdbc.update(insertSql, userId, request.storeName(), effectivePhone, request.pickupAddressId(), request.returnAddressId(), newConsent, Timestamp.from(now));
         } else {
             Map<String, Object> row = rows.get(0);
             long profileId = ((Number) row.get("seller_profile_id")).longValue();
@@ -151,7 +164,7 @@ public class SellerSettingsService {
                     updated_at = ?
                 WHERE seller_profile_id = ?
                 """;
-            jdbc.update(updateSql, request.storeName(), request.pickupAddressId(), request.returnAddressId(), user.getPhoneNumber(), effectiveConsent, Timestamp.from(now), profileId);
+            jdbc.update(updateSql, request.storeName(), request.pickupAddressId(), request.returnAddressId(), normalizedContactPhone, effectiveConsent, Timestamp.from(now), profileId);
         }
 
         if (consentChanged) {

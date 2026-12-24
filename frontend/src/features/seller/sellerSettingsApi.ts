@@ -18,6 +18,7 @@ export interface SellerSettings {
 
 export interface UpdateSellerSettingsInput {
   storeName?: string;
+  contactPhone?: string;
   pickupAddressId?: number | null;
   returnAddressId?: number | null;
   allowPublicAvatar?: boolean;

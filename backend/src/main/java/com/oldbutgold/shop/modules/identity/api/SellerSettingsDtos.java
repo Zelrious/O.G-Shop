@@ -84,10 +84,17 @@ public final class SellerSettingsDtos {
 
             Long pickupAddressId,
             Long returnAddressId,
-            Boolean allowPublicAvatar
+            Boolean allowPublicAvatar,
+
+            @Size(max = 20, message = "Số điện thoại liên hệ tối đa 20 ký tự")
+            String contactPhone
     ) {
         public UpdateSellerSettingsRequest(String storeName, Long pickupAddressId, Long returnAddressId) {
-            this(storeName, pickupAddressId, returnAddressId, null);
+            this(storeName, pickupAddressId, returnAddressId, null, null);
+        }
+
+        public UpdateSellerSettingsRequest(String storeName, Long pickupAddressId, Long returnAddressId, Boolean allowPublicAvatar) {
+            this(storeName, pickupAddressId, returnAddressId, allowPublicAvatar, null);
         }
     }
 }

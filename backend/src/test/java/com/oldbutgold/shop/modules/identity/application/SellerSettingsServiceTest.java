@@ -104,7 +104,7 @@ class SellerSettingsServiceTest {
         UpdateSellerSettingsRequest req = new UpdateSellerSettingsRequest("New Store Name", 10L, 11L);
         SellerSettingsResponse response = service.updateSettings(1L, req);
 
-        verify(jdbc).update(anyString(), eq("New Store Name"), eq(10L), eq(11L), eq("0912345678"), eq(false), any(), eq(100L));
+        verify(jdbc).update(anyString(), eq("New Store Name"), eq(10L), eq(11L), isNull(), eq(false), any(), eq(100L));
     }
 
     @Test
@@ -119,7 +119,21 @@ class SellerSettingsServiceTest {
         UpdateSellerSettingsRequest req = new UpdateSellerSettingsRequest(null, null, null, true);
         service.updateSettings(1L, req);
 
-        verify(jdbc).update(anyString(), isNull(), isNull(), isNull(), eq("0912345678"), eq(true), any(), eq(100L));
+        verify(jdbc).update(anyString(), isNull(), isNull(), isNull(), isNull(), eq(true), any(), eq(100L));
+    }
+
+    @Test
+    @DisplayName("updateSettings lưu contactPhone riêng khi được truyền lên")
+    void updateSettings_SavesCustomContactPhone() {
+        UserEntity user = new UserEntity("seller@example.com", "hash", "Trần Thị B", "0912345678", clock.instant());
+        when(userRepository.findById(1L)).thenReturn(Optional.of(user));
+        when(addressRepository.findByIdAndUserIdAndDeletedAtIsNull(10L, 1L)).thenReturn(Optional.of(mock(AddressEntity.class)));
+        when(jdbc.queryForList(anyString(), eq(1L))).thenReturn(List.of());
+
+        UpdateSellerSettingsRequest req = new UpdateSellerSettingsRequest("Shop Khang", 10L, 10L, null, "0914 405 241");
+        service.updateSettings(1L, req);
+
+        verify(jdbc).update(anyString(), eq(1L), eq("Shop Khang"), eq("0914405241"), eq(10L), eq(10L), eq(false), any());
     }
 
     @Test
