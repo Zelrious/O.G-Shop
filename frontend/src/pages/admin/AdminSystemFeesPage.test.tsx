@@ -120,4 +120,22 @@ describe('AdminSystemFeesPage (Listing Fee Policy Management)', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
   });
+
+  it('không lên lịch khi mức phí dán vào là số âm, và gửi đúng số sau khi sửa', async () => {
+    vi.spyOn(adminFeesApi, 'getOverview').mockResolvedValue({ activeListingPolicy: null, listingPolicies: [], activeTransactionPolicy: null, transactionPolicies: [] });
+    const create = vi.spyOn(adminFeesApi, 'createListingFeePolicy').mockRejectedValue(new Error('dừng ở đây'));
+    render(<MemoryRouter><AdminSystemFeesPage /></MemoryRouter>);
+    const fee = await screen.findByLabelText(/Phí dưới ngưỡng/);
+
+    fireEvent.input(fee, { target: { value: '-50000' }, inputType: 'insertFromPaste' });
+    fireEvent.click(screen.getByRole('button', { name: 'Lên lịch phiên bản' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Không nhận số âm.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(create).not.toHaveBeenCalled();
+
+    fireEvent.input(fee, { target: { value: '50,000' }, inputType: 'insertFromPaste' });
+    fireEvent.click(screen.getByRole('button', { name: 'Lên lịch phiên bản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận ban hành' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ fixedBelow: 50000 })));
+  });
 });

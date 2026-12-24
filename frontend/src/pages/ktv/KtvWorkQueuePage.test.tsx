@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chatModerationApi } from '../../features/chat-moderation/chatModerationApi';
+import { chatModerationApi, type ReportSummary } from '../../features/chat-moderation/chatModerationApi';
 import { disputeApi } from '../../features/disputes/disputeApi';
 import type { DisputeSummary } from '../../features/disputes/types';
 import { returnCaseApi } from '../../features/disputes/returnCaseApi';
@@ -56,12 +56,30 @@ describe('KtvWorkQueuePage', () => {
     expect(screen.getByRole('link', { name: 'Xử lý việc gấp nhất' })).toHaveAttribute('href', '/ktv/disputes?caseId=9&source=CASE&type=RETURN');
   });
 
-  it('reads the last dispute page because the server lists the newest first', async () => {
-    vi.mocked(disputeApi.getDisputes).mockImplementation(async (params) => ({
-      items: params?.page === 2 ? [dispute(1, 90)] : [dispute(30, 1)], page: params?.page ?? 0, size: 10, total: 21,
+  it('opens the longest waiting report even when the server lists it on a later page', async () => {
+    const report = (reportId: number, hours: number) => ({
+      reportId, conversationId: reportId, severityLevel: 'HIGH', offenderName: 'Người gửi', createdAt: ago(hours),
+    }) as ReportSummary;
+    // Cùng mức độ, mới nhất trước: báo cáo chờ lâu nhất đứng cuối, ngoài 10 dòng đầu và ngoài trang đầu.
+    const server = Array.from({ length: 61 }, (_, index) => report(500 - index, index + 1));
+    vi.mocked(chatModerationApi.getQueue).mockImplementation(async (_status, _severity, _type, page = 0, size = 15) => ({
+      items: server.slice(page * size, (page + 1) * size), page, size, total: 61, pendingCount: 61,
     }));
     render(<MemoryRouter><KtvWorkQueuePage /></MemoryRouter>);
-    expect((await rows())[0]).toHaveTextContent('Tranh chấp 1');
+    const list = await rows();
+    expect(list).toHaveLength(15);
+    expect(list[0]).toHaveTextContent('hội thoại #440');
+    expect(list[1]).toHaveTextContent('hội thoại #441');
+    expect(screen.getByRole('link', { name: 'Xử lý việc gấp nhất' })).toHaveAttribute('href', '/ktv/chat-moderation?reportId=440');
+  });
+
+  it('picks the longest waiting dispute although the server lists the newest first', async () => {
+    const server = Array.from({ length: 11 }, (_, index) => dispute(30 - index, index + 1));
+    vi.mocked(disputeApi.getDisputes).mockImplementation(async ({ page = 0, size = 5 } = {}) => ({
+      items: server.slice(page * size, (page + 1) * size), page, size, total: server.length,
+    }));
+    render(<MemoryRouter><KtvWorkQueuePage /></MemoryRouter>);
+    expect((await rows())[0]).toHaveTextContent('Tranh chấp 20');
   });
 
   it('names the queues that failed instead of reporting an empty list', async () => {

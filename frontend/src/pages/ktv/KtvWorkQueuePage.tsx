@@ -82,7 +82,7 @@ export function KtvWorkQueuePage() {
         <header className="og-cx-detail__head">
           <div>
             <div className="og-cx-detail__title"><h2>Hàng đợi ưu tiên</h2></div>
-            <p>Việc sắp hoặc đã quá hạn ở trên, sau đó là việc chờ lâu nhất. Bảng gồm các việc đầu mỗi hàng đợi; mở từng hàng đợi để xem đủ.</p>
+            <p>Việc sắp hoặc đã quá hạn ở trên, sau đó là việc chờ lâu nhất. Bảng hiện {VISIBLE_ROWS} việc đầu; mở từng hàng đợi để xem đủ.</p>
           </div>
         </header>
         {!queues ? <LoadingSkeleton /> : shown.length === 0 ? (

@@ -29,7 +29,7 @@ export interface WorkQueue {
 /** null: không tải được hàng đợi đó. */
 export type WorkQueues = Record<WorkQueueKey, WorkQueue | null>;
 
-const TAKE = 10;
+const PAGE_SIZE = 50;
 const DUE_SOON_MS = 6 * 60 * 60 * 1000;
 
 const SEVERITY: Record<string, { label: string; tone: WorkItem['tone'] }> = {
@@ -39,11 +39,30 @@ const SEVERITY: Record<string, { label: string; tone: WorkItem['tone'] }> = {
   LOW: { label: 'Mức thấp', tone: 'neutral' },
 };
 
+/**
+ * Đọc hết các trang của một hàng đợi. Mỗi API xếp theo cách riêng (tin nhắn theo mức độ, tranh chấp mới trước),
+ * nên việc gấp nhất có thể nằm ở bất kỳ trang nào. Dừng ở trang chưa đầy, không dựa vào tổng số máy chủ trả.
+ */
+async function loadAll<T>(fetchPage: (page: number) => Promise<{ items: T[]; size: number }>, idOf: (item: T) => number): Promise<T[]> {
+  const all = new Map<number, T>();
+  for (let page = 0; ; page += 1) {
+    const { items, size } = await fetchPage(page);
+    const before = all.size;
+    items.forEach((item) => all.set(idOf(item), item));
+    if (items.length < size || all.size === before) return [...all.values()];
+  }
+}
+
 async function loadListings(): Promise<WorkQueue> {
-  const res = await listingApi.getPendingProducts(0, TAKE);
+  let total = 0;
+  const items = await loadAll(async (page) => {
+    const res = await listingApi.getPendingProducts(page, PAGE_SIZE);
+    total = res.totalElements ?? res.items.length;
+    return res;
+  }, (item) => item.productId);
   return {
-    total: res.totalElements ?? res.items.length,
-    items: res.items.map((item) => ({
+    total,
+    items: items.map((item) => ({
       id: `listing-${item.productId}`,
       type: 'Tin đăng',
       title: item.title,
@@ -58,10 +77,15 @@ async function loadListings(): Promise<WorkQueue> {
 }
 
 async function loadKyc(): Promise<WorkQueue> {
-  const res = await ekycKtvApi.getQueue(0, TAKE);
+  let total = 0;
+  const items = await loadAll(async (page) => {
+    const res = await ekycKtvApi.getQueue(page, PAGE_SIZE);
+    total = res.totalElements;
+    return res;
+  }, (item) => item.profileId);
   return {
-    total: res.totalElements,
-    items: res.items
+    total,
+    items: items
       .filter((item) => item.state === 'PENDING')
       .map((item) => ({
         id: `kyc-${item.profileId}`,
@@ -78,10 +102,15 @@ async function loadKyc(): Promise<WorkQueue> {
 }
 
 async function loadChat(): Promise<WorkQueue> {
-  const res = await chatModerationApi.getQueue('PENDING', undefined, undefined, 0, TAKE);
+  let total = 0;
+  const items = await loadAll(async (page) => {
+    const res = await chatModerationApi.getQueue('PENDING', undefined, undefined, page, PAGE_SIZE);
+    total = res.pendingCount ?? res.total;
+    return res;
+  }, (item) => item.reportId);
   return {
-    total: res.pendingCount ?? res.total,
-    items: res.items.map((item) => {
+    total,
+    items: items.map((item) => {
       const severity = SEVERITY[item.severityLevel] ?? SEVERITY.LOW;
       return {
         id: `chat-${item.reportId}`,
@@ -99,12 +128,12 @@ async function loadChat(): Promise<WorkQueue> {
 }
 
 async function loadDisputes(isKtvRole: boolean): Promise<WorkQueue> {
-  const query = { status: 'WAITING_KTV_REVIEW', size: TAKE };
-  const first = await disputeApi.getDisputes({ ...query, page: 0 });
-  // Máy chủ trả tranh chấp mới trước, nên việc chờ lâu nhất nằm ở trang cuối.
-  const lastPage = Math.ceil(first.total / first.size) - 1;
-  const last = lastPage > 0 ? (await disputeApi.getDisputes({ ...query, page: lastPage })).items : [];
-  const legacy = [...new Map([...first.items, ...last].map((item) => [item.disputeId, item])).values()];
+  let total = 0;
+  const legacy = await loadAll(async (page) => {
+    const res = await disputeApi.getDisputes({ status: 'WAITING_KTV_REVIEW', page, size: PAGE_SIZE });
+    total = res.total;
+    return res;
+  }, (item) => item.disputeId);
 
   const returns = new Map<number, ReturnCaseDetail & { round: 1 | 2 }>();
   if (isKtvRole) {
@@ -120,7 +149,7 @@ async function loadDisputes(isKtvRole: boolean): Promise<WorkQueue> {
   }
 
   return {
-    total: first.total + returns.size,
+    total: total + returns.size,
     items: [
       ...legacy.map((item): WorkItem => ({
         id: `dispute-${item.disputeId}`,
