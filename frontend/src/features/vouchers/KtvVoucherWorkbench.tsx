@@ -1,9 +1,18 @@
-import { Badge, EmptyState, PageHeader, Pagination, Select } from '../../shared/components';
 import { useCallback, useRef, useState } from 'react';
-import { ConfirmDialog } from '../../shared/components/Dialog/ConfirmDialog';
-import { voucherApi, benefit, type Bulk, type Batch } from './voucherApi';
+import {
+  Alert, Badge, Button, ConfirmDialog, DataTable, DecisionBar, DetailSection, EmptyState, InfoList, PageHeader, Pagination,
+  ReasonField, Select,
+} from '../../shared/components';
+import { voucherApi, benefit, dateTime, money, type Bulk, type Batch, type Result } from './voucherApi';
 import { useVoucherData, useVoucherClock } from './useVoucherData';
-import './vouchers.css';
+
+const MAX_SELECTED = 100;
+
+/** Máy chủ trả "Tên · email" trong một chuỗi. */
+function CustomerName({ row }: { row: Result }) {
+  const [name, ...contact] = (row.userName || `Khách hàng #${row.userId}`).split(' · ');
+  return <><strong>{name}</strong>{contact.length > 0 && <small>{contact.join(' · ')}</small>}</>;
+}
 
 export function KtvVoucherWorkbench() {
   const campaigns = useVoucherData(useCallback(() => voucherApi.campaigns('ktv'), []));
@@ -13,56 +22,115 @@ export function KtvVoucherWorkbench() {
   const [query, setQuery] = useState(''), [role, setRole] = useState('ALL'), [status, setStatus] = useState('ACTIVE'), [eligibleOnly, setEligibleOnly] = useState(true), [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set()), [reason, setReason] = useState('');
   const [preview, setPreview] = useState<{ body: Bulk; batch: Batch } | null>(null), [result, setResult] = useState<Batch | null>(null);
-  const [feedback, setFeedback] = useState(''), [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; text: string } | null>(null), [busy, setBusy] = useState(false);
   const pending = useRef(false);
   const targets = useVoucherData(useCallback(() => id ? voucherApi.targets(id, { action, query, role, status, eligibleOnly: String(eligibleOnly), page: String(page) }) : Promise.resolve(null), [id, action, query, role, status, eligibleOnly, page]));
-  function reset() { setSelected(new Set()); setPage(0); setPreview(null); setResult(null); setFeedback(''); }
+  function reset() { setSelected(new Set()); setPage(0); setPreview(null); setResult(null); setFeedback(null); }
   async function prepare() {
     if (!targets.data || pending.current) return;
-    pending.current = true; setBusy(true); setFeedback(''); setResult(null);
+    pending.current = true; setBusy(true); setFeedback(null); setResult(null);
     const body: Bulk = { commandId: crypto.randomUUID(), version: targets.data.campaign.version, action, ids: [...selected], reason: reason.trim() };
     try { const batch = await voucherApi.preview(id, body); setPreview({ body, batch }); }
-    catch (e) { setFeedback(e instanceof Error ? e.message : 'Chưa xem trước được danh sách.'); }
+    catch (e) { setFeedback({ type: 'danger', text: e instanceof Error ? e.message : 'Chưa xem trước được danh sách.' }); }
     finally { setBusy(false); pending.current = false; }
   }
   async function execute() {
     if (!preview || pending.current) return;
-    pending.current = true; setBusy(true); setFeedback('');
-    try { const batch = await voucherApi.execute(id, preview.body); setResult(batch); setPreview(null); setSelected(new Set()); targets.reload(); campaigns.reload(); setFeedback(`Đã xử lý: ${batch.successful} thành công, ${batch.skipped} bỏ qua.`); }
-    catch (e) { setFeedback(`${e instanceof Error ? e.message : 'Chưa xử lý được.'} Có thể xác nhận lại để thử lại cùng thao tác, hoặc đóng để xem trước lại.`); targets.reload(); }
+    pending.current = true; setBusy(true); setFeedback(null);
+    try { const batch = await voucherApi.execute(id, preview.body); setResult(batch); setPreview(null); setSelected(new Set()); targets.reload(); campaigns.reload(); setReason(''); setFeedback({ type: 'success', text: `Đã xử lý: ${batch.successful} thành công, ${batch.skipped} bỏ qua.` }); }
+    catch (e) { setFeedback({ type: 'danger', text: `${e instanceof Error ? e.message : 'Chưa xử lý được.'} Có thể xác nhận lại để thử lại cùng thao tác, hoặc đóng để xem trước lại.` }); targets.reload(); }
     finally { setBusy(false); pending.current = false; }
   }
   const now = useVoucherClock();
   const rows = targets.data?.items ?? [];
-  return <section className="og-vouchers og-ktv-vouchers">
-    <PageHeader title="Cấp và thu hồi voucher" description="Lọc khách hàng, chọn tối đa 100 người và xem trước trước khi xác nhận." />
-    {campaigns.loading && <p role="status">Đang tải chương trình…</p>}{campaigns.error && <p role="alert">{campaigns.error} <button onClick={campaigns.reload}>Thử lại</button></p>}
-    <Select label="Chương trình voucher" searchable disabled={busy || !campaigns.data?.length} value={String(id)} onChange={value => { setId(Number(value)); reset(); }} options={(campaigns.data ?? []).map(c => {
-      const expired = new Date(c.endTime).getTime() <= now, future = new Date(c.startTime).getTime() > now;
-      return { value: String(c.id), label: c.code, description: c.title, badge: <Badge variant={!c.active || expired ? 'neutral' : future ? 'warning' : 'success'}>{!c.active ? 'Dừng phát' : expired ? 'Hết hạn' : future ? 'Sắp diễn ra' : 'Hoạt động'}</Badge> };
-    })} />
-    {!campaigns.loading && campaigns.data?.length === 0 && <p className="og-vouchers__empty">Admin chưa tạo chương trình voucher.</p>}
-    {id > 0 && <>
-      <div className="og-vouchers__tabs" role="group" aria-label="Thao tác voucher"><button disabled={busy} aria-pressed={action === 'GRANT'} onClick={() => { setAction('GRANT'); reset(); }}>Cấp voucher</button><button disabled={busy} aria-pressed={action === 'REVOKE'} onClick={() => { setAction('REVOKE'); reset(); }}>Thu hồi voucher</button></div>
-      {targets.data && <p>{benefit(targets.data.campaign)} · Đã cấp {targets.data.campaign.issued}/{targets.data.campaign.quantity}. {action === 'REVOKE' && 'Chỉ thu hồi voucher chưa dùng và chưa hết hạn.'}</p>}
-      <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}><div className="og-vouchers__filters">
-        <label>Tên hoặc email<input value={query} onChange={e => { setQuery(e.target.value); reset(); }} placeholder="Tìm khách hàng…" /></label>
-        <Select label="Vai trò" size="sm" disabled={busy} value={role} onChange={value => { setRole(value); reset(); }} options={[{value:'ALL',label:'Mọi khách hàng'},{value:'BUYER',label:'Người mua'},{value:'SELLER',label:'Người bán'}]} />
-        <Select label="Tình trạng" size="sm" disabled={busy || (action === 'GRANT' && eligibleOnly)} value={status} onChange={value => { setStatus(value); reset(); }} options={[{value:'ACTIVE',label:'Hoạt động'},{value:'ALL',label:'Tất cả'},{value:'LOCKED',label:'Bị khóa'},{value:'SUSPENDED',label:'Tạm ngừng'},{value:'DEACTIVATED',label:'Ngừng hoạt động'}]} />
-        {action === 'GRANT' && <label className="og-vouchers__check"><input type="checkbox" checked={eligibleOnly} onChange={e => { setEligibleOnly(e.target.checked); if (e.target.checked) setStatus('ACTIVE'); reset(); }} />Chỉ người đủ điều kiện</label>}
-      </div></fieldset>
-      {targets.loading && <p role="status">Đang lọc danh sách…</p>}{targets.error && <p role="alert">{targets.error} <button onClick={targets.reload}>Thử lại</button></p>}
-      {targets.data && <>
-        <div className="og-vouchers__actions"><button className="og-button og-button--secondary" disabled={busy || !rows.some(r => r.eligible)} onClick={() => setSelected(prev => new Set([...prev, ...rows.filter(r => r.eligible).map(r => r.id)].slice(0, 100)))}>Chọn người đủ điều kiện trên trang</button><button className="og-button og-button--secondary" disabled={busy || !selected.size} onClick={() => setSelected(new Set())}>Bỏ chọn</button><span>{targets.data.total} khách hàng phù hợp</span></div>
-        <ul className="og-vouchers__rows">{rows.map(r => <li key={r.id}><input id={`voucher-row-${r.id}`} aria-label={`Chọn ${r.userName}`} type="checkbox" checked={selected.has(r.id)} disabled={busy || !r.eligible || (!selected.has(r.id) && selected.size >= 100)} onChange={e => setSelected(prev => { const next = new Set(prev); if (e.target.checked) next.add(r.id); else next.delete(r.id); return next; })} /><div><label htmlFor={`voucher-row-${r.id}`}><strong>{r.userName.split(' · ')[0]}</strong></label>{r.userName.includes(' · ') && <small>{r.userName.split(' · ').slice(1).join(' · ')}</small>}<Badge variant={r.eligible ? 'success' : 'neutral'}>{r.eligible ? 'Đủ điều kiện' : 'Không đủ điều kiện'}</Badge><small>{r.reason || ''}{action === 'REVOKE' ? ` · Voucher ${r.id.slice(0, 8)}` : ''}</small></div></li>)}</ul>
-        {!rows.length && <EmptyState title="Không có khách hàng phù hợp" description="Thử thay đổi từ khóa hoặc bộ lọc." />}
-        <Pagination total={targets.data.total} page={page} totalPages={Math.ceil(targets.data.total / targets.data.size)} disabled={busy} onPage={setPage} />
-      </>}
+  const granting = action === 'GRANT';
+  const verb = granting ? 'cấp' : 'thu hồi';
+  const campaign = targets.data?.campaign;
+  const changeAction = (next: Bulk['action']) => { setAction(next); reset(); };
+  const toggle = (rowId: string, checked: boolean) => setSelected(prev => { const next = new Set(prev); if (checked) next.add(rowId); else next.delete(rowId); return next; });
 
-      <p role="status">{feedback}</p>
-      <div className="og-vouchers__sticky">      <label>Lý do {action === 'GRANT' ? 'cấp' : 'thu hồi'}<textarea maxLength={1000} disabled={busy} value={reason} onChange={e => setReason(e.target.value)} placeholder="Lý do được lưu trong lịch sử và thông báo cho khách hàng" /></label><strong>Đã chọn {selected.size}/100</strong><button className="og-button og-button--primary" disabled={busy || !selected.size || !reason.trim() || !targets.data} onClick={() => void prepare()}>{busy ? 'Đang kiểm tra…' : `Xem trước ${action === 'GRANT' ? 'cấp' : 'thu hồi'}`}</button></div>
-    </>}
-    {result && <div className="og-vouchers__panel"><h2>Kết quả thao tác</h2><ul className="og-vouchers__rows">{result.items.map(r => <li key={r.id}><div><strong>{r.userName || `Khách hàng #${r.userId}`}</strong><small>{r.status === 'SUCCESS' ? 'Thành công' : `Bỏ qua: ${r.reason}`}</small></div></li>)}</ul></div>}
-    <ConfirmDialog isOpen={preview !== null} title={`Xác nhận ${action === 'GRANT' ? 'cấp' : 'thu hồi'} voucher`} confirmText={busy ? 'Đang xử lý…' : 'Xác nhận thao tác'} variant={action === 'REVOKE' ? 'danger' : 'primary'} isLoading={busy} onCancel={() => { if (!busy) setPreview(null); }} onConfirm={() => void execute()} message={<div><p>{preview?.batch.successful} đủ điều kiện · {preview?.batch.skipped} sẽ bỏ qua. Server kiểm tra lại trước khi xử lý.</p><p>Lý do: {preview?.body.reason}</p>{feedback && <p role="alert">{feedback}</p>}<ul className="og-vouchers__rows og-vouchers__result">{preview?.batch.items.map(r => <li key={r.id}><div><strong>{r.userName || `Khách hàng #${r.userId}`}</strong><small>{r.eligible ? 'Đủ điều kiện' : r.reason}</small></div></li>)}</ul></div>} />
+  return <section className="og-cx-page" aria-label="Tặng và thu hồi voucher">
+    <PageHeader title="Tặng và thu hồi voucher" description={`Chọn chương trình do Admin tạo, chọn tối đa ${MAX_SELECTED} khách hàng và xem trước rồi mới xác nhận.`} />
+    {campaigns.loading && <p className="og-cx-text" role="status">Đang tải chương trình…</p>}
+    {campaigns.error && <Alert type="danger">{campaigns.error} <Button variant="outline" size="sm" onClick={campaigns.reload}>Thử lại</Button></Alert>}
+    {!campaigns.loading && campaigns.data?.length === 0 && <EmptyState title="Chưa có chương trình voucher" description="Admin cần tạo chương trình trước khi KTV cấp voucher." />}
+    {feedback && <Alert type={feedback.type} role="status">{feedback.text}</Alert>}
+    {id > 0 && <div className="og-cx-split">
+      <div className="og-cx-stack">
+        <div className="og-cx-panel"><div className="og-cx-detail__body">
+          <Select label="Chương trình voucher" searchable disabled={busy || !campaigns.data?.length} value={String(id)} onChange={value => { setId(Number(value)); reset(); }} options={(campaigns.data ?? []).map(c => {
+            const expired = new Date(c.endTime).getTime() <= now, future = new Date(c.startTime).getTime() > now;
+            return { value: String(c.id), label: c.code, description: c.title, badge: <Badge variant={!c.active || expired ? 'neutral' : future ? 'warning' : 'success'}>{!c.active ? 'Dừng phát' : expired ? 'Hết hạn' : future ? 'Sắp diễn ra' : 'Hoạt động'}</Badge> };
+          })} />
+          {campaign && <InfoList items={[
+            { label: 'Ưu đãi', value: benefit(campaign) },
+            { label: 'Đơn tối thiểu', value: campaign.minOrderAmount > 0 ? money(campaign.minOrderAmount) : 'Không yêu cầu' },
+            { label: 'Đã cấp', value: `${campaign.issued}/${campaign.quantity}` },
+            { label: 'Thời gian', value: `${dateTime(campaign.startTime)} đến ${dateTime(campaign.endTime)}` },
+          ]} />}
+        </div></div>
+        {result && <div className="og-cx-panel"><DetailSection title="Kết quả lần gần nhất">
+          <ul className="og-cx-links">{result.items.map(row => <li key={row.id}><div><CustomerName row={row} />{row.status !== 'SUCCESS' && <small>{row.reason}</small>}</div><Badge variant={row.status === 'SUCCESS' ? 'success' : 'neutral'}>{row.status === 'SUCCESS' ? 'Thành công' : 'Bỏ qua'}</Badge></li>)}</ul>
+        </DetailSection></div>}
+      </div>
+
+      <div className="og-cx-panel">
+        <div className="og-cx-detail__body">
+          <div className="og-cx-badges">
+            <div className="og-cx-segment" role="group" aria-label="Thao tác voucher">
+              <Button size="sm" variant={granting ? 'primary' : 'ghost'} disabled={busy} aria-pressed={granting} onClick={() => changeAction('GRANT')}>Cấp voucher</Button>
+              <Button size="sm" variant={granting ? 'ghost' : 'primary'} disabled={busy} aria-pressed={!granting} onClick={() => changeAction('REVOKE')}>Thu hồi voucher</Button>
+            </div>
+            {!granting && <span className="og-cx-text">Chỉ thu hồi voucher chưa dùng và chưa hết hạn.</span>}
+          </div>
+          <fieldset className="og-cx-filters og-cx-fieldset" disabled={busy} aria-label="Lọc khách hàng">
+            <input className="og-input" type="text" aria-label="Tên hoặc email" value={query} onChange={e => { setQuery(e.target.value); reset(); }} placeholder="Tìm theo tên hoặc email…" />
+            <Select hideLabel label="Vai trò" disabled={busy} value={role} onChange={value => { setRole(value); reset(); }} options={[{ value: 'ALL', label: 'Mọi khách hàng' }, { value: 'BUYER', label: 'Người mua' }, { value: 'SELLER', label: 'Người bán' }]} />
+            <Select hideLabel label="Tình trạng" disabled={busy || (granting && eligibleOnly)} value={status} onChange={value => { setStatus(value); reset(); }} options={[{ value: 'ACTIVE', label: 'Hoạt động' }, { value: 'ALL', label: 'Tất cả tình trạng' }, { value: 'LOCKED', label: 'Bị khóa' }, { value: 'SUSPENDED', label: 'Tạm ngừng' }, { value: 'DEACTIVATED', label: 'Ngừng hoạt động' }]} />
+            {granting && <label className="og-cx-check"><input type="checkbox" checked={eligibleOnly} onChange={e => { setEligibleOnly(e.target.checked); if (e.target.checked) setStatus('ACTIVE'); reset(); }} />Chỉ người đủ điều kiện</label>}
+          </fieldset>
+          {targets.error && <Alert type="danger">{targets.error} <Button variant="outline" size="sm" onClick={targets.reload}>Thử lại</Button></Alert>}
+          {targets.loading && !targets.data && <p className="og-cx-text" role="status">Đang lọc danh sách…</p>}
+          {targets.data && <div className="og-cx-badges">
+            <span className="og-cx-text">{targets.data.total} khách hàng phù hợp</span>
+            <Button variant="outline" size="sm" disabled={busy || !rows.some(r => r.eligible)} onClick={() => setSelected(prev => new Set([...prev, ...rows.filter(r => r.eligible).map(r => r.id)].slice(0, MAX_SELECTED)))}>Chọn người đủ điều kiện trên trang</Button>
+            <Button variant="ghost" size="sm" disabled={busy || !selected.size} onClick={() => setSelected(new Set())}>Bỏ chọn</Button>
+          </div>}
+        </div>
+        {targets.data && (rows.length === 0 ? <EmptyState title="Không có khách hàng phù hợp" description="Thử thay đổi từ khóa hoặc bộ lọc." /> : <DataTable
+          caption="Khách hàng"
+          rows={rows}
+          rowKey={row => row.id}
+          columns={[
+            { key: 'pick', header: <span className="og-sr-only">Chọn</span>, width: '44px', render: row => <input type="checkbox" className="og-cx-tick" aria-label={`Chọn ${row.userName}`} checked={selected.has(row.id)} disabled={busy || !row.eligible || (!selected.has(row.id) && selected.size >= MAX_SELECTED)} onChange={e => toggle(row.id, e.target.checked)} /> },
+            { key: 'name', header: 'Khách hàng', render: row => <CustomerName row={row} /> },
+            { key: 'eligible', header: 'Điều kiện', render: row => <><Badge variant={row.eligible ? 'success' : 'neutral'}>{row.eligible ? 'Đủ điều kiện' : 'Không đủ điều kiện'}</Badge>{row.reason && <small>{row.reason}</small>}{!granting && <small>Voucher {row.id.slice(0, 8)}</small>}</> },
+          ]}
+        />)}
+        {targets.data && targets.data.total > targets.data.size && <div className="og-cx-panel__foot"><Pagination total={targets.data.total} page={page} totalPages={Math.ceil(targets.data.total / targets.data.size)} disabled={busy} onPage={setPage} /></div>}
+        <div className="og-cx-detail__body">
+          <ReasonField id="voucher-reason" label={`Lý do ${verb}`} maxLength={1000} disabled={busy} value={reason} onChange={setReason} placeholder={`Vì sao ${verb} voucher cho các khách hàng này…`} hint="Bắt buộc. Lưu trong lịch sử và gửi cho khách hàng." />
+        </div>
+        <DecisionBar note={<strong>Đã chọn {selected.size}/{MAX_SELECTED}</strong>}>
+          <Button disabled={busy || !selected.size || !reason.trim() || !targets.data} onClick={() => void prepare()}>{busy ? 'Đang kiểm tra…' : `Xem trước ${verb}`}</Button>
+        </DecisionBar>
+      </div>
+    </div>}
+    <ConfirmDialog
+      isOpen={preview !== null}
+      title={`Xác nhận ${verb} voucher`}
+      confirmText="Xác nhận thao tác"
+      variant={granting ? 'primary' : 'danger'}
+      isLoading={busy}
+      confirmDisabled={preview?.batch.successful === 0}
+      onCancel={() => setPreview(null)}
+      onConfirm={() => void execute()}
+      message={preview && <div className="og-cx-stack">
+        <p>{preview.batch.successful} khách hàng đủ điều kiện, {preview.batch.skipped} sẽ bỏ qua. Hệ thống kiểm tra lại từng người khi xử lý.</p>
+        <p className="og-cx-text">Lý do: {preview.body.reason}</p>
+        {feedback?.type === 'danger' && <Alert type="danger">{feedback.text}</Alert>}
+        <ul className="og-cx-bulk">{preview.batch.items.map(row => <li key={row.id}><div><CustomerName row={row} /></div><Badge variant={row.eligible ? 'success' : 'neutral'}>{row.eligible ? 'Đủ điều kiện' : row.reason || 'Bỏ qua'}</Badge></li>)}</ul>
+      </div>}
+    />
   </section>;
 }

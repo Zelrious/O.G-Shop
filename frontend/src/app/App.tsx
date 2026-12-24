@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Link } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Link, Outlet } from 'react-router-dom';
 import { AuthProvider } from '../features/auth';
 import { NotificationsPage } from '../pages/NotificationsPage';
 import { SystemComplaintsPage } from '../pages/SystemComplaintsPage';
@@ -44,6 +44,7 @@ import {
   KtvUsersPage,
   KtvDisputesPage,
   KtvKycPage,
+  KtvWorkQueuePage,
   KtvComplaintsPage,
   KtvVouchersPage,
   KtvChatModerationPage,
@@ -222,19 +223,22 @@ export function App() {
                     </ProtectedRoute>
                   }
                 >
-                  <Route path="/ktv" element={<ModerationPage />} />
+                  {/* Máy chủ chỉ cho KTV đọc các trang này; tài khoản chỉ có quyền Admin được đưa về /admin. */}
+                  <Route element={<ProtectedRoute allowedRoles={['KTV']}><Outlet /></ProtectedRoute>}>
+                    <Route path="/ktv" element={<KtvWorkQueuePage />} />
+                    <Route path="/ktv/escrow" element={<KtvEscrowPage />} />
+                    <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
+                    <Route path="/ktv/users" element={<KtvUsersPage />} />
+                    <Route path="/ktv/kyc" element={<KtvKycPage />} />
+                    <Route path="/ktv/complaints" element={<KtvComplaintsPage />} />
+                    <Route path="/ktv/complaints/:caseId" element={<KtvComplaintsPage />} />
+                    <Route path="/ktv/vouchers" element={<KtvVouchersPage />} />
+                    <Route path="/ktv/chat-moderation" element={<KtvChatModerationPage />} />
+                  </Route>
                   <Route path="/ktv/moderation" element={<ModerationPage />} />
                   <Route path="/moderation" element={<ModerationPage />} />
-                  <Route path="/ktv/escrow" element={<KtvEscrowPage />} />
-                  <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
-                  <Route path="/ktv/users" element={<KtvUsersPage />} />
                   <Route path="/ktv/notifications" element={<NotificationsPage />} />
                   <Route path="/ktv/disputes" element={<KtvDisputesPage />} />
-                  <Route path="/ktv/kyc" element={<KtvKycPage />} />
-                  <Route path="/ktv/complaints" element={<KtvComplaintsPage />} />
-                  <Route path="/ktv/complaints/:caseId" element={<KtvComplaintsPage />} />
-                  <Route path="/ktv/vouchers" element={<KtvVouchersPage />} />
-                  <Route path="/ktv/chat-moderation" element={<KtvChatModerationPage />} />
                   <Route path="/ktv/seller-kpi" element={<SellerKpiRewardsPage />} />
                 </Route>
 

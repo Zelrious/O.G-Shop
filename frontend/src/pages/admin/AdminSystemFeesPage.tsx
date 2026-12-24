@@ -1,461 +1,238 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
-  Alert,
-  Badge,
-  Button,
-  ConfirmDialog,
-  DateTimePicker,
-  InfoTooltip,
-  LoadingSkeleton,
-  PageHeader,
+  Alert, Badge, Button, ConfirmDialog, DataTable, DateTimePicker, DecisionBar, EmptyState, InfoTooltip, Input, LoadingSkeleton, Money, NumberInput, PageHeader, StatCard, StatRow, Trend,
+  type BadgeVariant,
 } from '../../shared/components';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
-import { formatVnd } from '../../shared/utils/currency';
-import { adminFeesApi, SystemFeesOverview } from '../../features/management/adminFeesApi';
-import './admin-system-fees.css';
+import { formatNumber, formatVnd } from '../../shared/utils/currency';
+import { adminFeesApi, nextListingPolicyCode, type ListingFeePolicyItem, type SystemFeesOverview } from '../../features/management/adminFeesApi';
+import { formatDateTime } from '../../features/management/adminOpsLabels';
 
-function formatDateTime(value: string | null | undefined): string {
-  if (!value) return 'Vô thời hạn';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  });
+const PHASE: Record<ListingFeePolicyItem['phase'], { label: string; variant: BadgeVariant }> = {
+  ACTIVE: { label: 'Đang áp dụng', variant: 'success' },
+  SCHEDULED: { label: 'Đã lên lịch', variant: 'info' },
+  EXPIRED: { label: 'Hết hiệu lực', variant: 'neutral' },
+};
+const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback);
+const percent = (rate: number) => `${formatNumber(Number((rate * 100).toFixed(4)))}%`;
+const untilLabel = (value: string | null) => (value ? `Đến ${formatDateTime(value)}` : 'Vô thời hạn');
+
+const isFuture = (value: string) => new Date(value).getTime() > Date.now();
+
+/** Mức mới của phiên bản đã lên lịch, kèm mũi tên khi khác mức đang áp dụng. */
+function ChangedFigure({ current, next, format, children }: { current: number | undefined; next: number; format: (value: number) => string; children: ReactNode }) {
+  return (
+    <dd>
+      <strong className="og-cx-figure">{children}</strong>
+      {current !== undefined && current !== next && (
+        <Trend direction={next > current ? 'up' : 'down'} tone="neutral" title="So với mức đang áp dụng">từ {format(current)}</Trend>
+      )}
+    </dd>
+  );
 }
 
-function defaultFutureDateTimeLocal(): string {
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T00:00`;
+function tomorrowMidnight(): string {
+  const date = new Date(Date.now() + 86_400_000);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T00:00`;
 }
 
-export const AdminSystemFeesPage: React.FC = () => {
+export function AdminSystemFeesPage() {
   const [overview, setOverview] = useState<SystemFeesOverview | null>(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; message: string } | null>(null);
+  const [error, setError] = useState('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
+  const [threshold, setThreshold] = useState('100000');
+  const [fixed, setFixed] = useState('10000');
+  const [rate, setRate] = useState('10');
+  const [effectiveFrom, setEffectiveFrom] = useState(tomorrowMidnight);
+  const [dateError, setDateError] = useState('');
+  const [confirming, setConfirming] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [unitPrice, setUnitPrice] = useState('80000');
+  const [quantity, setQuantity] = useState('5');
+  const [alreadyPaid, setAlreadyPaid] = useState('0');
+  const prefilled = useRef(false);
 
-  // Listing Fee Policy form
-  const [listingCode, setListingCode] = useState('');
-  const [thresholdAmount, setThresholdAmount] = useState('100000');
-  const [fixedBelow, setFixedBelow] = useState('10000');
-  const [ratePercent, setRatePercent] = useState('10');
-  const [effectiveFromLocal, setEffectiveFromLocal] = useState(defaultFutureDateTimeLocal);
-  const [effectiveDateError, setEffectiveDateError] = useState<string | null>(null);
-  const [confirmListingOpen, setConfirmListingOpen] = useState(false);
-  const [isSavingListing, setIsSavingListing] = useState(false);
-
-  // Listing Fee & Top-up Simulator
-  const [simUnitPrice, setSimUnitPrice] = useState(80000);
-  const [simQuantity, setSimQuantity] = useState(5);
-  const [simAlreadyPaid, setSimAlreadyPaid] = useState(0);
-
-  const loadOverview = useCallback(async () => {
+  const load = useCallback(async () => {
     setLoading(true);
-    setError(null);
+    setError('');
     try {
       const data = await adminFeesApi.getOverview();
       setOverview(data);
-      if (data.activeListingPolicy) {
-        setThresholdAmount(String(data.activeListingPolicy.thresholdAmount));
-        setFixedBelow(String(data.activeListingPolicy.fixedBelow));
-        setRatePercent(String(Number((data.activeListingPolicy.rateAtOrAbove * 100).toFixed(4))));
+      // Chỉ điền sẵn lần đầu, để bấm Làm mới không xóa mức phí đang soạn.
+      if (data.activeListingPolicy && !prefilled.current) {
+        prefilled.current = true;
+        setThreshold(String(data.activeListingPolicy.thresholdAmount));
+        setFixed(String(data.activeListingPolicy.fixedBelow));
+        setRate(String(Number((data.activeListingPolicy.rateAtOrAbove * 100).toFixed(4))));
       }
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Không thể tải cấu hình biểu phí hệ thống.');
+    } catch (err) {
+      setError(errorText(err, 'Không thể tải biểu phí hệ thống.'));
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadOverview();
-  }, [loadOverview]);
+    void load();
+  }, [load]);
 
-  const handleSubmitListingForm = (e: React.FormEvent) => {
-    e.preventDefault();
+  const policies = overview?.listingPolicies ?? [];
+  const active = overview?.activeListingPolicy ?? null;
+  const code = nextListingPolicyCode(policies, effectiveFrom);
+  const scheduled = policies.filter((policy) => policy.phase === 'SCHEDULED').sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+
+  function review(event: FormEvent) {
+    event.preventDefault();
     setFeedback(null);
-    setEffectiveDateError(null);
-
-    if (!listingCode.trim()) {
-      setFeedback({ type: 'danger', message: 'Vui lòng nhập mã phiên bản biểu phí (VD: LISTING_V2_2027).' });
+    const start = new Date(effectiveFrom).getTime();
+    if (!isFuture(effectiveFrom)) {
+      setDateError('Thời điểm bắt đầu phải ở tương lai.');
       return;
     }
-
-    const parsedEffective = new Date(effectiveFromLocal);
-    if (!effectiveFromLocal || Number.isNaN(parsedEffective.getTime()) || parsedEffective.getTime() <= Date.now()) {
-      setEffectiveDateError('Thời điểm bắt đầu hiệu lực phải nằm trong tương lai.');
+    const blocking = scheduled.find((policy) => new Date(policy.effectiveFrom).getTime() >= start);
+    if (blocking) {
+      setDateError(`${blocking.policyCode} đã được lên lịch từ ${formatDateTime(blocking.effectiveFrom)}. Chọn thời điểm sau mốc này.`);
       return;
     }
+    setConfirming(true);
+  }
 
-    setConfirmListingOpen(true);
-  };
-
-  const handleConfirmCreateListingPolicy = async () => {
-    if (isSavingListing) return;
-    setIsSavingListing(true);
-    setFeedback(null);
+  async function publish() {
+    setSaving(true);
     try {
-      const effectiveIso = new Date(effectiveFromLocal).toISOString();
       const created = await adminFeesApi.createListingFeePolicy({
-        policyCode: listingCode.trim(),
-        thresholdAmount: Number(thresholdAmount),
-        fixedBelow: Number(fixedBelow),
-        rateAtOrAbove: Number(ratePercent) / 100,
-        effectiveFrom: effectiveIso,
+        policyCode: code,
+        thresholdAmount: Number(threshold),
+        fixedBelow: Number(fixed),
+        rateAtOrAbove: Number(rate) / 100,
+        effectiveFrom: new Date(effectiveFrom).toISOString(),
       });
-      setFeedback({
-        type: 'success',
-        message: `Đã ban hành biểu phí đăng tin ${created.policyCode} (hiệu lực từ ${formatDateTime(created.effectiveFrom)}). Hệ thống đã lưu lịch sử và gửi thông báo xác nhận.`,
-      });
-      setListingCode('');
-      setConfirmListingOpen(false);
-      await loadOverview();
-    } catch (err: unknown) {
-      setFeedback({
-        type: 'danger',
-        message: err instanceof Error ? err.message : 'Ban hành biểu phí đăng tin thất bại.',
-      });
-      setConfirmListingOpen(false);
+      setFeedback({ type: 'success', text: `Đã lên lịch biểu phí ${created.policyCode}, áp dụng từ ${formatDateTime(created.effectiveFrom)}.` });
+      await load();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: errorText(err, 'Chưa lên lịch được biểu phí.') });
+      // Có thể Admin khác vừa lên lịch: tải lại để mã phiên bản và mốc hiệu lực được tính theo dữ liệu mới.
+      await load();
     } finally {
-      setIsSavingListing(false);
+      setSaving(false);
+      setConfirming(false);
     }
-  };
+  }
 
-  // Simulator calculation
-  const simThreshold = Number(thresholdAmount) || 100000;
-  const simFixed = Number(fixedBelow) || 0;
-  const simRate = (Number(ratePercent) || 0) / 100;
-  const simTotalListed = Math.max(0, simUnitPrice) * Math.max(1, simQuantity);
-  const simComputedFee = simTotalListed < simThreshold ? simFixed : Math.round(simTotalListed * simRate);
-  const simAmountDue = Math.max(0, simComputedFee - Math.max(0, simAlreadyPaid));
-
-  const listingPolicies = overview?.listingPolicies ?? [];
-  const activePolicy = overview?.activeListingPolicy ?? null;
-  const scheduledCount = listingPolicies.filter((p) => p.phase === 'SCHEDULED').length;
+  const listed = Number(unitPrice) * Math.max(1, Number(quantity));
+  const computed = listed < Number(threshold) ? Number(fixed) : Math.round((listed * Number(rate)) / 100);
+  const due = Math.max(0, computed - Number(alreadyPaid));
 
   return (
-    <div className="og-fees-page">
+    <section className="og-cx-page" aria-label="Phí hệ thống">
       <PageHeader
-        title="Quản lý phí hệ thống"
-        description="Quản lý các phiên bản biểu phí đăng tin theo ngày hiệu lực. Toàn bộ lịch sử phí đã áp dụng luôn được bảo toàn."
-        actions={
-          <Button variant="outline" size="sm" onClick={() => void loadOverview()} disabled={loading}>
-            <ConsoleIcons.Refresh size={14} />
-            <span>{loading && !overview ? 'Đang tải...' : 'Làm mới'}</span>
-          </Button>
-        }
+        title="Phí hệ thống"
+        description="Quản lý phiên bản biểu phí đăng tin theo ngày hiệu lực. Lịch sử phí đã áp dụng luôn được giữ nguyên."
+        actions={<Button variant="outline" disabled={loading} onClick={() => void load()}>Làm mới</Button>}
       />
-
-      {feedback && <Alert type={feedback.type}>{feedback.message}</Alert>}
+      {feedback && <Alert type={feedback.type} role="status">{feedback.text}</Alert>}
       {error && <Alert type="danger">{error}</Alert>}
-
-      {/* Active Policy Summary Strip */}
-      <section className="og-fees-summary" aria-label="Tóm tắt biểu phí hiện hành">
-        <article className="og-fees-stat">
-          <span className="og-fees-stat__label">Biểu phí đang áp dụng</span>
-          {loading && !overview ? (
-            <LoadingSkeleton type="text" height={22} width="60%" />
-          ) : activePolicy ? (
-            <>
-              <div className="og-fees-stat__val">
-                <span>{activePolicy.policyCode}</span>
-                <Badge variant="success">Đang áp dụng</Badge>
-              </div>
-              <span className="og-fees-stat__sub">Từ {formatDateTime(activePolicy.effectiveFrom)}</span>
-            </>
-          ) : (
-            <span className="og-fees-stat__sub">Chưa thiết lập</span>
-          )}
-        </article>
-
-        <article className="og-fees-stat">
-          <span className="og-fees-stat__label">Cơ cấu mức phí hiện tại</span>
-          {loading && !overview ? (
-            <LoadingSkeleton type="text" height={22} width="75%" />
-          ) : activePolicy ? (
-            <>
-              <div className="og-fees-stat__val">
-                {formatVnd(activePolicy.fixedBelow)} / {Number((activePolicy.rateAtOrAbove * 100).toFixed(2))}%
-              </div>
-              <span className="og-fees-stat__sub">
-                Dưới {formatVnd(activePolicy.thresholdAmount)} thu cố định · Từ ngưỡng tính theo %
-              </span>
-            </>
-          ) : (
-            <span className="og-fees-stat__sub">—</span>
-          )}
-        </article>
-
-        <article className="og-fees-stat">
-          <span className="og-fees-stat__label">Phiên bản đã lên lịch</span>
-          {loading && !overview ? (
-            <LoadingSkeleton type="text" height={22} width="40%" />
-          ) : (
-            <>
-              <div className="og-fees-stat__val">{scheduledCount}</div>
-              <span className="og-fees-stat__sub">
-                {scheduledCount > 0 ? 'Sẽ tự động chuyển tiếp đúng mốc hiệu lực' : 'Chưa có biểu phí chờ áp dụng'}
-              </span>
-            </>
-          )}
-        </article>
-      </section>
-
-      <div className="og-fees-grid">
-        {/* Left: Schedule Form + Version History */}
-        <div className="og-fees-col">
-          <section className="og-fees-panel" aria-labelledby="fees-form-heading">
-            <div className="og-fees-panel__head">
-              <h2 id="fees-form-heading" className="og-fees-panel__title">
-                <span>Ban hành phiên bản biểu phí mới</span>
-                <InfoTooltip
-                  ariaLabel="Quy tắc ban hành biểu phí"
-                  content="Biểu phí mới chỉ có hiệu lực từ mốc thời gian trong tương lai và không sửa hồi tố các tin đăng đã duyệt trước đó. Sàn chỉ thu phí đăng tin, không thu phí trên từng đơn mua."
-                />
-              </h2>
+      {!overview ? loading && <LoadingSkeleton height={320} /> : (
+        <>
+          <div className="og-cx-wide">
+            <div className="og-cx-stack">
+              <section className="og-cx-panel" aria-label="Biểu phí đang áp dụng">
+                <div className="og-cx-panel__head">
+                  <div><h2>Biểu phí đang áp dụng</h2>{active && <p>{active.policyCode} · từ {formatDateTime(active.effectiveFrom)} · {untilLabel(active.effectiveUntil).toLowerCase()}</p>}</div>
+                  {active && <Badge variant="success">Đang áp dụng</Badge>}
+                </div>
+                <div className="og-cx-detail__body">
+                  {active ? (
+                    <StatRow>
+                      <StatCard tone="info" label={<>Ngưỡng tổng giá<InfoTooltip ariaLabel="Cách tính tổng giá" content="Đơn giá nhân số lượng của tin đăng." /></>} value={<Money value={active.thresholdAmount} />} icon={<ConsoleIcons.Sliders size={18} />} />
+                      <StatCard tone="gold" label="Phí dưới ngưỡng" value={<Money value={active.fixedBelow} />} icon={<ConsoleIcons.CreditCard size={18} />} />
+                      <StatCard label="Phí từ ngưỡng" value={percent(active.rateAtOrAbove)} icon={<ConsoleIcons.Percent size={18} />} />
+                    </StatRow>
+                  ) : <p className="og-cx-text">Chưa có biểu phí nào đang áp dụng.</p>}
+                </div>
+              </section>
+              <section className="og-cx-panel" aria-label="Lên lịch biểu phí mới">
+                <div className="og-cx-panel__head">
+                  <h2>Lên lịch phiên bản mới</h2>
+                  <span className="og-cx-code" title="Mã phiên bản do hệ thống đặt">{code}</span>
+                </div>
+                <form onSubmit={review}>
+                  <div className="og-cx-detail__body">
+                    <div className="og-cx-form">
+                      <DateTimePicker id="fee-effective-from" label="Ngày giờ bắt đầu hiệu lực" mode="datetime" futureOnly required value={effectiveFrom} error={dateError || undefined} onChange={(value) => { setEffectiveFrom(value); setDateError(''); }} />
+                      <NumberInput id="fee-threshold" label="Ngưỡng tổng giá (VNĐ)" required min={1} value={threshold} onChange={setThreshold} />
+                      <NumberInput id="fee-fixed" label="Phí dưới ngưỡng (VNĐ)" required value={fixed} onChange={setFixed} />
+                      <Input id="fee-rate" label="Phí từ ngưỡng (%)" type="number" required min={0} max={100} step="any" value={rate} onChange={(event) => setRate(event.target.value)} />
+                    </div>
+                  </div>
+                  <DecisionBar><Button type="submit">Lên lịch phiên bản</Button></DecisionBar>
+                </form>
+              </section>
             </div>
-
-            <form className="og-fees-form" onSubmit={handleSubmitListingForm}>
-              <div className="og-fees-field">
-                <label htmlFor="listing-policy-code" className="og-fees-field__label">
-                  Mã phiên bản biểu phí<span className="og-fees-field__req">*</span>
-                </label>
-                <input
-                  id="listing-policy-code"
-                  className="og-fees-input"
-                  value={listingCode}
-                  onChange={(e) => setListingCode(e.target.value)}
-                  required
-                  placeholder="VD: LISTING_V2_2027"
-                />
-              </div>
-
-              <div className="og-fees-row-2">
-                <div className="og-fees-field">
-                  <label htmlFor="listing-threshold" className="og-fees-field__label">
-                    Ngưỡng tổng giá niêm yết (VNĐ)<span className="og-fees-field__req">*</span>
-                  </label>
-                  <input
-                    id="listing-threshold"
-                    className="og-fees-input"
-                    type="number"
-                    min={1}
-                    value={thresholdAmount}
-                    onChange={(e) => setThresholdAmount(e.target.value)}
-                    required
-                  />
+            <div className="og-cx-stack">
+              <section className="og-cx-panel" aria-label="Phiên bản đã lên lịch">
+                <div className="og-cx-panel__head"><h2>Phiên bản đã lên lịch</h2></div>
+                <div className="og-cx-detail__body">
+                  {scheduled.length === 0 ? <p className="og-cx-text">Chưa có phiên bản chờ áp dụng.</p> : scheduled.map((policy) => (
+                    <dl key={policy.policyId} className="og-cx-figures">
+                      <div><dt>{policy.policyCode}</dt><dd><strong>{formatDateTime(policy.effectiveFrom)}</strong></dd></div>
+                      <div><dt>Ngưỡng tổng giá</dt><ChangedFigure current={active?.thresholdAmount} next={policy.thresholdAmount} format={formatNumber}><Money value={policy.thresholdAmount} /></ChangedFigure></div>
+                      <div><dt>Phí dưới ngưỡng</dt><ChangedFigure current={active?.fixedBelow} next={policy.fixedBelow} format={formatNumber}><Money value={policy.fixedBelow} /></ChangedFigure></div>
+                      <div><dt>Phí từ ngưỡng</dt><ChangedFigure current={active?.rateAtOrAbove} next={policy.rateAtOrAbove} format={percent}>{percent(policy.rateAtOrAbove)}</ChangedFigure></div>
+                    </dl>
+                  ))}
                 </div>
-                <div className="og-fees-field">
-                  <label htmlFor="listing-fixed-below" className="og-fees-field__label">
-                    Phí cố định dưới ngưỡng (VNĐ)<span className="og-fees-field__req">*</span>
-                  </label>
-                  <input
-                    id="listing-fixed-below"
-                    className="og-fees-input"
-                    type="number"
-                    min={0}
-                    value={fixedBelow}
-                    onChange={(e) => setFixedBelow(e.target.value)}
-                    required
-                  />
+              </section>
+              <section className="og-cx-panel" aria-label="Mô phỏng phí đăng tin">
+                <div className="og-cx-panel__head"><h2>Mô phỏng phí đăng tin</h2><InfoTooltip ariaLabel="Mô phỏng theo mức phí nào" content="Tính theo mức phí đang soạn ở khung bên cạnh, không phải mức đang áp dụng." /></div>
+                <div className="og-cx-detail__body">
+                  <div className="og-cx-form">
+                    <NumberInput id="sim-price" label="Đơn giá (VNĐ)" value={unitPrice} onChange={setUnitPrice} />
+                    <NumberInput id="sim-quantity" label="Số lượng" value={quantity} onChange={setQuantity} />
+                    <div className="og-cx-form__full"><NumberInput id="sim-paid" label="Phí đã đóng trước (VNĐ)" value={alreadyPaid} onChange={setAlreadyPaid} /></div>
+                  </div>
+                  <div className="og-cx-box og-cx-box--accent">
+                    <dl className="og-cx-figures">
+                      <div><dt>Cần thu thêm</dt><dd><strong className="og-cx-figure og-cx-figure--lg"><Money value={due} /></strong></dd></div>
+                      <div><dt>Tổng giá niêm yết</dt><dd><strong className="og-cx-figure"><Money value={listed} /></strong></dd></div>
+                      <div><dt>Phí theo biểu</dt><dd><strong className="og-cx-figure"><Money value={computed} /></strong></dd></div>
+                    </dl>
+                  </div>
                 </div>
-              </div>
-
-              <div className="og-fees-row-2">
-                <div className="og-fees-field">
-                  <label htmlFor="listing-rate-pct" className="og-fees-field__label">
-                    Tỷ lệ phí từ ngưỡng trở lên (%)<span className="og-fees-field__req">*</span>
-                  </label>
-                  <input
-                    id="listing-rate-pct"
-                    className="og-fees-input"
-                    type="number"
-                    step="0.1"
-                    min={0}
-                    max={100}
-                    value={ratePercent}
-                    onChange={(e) => setRatePercent(e.target.value)}
-                    required
-                  />
-                </div>
-                <DateTimePicker
-                  id="listing-effective-from"
-                  label="Ngày giờ bắt đầu hiệu lực"
-                  mode="datetime"
-                  futureOnly
-                  required
-                  value={effectiveFromLocal}
-                  error={effectiveDateError ?? undefined}
-                  onChange={(next) => {
-                    setEffectiveFromLocal(next);
-                    setEffectiveDateError(null);
-                  }}
-                />
-              </div>
-
-              <div className="og-fees-form__actions">
-                <Button variant="primary" size="md" type="submit">
-                  Lên lịch phiên bản biểu phí mới
-                </Button>
-              </div>
-            </form>
-          </section>
-
-          <section className="og-fees-panel" aria-labelledby="fees-history-heading">
-            <div className="og-fees-panel__head">
-              <h2 id="fees-history-heading" className="og-fees-panel__title">
-                Lịch sử phiên bản biểu phí đăng tin
-              </h2>
+              </section>
             </div>
+          </div>
 
-            {loading && !overview ? (
-              <LoadingSkeleton type="text" count={3} height={36} />
-            ) : listingPolicies.length === 0 ? (
-              <div className="og-fees-empty">Chưa có phiên bản biểu phí đăng tin nào.</div>
-            ) : (
-              <div className={`og-fees-table-wrap ${loading ? 'is-refreshing' : ''}`}>
-                <table className="og-fees-table">
-                  <thead>
-                    <tr>
-                      <th>Mã phiên bản</th>
-                      <th>Mức phí áp dụng</th>
-                      <th>Thời gian hiệu lực</th>
-                      <th>Trạng thái</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {listingPolicies.map((p) => (
-                      <tr key={p.policyId}>
-                        <td><strong>{p.policyCode}</strong></td>
-                        <td>
-                          &lt; {formatVnd(p.thresholdAmount)}: {formatVnd(p.fixedBelow)}
-                          <div className="og-fees-table__meta">
-                            ≥ ngưỡng: <strong>{Number((p.rateAtOrAbove * 100).toFixed(2))}%</strong>
-                          </div>
-                        </td>
-                        <td className="og-fees-table__meta">
-                          Từ: {formatDateTime(p.effectiveFrom)}
-                          <br />
-                          Đến: {formatDateTime(p.effectiveUntil)}
-                        </td>
-                        <td>
-                          <Badge
-                            variant={
-                              p.phase === 'ACTIVE'
-                                ? 'success'
-                                : p.phase === 'SCHEDULED'
-                                  ? 'info'
-                                  : 'neutral'
-                            }
-                          >
-                            {p.phase === 'ACTIVE'
-                              ? 'Đang áp dụng'
-                              : p.phase === 'SCHEDULED'
-                                ? 'Đã lên lịch'
-                                : 'Hết hiệu lực'}
-                          </Badge>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+          <section className="og-cx-panel" aria-label="Lịch sử biểu phí" aria-busy={loading}>
+            <div className="og-cx-panel__head"><h2>Lịch sử phiên bản biểu phí đăng tin</h2></div>
+            {policies.length === 0 ? <EmptyState title="Chưa có phiên bản biểu phí" description="Phiên bản đầu tiên bạn lên lịch sẽ xuất hiện tại đây." /> : (
+              <DataTable
+                caption="Lịch sử phiên bản biểu phí đăng tin"
+                rows={policies}
+                rowKey={(policy) => policy.policyId}
+                columns={[
+                  { key: 'code', header: 'Mã phiên bản', render: (policy) => <><strong>{policy.policyCode}</strong>{policy.createdByName && <small>{policy.createdByName}</small>}</> },
+                  { key: 'fee', header: 'Mức phí', render: (policy) => <>{formatVnd(policy.fixedBelow)} dưới ngưỡng<small>{percent(policy.rateAtOrAbove)} từ {formatVnd(policy.thresholdAmount)}</small></> },
+                  { key: 'time', header: 'Thời gian hiệu lực', render: (policy) => <>Từ {formatDateTime(policy.effectiveFrom)}<small>{untilLabel(policy.effectiveUntil)}</small></> },
+                  { key: 'phase', header: 'Trạng thái', render: (policy) => <Badge variant={PHASE[policy.phase].variant}>{PHASE[policy.phase].label}</Badge> },
+                ]}
+              />
             )}
           </section>
-        </div>
-
-        {/* Right: Listing Fee & Top-up Simulator */}
-        <section className="og-fees-panel" aria-labelledby="fees-sim-heading">
-          <div className="og-fees-panel__head">
-            <h2 id="fees-sim-heading" className="og-fees-panel__title">
-              <span>Mô phỏng phí đăng tin &amp; phí bổ sung</span>
-              <InfoTooltip
-                ariaLabel="Cách tính phí bổ sung"
-                content="Tổng giá niêm yết bằng đơn giá nhân số lượng duyệt. Khi người bán tăng tổng giá niêm yết ở lần duyệt sau, hệ thống chỉ thu thêm phần chênh lệch còn thiếu so với tổng phí đã đóng."
-              />
-            </h2>
-          </div>
-
-          <div className="og-fees-form">
-            <div className="og-fees-field">
-              <label htmlFor="sim-unit-price" className="og-fees-field__label">
-                Đơn giá niêm yết (VNĐ)
-              </label>
-              <input
-                id="sim-unit-price"
-                className="og-fees-input"
-                type="number"
-                min={0}
-                value={simUnitPrice}
-                onChange={(e) => setSimUnitPrice(Number(e.target.value) || 0)}
-              />
-            </div>
-
-            <div className="og-fees-row-2">
-              <div className="og-fees-field">
-                <label htmlFor="sim-quantity" className="og-fees-field__label">
-                  Số lượng duyệt
-                </label>
-                <input
-                  id="sim-quantity"
-                  className="og-fees-input"
-                  type="number"
-                  min={1}
-                  value={simQuantity}
-                  onChange={(e) => setSimQuantity(Math.max(1, Number(e.target.value) || 1))}
-                />
-              </div>
-              <div className="og-fees-field">
-                <label htmlFor="sim-already-paid" className="og-fees-field__label">
-                  Tổng phí đã đóng trước (VNĐ)
-                </label>
-                <input
-                  id="sim-already-paid"
-                  className="og-fees-input"
-                  type="number"
-                  min={0}
-                  value={simAlreadyPaid}
-                  onChange={(e) => setSimAlreadyPaid(Math.max(0, Number(e.target.value) || 0))}
-                />
-              </div>
-            </div>
-
-            <div className="og-fees-sim-box">
-              <div className="og-fees-sim-row">
-                <span>Tổng giá niêm yết (đơn giá × SL)</span>
-                <strong>{formatVnd(simTotalListed)}</strong>
-              </div>
-              <div className="og-fees-sim-row">
-                <span>Phí tính theo biểu đang cấu hình</span>
-                <strong>{formatVnd(simComputedFee)}</strong>
-              </div>
-              <div className="og-fees-sim-row og-fees-sim-row--total">
-                <span>Phí cần thu thêm (chỉ thu phần thiếu)</span>
-                <strong>{formatVnd(simAmountDue)}</strong>
-              </div>
-            </div>
-          </div>
-        </section>
-      </div>
-
+        </>
+      )}
       <ConfirmDialog
-        isOpen={confirmListingOpen}
-        title="Xác nhận ban hành biểu phí đăng tin"
-        message={`Ban hành phiên bản ${listingCode.trim().toUpperCase()} áp dụng từ ${formatDateTime(effectiveFromLocal)}? Phiên bản đang áp dụng sẽ tự động kết thúc đúng mốc này và toàn bộ lịch sử phí đã thu được giữ nguyên.`}
+        isOpen={confirming}
+        title={`Lên lịch biểu phí ${code}`}
+        message={`Từ ${formatDateTime(effectiveFrom)}: thu ${formatVnd(Number(fixed))} cho tin dưới ${formatVnd(Number(threshold))}, từ ngưỡng này trở lên thu ${percent(Number(rate) / 100)}. Phiên bản trước đó tự kết thúc tại mốc này.`}
         confirmText="Xác nhận ban hành"
-        cancelText="Hủy bỏ"
-        isLoading={isSavingListing}
-        onConfirm={() => void handleConfirmCreateListingPolicy()}
-        onCancel={() => {
-          if (!isSavingListing) setConfirmListingOpen(false);
-        }}
+        cancelText="Quay lại"
+        isLoading={saving}
+        onConfirm={() => void publish()}
+        onCancel={() => setConfirming(false)}
       />
-    </div>
+    </section>
   );
-};
+}

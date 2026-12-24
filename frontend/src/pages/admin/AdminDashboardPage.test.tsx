@@ -148,16 +148,16 @@ describe('AdminDashboardPage (Streamlined Overview & UC78–UC81 Tabs)', () => {
     ));
   });
 
-  it('renders executive KPI strip, clean copy without UC/SQL jargon, donut chart, and switches demand metrics cleanly', async () => {
+  it('renders executive KPI strip, clean copy without UC/SQL jargon, role share bar, and switches demand metrics cleanly', async () => {
     render(
       <MemoryRouter>
         <AdminDashboardPage />
       </MemoryRouter>
     );
 
-    expect(await screen.findByTestId('uc79-total-fee')).toHaveTextContent('35.000 ₫');
-    expect(screen.getByTestId('uc79-total-gmv')).toHaveTextContent('500.000 ₫');
-    expect(screen.getByTestId('uc79-escrow-balance')).toHaveTextContent('300.000 ₫');
+    expect(await screen.findByTestId('uc79-total-fee')).toHaveTextContent('35,000 VNĐ');
+    expect(screen.getByTestId('uc79-total-gmv')).toHaveTextContent('500,000 VNĐ');
+    expect(screen.getByTestId('uc79-escrow-balance')).toHaveTextContent('300,000 VNĐ');
     expect(screen.getByTestId('uc78-total-active')).toHaveTextContent('4');
     expect(screen.getByTestId('uc81-total-resolved')).toHaveTextContent('3');
     expect(screen.getByTestId('uc81-open-pending')).toHaveTextContent('2 đang mở');
@@ -166,13 +166,13 @@ describe('AdminDashboardPage (Streamlined Overview & UC78–UC81 Tabs)', () => {
     expect(screen.queryByText(/254\.750\.000|3\.890|iPhone 13/)).not.toBeInTheDocument();
     expect(screen.queryByText(/UC78|UC79|UC80|UC81|UC83|interaction_events|listing_fee_receipts/)).not.toBeInTheDocument();
 
-    // Overview renders the user role Donut Chart
+    // Overview renders the user role share bar
     expect(
-      screen.getByRole('img', { name: /Biểu đồ tròn cơ cấu tài khoản hoạt động/i })
+      screen.getByRole('img', { name: 'Cơ cấu tài khoản hoạt động theo vai trò' })
     ).toBeInTheDocument();
 
     // Navigate to Item Demand tab and verify separate metrics + Most/Least toggle
-    fireEvent.click(screen.getByRole('tab', { name: 'Mặt hàng' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Mặt hàng tìm mua' }));
     expect(screen.getByTestId('uc80-most-table')).toHaveTextContent('Máy ảnh Film');
 
     fireEvent.click(screen.getByRole('button', { name: 'Top ít nhất' }));

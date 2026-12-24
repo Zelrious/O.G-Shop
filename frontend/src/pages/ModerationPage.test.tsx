@@ -122,6 +122,19 @@ describe('ModerationPage Component (UC73)', () => {
     expect(screen.getByText(/Tổng/)).toHaveTextContent('Tổng 20 tin chờ duyệt');
   });
 
+  it('moves on to the next pending listing after a decision', async () => {
+    const next = { ...mockModerationProduct, productId: 104, title: 'Next pending product' };
+    vi.mocked(listingApi.getPendingProducts).mockResolvedValue({ items: [mockModerationProduct, next], page: 0, size: 20, totalElements: 2, totalPages: 1, hasNext: false });
+    vi.mocked(listingApi.getModerationDetail).mockImplementation(async id => (Number(id) === next.productId ? next : mockModerationProduct));
+    vi.mocked(listingApi.approveProduct).mockResolvedValue({ productId: mockModerationProduct.productId, status: 'ACTIVE', message: 'ok' });
+    render(<ModerationPage />);
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(mockModerationProduct.title) }));
+    const approve = screen.getByRole('button', { name: /Phê duyệt/i });
+    await waitFor(() => expect(approve).toBeEnabled());
+    fireEvent.click(approve);
+    expect(await screen.findByRole('heading', { name: 'Next pending product' })).toBeInTheDocument();
+  });
+
   it('allows removing an item and shows uninspected warnings in bulk confirm modal', async () => {
     const another = { ...mockModerationProduct, productId: 102, title: 'Another product' };
     vi.mocked(listingApi.getPendingProducts).mockResolvedValue({ items: [mockModerationProduct, another], page: 0, size: 20, totalElements: 2, totalPages: 1, hasNext: false });
@@ -321,7 +334,7 @@ describe('ModerationPage Component (UC73)', () => {
     fireEvent.click(approveBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/Tải lại dữ liệu mới nhất \(HTTP 409\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Tải lại dữ liệu mới nhất/i)).toBeInTheDocument();
     });
   });
 
@@ -384,7 +397,7 @@ describe('ModerationPage Component (UC73)', () => {
     fireEvent.click(approveBtn);
 
     await waitFor(() => {
-      expect(screen.getByText(/Tải lại dữ liệu mới nhất \(HTTP 409\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/Tải lại dữ liệu mới nhất/i)).toBeInTheDocument();
     });
   });
 

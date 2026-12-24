@@ -22,7 +22,7 @@ export interface ReturnCaseDetail {
   createdBy?: number | null;
   returnShipment?: { deliveryMethod: string; trackingNumber?: string | null } | null;
   pendingEvidenceRequest?: { requestId: string; reason: string; deadlineAt: string } | null;
-  currentRound?: { validDamageRequestAt?: string | null } | null;
+  currentRound?: { roundNo?: number | null; ktvDueAt?: string | null; validDamageRequestAt?: string | null } | null;
   fullDescription?: string | null;
   evidence?: { evidenceId: string; objectKey?: string | null; mediaType?: string; textContent?: string }[];
   events?: { eventId: string; eventType: string; reason: string; metadata?: string; occurredAt: string }[];
@@ -58,15 +58,16 @@ export interface SettlementConfirmResult {
 
 export interface AdminEscalatedCaseSummary {
   caseId: number;
-  orderId: number;
-  caseType?: string;
-  state: string;
-  reasonCode?: string | null;
+  orderId: number | null;
+  orderCode?: string | null;
+  buyerId?: number | null;
+  sellerId?: number | null;
   assignedKtvId?: number | null;
-  roundNumber?: number;
+  caseState: string;
+  completeSubmissionAt?: string | null;
   escalatedAt?: string | null;
-  slaDeadline?: string | null;
-  createdAt?: string | null;
+  slaOverdueHours?: number | null;
+  escalationReason?: string | null;
 }
 
 export interface AdminEscalatedCasePage {

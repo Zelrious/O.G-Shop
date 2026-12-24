@@ -33,8 +33,7 @@ describe('KtvLayoutShell Component', () => {
       items: [],
       page: 0,
       size: 1,
-      totalElements: 2,
-      totalPages: 2,
+      total: 2,
     });
     vi.spyOn(returnCaseApi, 'getKtvWorkQueue').mockImplementation(async (scope, round) => {
       if (scope === 'AVAILABLE' && round === 1) return [stubCase(10, 'OPEN'), stubCase(11, 'OPEN')];
@@ -69,21 +68,21 @@ describe('KtvLayoutShell Component', () => {
     expect(screen.getByText('Nguyễn Văn KTV')).toBeInTheDocument();
 
     // Verify KTV Navigation Links (NO AD-XX codes)
-    expect(screen.getByRole('link', { name: /^Kiểm duyệt tin$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Kiểm duyệt tin đăng/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Dòng tiền Escrow/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Quản lý người dùng/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Phân xử tranh chấp/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Kiểm duyệt eKYC/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Xử lý khiếu nại/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Tranh chấp & trả hàng/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Duyệt eKYC người bán/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Khiếu nại hệ thống/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Tặng & Thu hồi Voucher/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Kiểm duyệt tin nhắn/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Thưởng KPI Seller/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Thưởng KPI người bán/i })).toBeInTheDocument();
 
     // Verify real API counts (legacy 2 + unique UC83 2 = 4; eKYC 3; open complaints 2; chat reports 5)
     await waitFor(() => {
-      expect(within(screen.getByRole('link', { name: /Phân xử tranh chấp/i })).getByText('4')).toBeInTheDocument();
-      expect(within(screen.getByRole('link', { name: /Kiểm duyệt eKYC/i })).getByText('3')).toBeInTheDocument();
-      expect(within(screen.getByRole('link', { name: /Xử lý khiếu nại/i })).getByText('2')).toBeInTheDocument();
+      expect(within(screen.getByRole('link', { name: /Tranh chấp & trả hàng/i })).getByText('4')).toBeInTheDocument();
+      expect(within(screen.getByRole('link', { name: /Duyệt eKYC người bán/i })).getByText('3')).toBeInTheDocument();
+      expect(within(screen.getByRole('link', { name: /Khiếu nại hệ thống/i })).getByText('2')).toBeInTheDocument();
       expect(within(screen.getByRole('link', { name: /Kiểm duyệt tin nhắn/i })).getByText('5')).toBeInTheDocument();
     });
 
@@ -121,5 +120,17 @@ describe('KtvLayoutShell Component', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('.og-admin-sidebar__badge').length).toBe(0);
     });
+  });
+
+  it('shows an Admin only the pages the server lets them read', () => {
+    vi.spyOn(disputeApi, 'getDisputes').mockResolvedValue({ items: [], page: 0, size: 1, total: 0 });
+    (authHook.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      user: { userId: 1, fullName: 'Admin', email: 'admin@ogshop.vn', roles: ['ADMIN'] },
+      isAuthenticated: true,
+      logout: vi.fn(),
+    });
+    render(<MemoryRouter><KtvLayoutShell /></MemoryRouter>);
+    const links = within(screen.getByRole('navigation')).getAllByRole('link').map((link) => link.getAttribute('href'));
+    expect(links).toEqual(['/ktv/moderation', '/ktv/disputes', '/ktv/seller-kpi']);
   });
 });

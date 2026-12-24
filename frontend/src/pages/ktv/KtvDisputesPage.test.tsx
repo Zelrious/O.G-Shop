@@ -64,8 +64,7 @@ describe('KtvDisputesPage Component', () => {
       items: sampleDisputes,
       page: 0,
       size: 50,
-      totalElements: 1,
-      totalPages: 1,
+      total: 1,
     });
     vi.mocked(disputeApi.getDisputeDetail).mockResolvedValue(sampleDetail);
   });
@@ -166,7 +165,7 @@ describe('KtvDisputesPage Component', () => {
     expect(waitingSellerTab).toHaveTextContent('0');
   });
 
-  it('supports search input with debouncing, clear button and left-aligned menu', async () => {
+  it('supports search input with debouncing, clear button and row action menu', async () => {
     render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getByText('ORD-1001')).toBeInTheDocument());
@@ -186,12 +185,14 @@ describe('KtvDisputesPage Component', () => {
     fireEvent.click(clearBtn);
     expect(searchInput).toHaveValue('');
 
-    // Open action dropdown and verify menu item left-alignment styling
+    // Open action dropdown and close it with Escape
     const actionBtn = screen.getByLabelText('Thao tác phân xử đơn ORD-1001');
     fireEvent.click(actionBtn);
 
-    const arbitrateMenuItem = screen.getByRole('menuitem', { name: /Đối soát & Phán quyết/ });
-    expect(arbitrateMenuItem).toHaveStyle({ textAlign: 'left', justifyContent: 'flex-start' });
+    expect(screen.getByRole('menuitem', { name: /Đối soát & Phán quyết/ })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(actionBtn).toHaveFocus();
   });
 
   it('keeps list empty when server returns no disputes instead of falling back to mock store', async () => {
@@ -199,8 +200,7 @@ describe('KtvDisputesPage Component', () => {
       items: [],
       page: 0,
       size: 50,
-      totalElements: 0,
-      totalPages: 0,
+      total: 0,
     });
 
     render(<MemoryRouter><KtvDisputesPage /></MemoryRouter>);

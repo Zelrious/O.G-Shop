@@ -65,13 +65,13 @@ describe('AdminEmergencyAlertsPage (Real Payment Alerts & Admin Inbox)', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Hồ sơ #77 • MISMATCH_CHARGE/i)).toBeInTheDocument();
+      expect(screen.getByText('#77 · Giao dịch VNPay không khớp với đơn')).toBeInTheDocument();
       expect(screen.getByText('VNP999888')).toBeInTheDocument();
     });
 
     // Resolve payment alert case
     fireEvent.click(screen.getByRole('button', { name: 'Ghi nhận xử lý xong' }));
-    fireEvent.change(screen.getByLabelText(/Biên bản \/ Ghi chú khắc phục/i), {
+    fireEvent.change(screen.getByLabelText(/Biên bản khắc phục/i), {
       target: { value: 'Đã đối soát hoàn tất qua cổng VNPay.' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận hoàn tất' }));
@@ -81,11 +81,8 @@ describe('AdminEmergencyAlertsPage (Real Payment Alerts & Admin Inbox)', () => {
       expect(screen.getByText(/xử lý hoàn tất cảnh báo đối soát thanh toán #77/i)).toBeInTheDocument();
     });
 
-    // Switch to Admin Notifications tab & mark read
-    fireEvent.click(screen.getByRole('button', { name: /Thông báo của Admin/i }));
-    await waitFor(() => {
-      expect(screen.getByText('Đã ban hành biểu phí đăng tin mới')).toBeInTheDocument();
-    });
+    expect(screen.getByText(/Đã ban hành biểu phí đăng tin mới/)).toBeInTheDocument();
+    expect(screen.queryByText(/MISMATCH_CHARGE|IPN_EVENT|CRITICAL/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Đánh dấu đã đọc' }));
     await waitFor(() => {

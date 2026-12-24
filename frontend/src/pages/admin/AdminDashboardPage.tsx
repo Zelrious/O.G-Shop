@@ -1,6 +1,6 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, Badge, Button, DateTimePicker, InfoTooltip, LoadingSkeleton, PageHeader } from '../../shared/components';
+import { Alert, Button, DateTimePicker, InfoList, InfoTooltip, LoadingSkeleton, Money, PageHeader, StatCard, StatMeta, StatRow } from '../../shared/components';
 import {
   adminDashboardApi,
   ItemDemandReportResponse,
@@ -10,8 +10,11 @@ import {
   RevenueReportResponse,
   UsersReportResponse,
 } from '../../features/management/adminDashboardApi';
-import { AreaLineChart, DonutChart, DonutSlice } from '../../features/management/components/DashboardCharts';
+import { AreaLineChart, ShareBar, type ShareSlice } from '../../features/management/components/DashboardCharts';
 import { formatPeriodFullLabel } from '../../features/management/components/dashboardFormatters';
+import { PeriodTrend } from '../../features/management/components/PeriodTrend';
+import { usePreviousPeriod } from '../../features/management/usePreviousPeriod';
+import { formatNumber, formatVnd } from '../../shared/utils/currency';
 import { ConsoleIcons } from '../../shared/layout/ConsoleIcons';
 import './admin-dashboard.css';
 
@@ -81,9 +84,6 @@ const formatCutoffTimestamp = (isoInstant: string | undefined, timeZone: string)
   }).format(d);
 };
 
-const formatVnd = (value: number): string =>
-  `${Math.round(value || 0).toLocaleString('vi-VN')} ₫`;
-
 const formatCompactVnd = (value: number): string => {
   if (value === 0) return '0';
   const abs = Math.abs(value);
@@ -92,6 +92,12 @@ const formatCompactVnd = (value: number): string => {
   if (abs >= 1_000) return `${(value / 1_000).toFixed(0)}k`;
   return `${Math.round(value)}`;
 };
+
+// Báo cáo kỳ trước chỉ dùng số tổng nên gộp theo năm cho nhẹ.
+const fetchPreviousRevenue = (period: { fromDate: string; toDate: string }) =>
+  adminDashboardApi.getRevenueReport({ ...period, timezone: REPORT_TIMEZONE, granularity: 'YEAR' });
+const fetchPreviousUsers = (period: { fromDate: string; toDate: string }) =>
+  adminDashboardApi.getUsersReport({ ...period, timezone: REPORT_TIMEZONE, granularity: 'YEAR' });
 
 const computePresetRange = (
   preset: Exclude<DatePreset, 'CUSTOM'>,
@@ -186,6 +192,15 @@ export const AdminDashboardPage: React.FC = () => {
   const [returnsError, setReturnsError] = useState<string | null>(null);
 
   const [csvExportError, setCsvExportError] = useState<string | null>(null);
+
+  const previousRevenue = usePreviousPeriod(revenueReport, fetchPreviousRevenue);
+  const previousUsers = usePreviousPeriod(usersReport, fetchPreviousUsers);
+  const fetchPreviousReturns = useCallback(
+    (period: { fromDate: string; toDate: string }, report: ReturnsReportResponse) =>
+      adminDashboardApi.getReturnsReport({ ...period, timezone: REPORT_TIMEZONE, caseType: report.caseTypeFilter, categories: appliedReturnsCategories }),
+    [appliedReturnsCategories]
+  );
+  const previousReturns = usePreviousPeriod(returnsReport, fetchPreviousReturns);
 
   const usersSeq = useRef(0);
   const revenueSeq = useRef(0);
@@ -524,7 +539,7 @@ export const AdminDashboardPage: React.FC = () => {
     );
   }, [usersReport, usersSeriesMode]);
 
-  const roleDonutSlices: DonutSlice[] = useMemo(() => {
+  const roleSlices: ShareSlice[] = useMemo(() => {
     if (!usersReport) return [];
     return usersReport.roleBreakdown.map((slice) => ({
       id: slice.groupCode,
@@ -592,8 +607,8 @@ export const AdminDashboardPage: React.FC = () => {
     <div className="og-dash">
       {/* Page Header */}
       <PageHeader
-        title="Tổng quan doanh thu"
-        description="Theo dõi doanh thu phí sàn, tăng trưởng người dùng, nhu cầu mặt hàng và tình hình hoàn trả."
+        title="Tổng quan"
+        description="Doanh thu phí sàn, tăng trưởng người dùng, nhu cầu mặt hàng và tình hình hoàn trả."
         actions={
           <>
             <Button
@@ -675,7 +690,7 @@ export const AdminDashboardPage: React.FC = () => {
         <div className="og-dash-toolbar__row">
           <div className="og-dash-toolbar__group">
             <span className="og-dash-toolbar__label">Khoảng thời gian</span>
-            <div className="og-dash-segmented" role="group" aria-label="Chọn nhanh khoảng thời gian">
+            <div className="og-dash-segmented og-dash-segmented--pills" role="group" aria-label="Chọn nhanh khoảng thời gian">
               {DATE_PRESETS.map((preset) => (
                 <button
                   key={preset.id}
@@ -775,144 +790,100 @@ export const AdminDashboardPage: React.FC = () => {
 
       {csvExportError && <Alert type="danger">{csvExportError}</Alert>}
 
-      {/* Tier 1 — Executive KPI Strip (read-only summary metrics; tab bar below drives navigation) */}
-      <section className="og-dash-kpi-grid" aria-label="Chỉ số tổng quan">
-        {/* KPI 1: Platform Listing Fee Revenue */}
-        <article className="og-dash-kpi og-dash-kpi--primary">
-          <div className="og-dash-kpi__head">
-            <span className="og-dash-kpi__label">
+      {/* Chỉ số chính của kỳ */}
+      <StatRow>
+        <StatCard
+          label={
+            <>
               Doanh thu phí sàn
-              <InfoTooltip
-                ariaLabel="Định nghĩa doanh thu phí sàn"
-                content="Chỉ tính phí đăng tin ban đầu và phí bổ sung đã thu thành công trong kỳ. Không tính phí chờ/lỗi, GMV đơn hàng hay tiền đang giữ ký quỹ."
-              />
-            </span>
-          </div>
-          {isRevenueInitial ? (
-            <div className="og-dash-kpi__body">
-              <LoadingSkeleton type="text" height={28} width="70%" />
-              <LoadingSkeleton type="text" height={16} width="52%" />
-            </div>
-          ) : revenueError ? (
-            <div className="og-dash-kpi__error" data-testid="uc79-kpi-error">Không tải được dữ liệu</div>
-          ) : revenueReport ? (
-            <div className={`og-dash-kpi__body ${showRevenueRefresh ? 'is-refreshing' : ''}`}>
-              <div className="og-dash-kpi__value" data-testid="uc79-total-fee">
-                {formatVnd(revenueReport.totalFeeRevenueVnd)}
-              </div>
-              <div className="og-dash-kpi__sub">
-                <Badge variant={revenueReport.revenueChangePercent < 0 ? 'danger' : 'success'}>
-                  {revenueReport.trendLabel}
-                </Badge>
-                <span>{revenueReport.receiptCount} biên lai</span>
-              </div>
-            </div>
-          ) : null}
-        </article>
-
-        {/* KPI 2: GMV & Escrow */}
-        <article className="og-dash-kpi">
-          <div className="og-dash-kpi__head">
-            <span className="og-dash-kpi__label">
+              <InfoTooltip ariaLabel="Định nghĩa doanh thu phí sàn" content="Chỉ tính phí đăng tin ban đầu và phí bổ sung đã thu thành công trong kỳ. Không tính phí chờ hoặc lỗi, giá trị đơn hàng hay tiền đang giữ." />
+            </>
+          }
+          icon={<ConsoleIcons.Percent size={18} />}
+          value={
+            isRevenueInitial ? <LoadingSkeleton type="text" height={28} width="70%" />
+              : revenueError ? <span className="og-dash-kpi__error" data-testid="uc79-kpi-error">Không tải được dữ liệu</span>
+                : revenueReport && <span data-testid="uc79-total-fee"><Money value={revenueReport.totalFeeRevenueVnd} /></span>
+          }
+          trend={!revenueError && revenueReport && <PeriodTrend current={revenueReport.totalFeeRevenueVnd} previous={previousRevenue?.totalFeeRevenueVnd} format={formatVnd} />}
+          hint={!revenueError && revenueReport && (
+            <StatMeta icon={<ConsoleIcons.FileText size={15} />} label="biên lai đã thu">{formatNumber(revenueReport.receiptCount)}</StatMeta>
+          )}
+        />
+        <StatCard
+          label={
+            <>
               Giá trị giao dịch (GMV)
-              <InfoTooltip
-                ariaLabel="Định nghĩa GMV và ký quỹ"
-                content="Tổng giá trị hàng hóa trên các đơn đã thanh toán và số tiền đang giữ tại Escrow. Đây là dòng tiền giao dịch, không phải doanh thu phí sàn."
-              />
-            </span>
-          </div>
-          {isRevenueInitial ? (
-            <div className="og-dash-kpi__body">
-              <LoadingSkeleton type="text" height={28} width="68%" />
-              <LoadingSkeleton type="text" height={16} width="60%" />
-            </div>
-          ) : revenueError ? (
-            <div className="og-dash-kpi__error">Không tải được dữ liệu</div>
-          ) : revenueReport ? (
-            <div className={`og-dash-kpi__body ${showRevenueRefresh ? 'is-refreshing' : ''}`}>
-              <div className="og-dash-kpi__value" data-testid="uc79-total-gmv">
-                {formatVnd(revenueReport.totalGmvVnd)}
-              </div>
-              <div className="og-dash-kpi__sub">
-                <span data-testid="uc79-escrow-balance">Escrow: {formatVnd(revenueReport.escrowBalanceVnd)}</span>
-                <span>· {revenueReport.paidOrderCount} đơn</span>
-              </div>
-            </div>
-          ) : null}
-        </article>
-
-        {/* KPI 3: Active Users */}
-        <article className="og-dash-kpi">
-          <div className="og-dash-kpi__head">
-            <span className="og-dash-kpi__label">
+              <InfoTooltip ariaLabel="Định nghĩa GMV và tiền đang giữ" content="Tổng giá trị hàng hóa trên các đơn đã thanh toán, kèm số tiền sàn đang giữ hộ. Đây là dòng tiền giao dịch, không phải doanh thu phí sàn." />
+            </>
+          }
+          icon={<ConsoleIcons.CreditCard size={18} />}
+          value={
+            isRevenueInitial ? <LoadingSkeleton type="text" height={28} width="68%" />
+              : revenueError ? <span className="og-dash-kpi__error">Không tải được dữ liệu</span>
+                : revenueReport && <span data-testid="uc79-total-gmv"><Money value={revenueReport.totalGmvVnd} /></span>
+          }
+          tone="gold"
+          trend={!revenueError && revenueReport && <PeriodTrend current={revenueReport.totalGmvVnd} previous={previousRevenue?.totalGmvVnd} format={formatVnd} />}
+          hint={!revenueError && revenueReport && (
+            <>
+              <StatMeta icon={<ConsoleIcons.CheckCircle size={15} />} label="đơn đã thanh toán">{formatNumber(revenueReport.paidOrderCount)}</StatMeta>
+              <span data-testid="uc79-escrow-balance"><StatMeta icon={<ConsoleIcons.Lock size={15} />} label="đang giữ hộ">{formatVnd(revenueReport.escrowBalanceVnd)}</StatMeta></span>
+            </>
+          )}
+        />
+        <StatCard
+          label={
+            <>
               Tài khoản hoạt động
               <InfoTooltip ariaLabel="Định nghĩa tài khoản hoạt động" content={usersTooltipCopy} />
-            </span>
-          </div>
-          {isUsersInitial ? (
-            <div className="og-dash-kpi__body">
-              <LoadingSkeleton type="text" height={28} width="50%" />
-              <LoadingSkeleton type="text" height={16} width="65%" />
-            </div>
-          ) : usersError ? (
-            <div className="og-dash-kpi__error" data-testid="uc78-kpi-error">Không tải được dữ liệu</div>
-          ) : usersReport ? (
-            <div className={`og-dash-kpi__body ${showUsersRefresh ? 'is-refreshing' : ''}`}>
-              <div className="og-dash-kpi__value" data-testid="uc78-total-active">
-                {usersReport.totalActiveUsers.toLocaleString('vi-VN')}
-              </div>
-              <div className="og-dash-kpi__sub">
-                <span>+{usersReport.newActiveUsersInPeriod.toLocaleString('vi-VN')} mới trong kỳ</span>
-                <span>· {usersReport.inactiveOrSuspendedCount} khóa/ngừng</span>
-              </div>
-            </div>
-          ) : null}
-        </article>
-
-        {/* KPI 4: Returns & Complaints */}
-        <article className="og-dash-kpi">
-          <div className="og-dash-kpi__head">
-            <span className="og-dash-kpi__label">
-              Hoàn trả &amp; khiếu nại
-              <InfoTooltip
-                ariaLabel="Định nghĩa hồ sơ hoàn trả"
-                content="Số hồ sơ trả hàng và khiếu nại hệ thống đã xử lý xong trong kỳ. Hồ sơ đang mở cuối kỳ được theo dõi riêng để hỗ trợ điều phối SLA."
-              />
-            </span>
-          </div>
-          {isReturnsInitial ? (
-            <div className="og-dash-kpi__body">
-              <LoadingSkeleton type="text" height={28} width="55%" />
-              <LoadingSkeleton type="text" height={16} width="58%" />
-            </div>
-          ) : returnsError ? (
-            <div className="og-dash-kpi__error" data-testid="uc81-kpi-error">Không tải được dữ liệu</div>
-          ) : returnsReport ? (
-            <div className={`og-dash-kpi__body ${showReturnsRefresh ? 'is-refreshing' : ''}`}>
-              <div className="og-dash-kpi__value" data-testid="uc81-total-resolved">
-                {returnsReport.totalResolvedCases.toLocaleString('vi-VN')}
-              </div>
-              <div className="og-dash-kpi__sub">
-                <span>đã chốt</span>
-                <span>·</span>
-                <Badge variant={openPendingCount > 0 ? 'warning' : 'neutral'} data-testid="uc81-open-pending">
-                  {openPendingCount} đang mở
-                </Badge>
-              </div>
-            </div>
-          ) : null}
-        </article>
-      </section>
+            </>
+          }
+          icon={<ConsoleIcons.Users size={18} />}
+          value={
+            isUsersInitial ? <LoadingSkeleton type="text" height={28} width="50%" />
+              : usersError ? <span className="og-dash-kpi__error" data-testid="uc78-kpi-error">Không tải được dữ liệu</span>
+                : usersReport && <span data-testid="uc78-total-active">{formatNumber(usersReport.totalActiveUsers)}</span>
+          }
+          tone="info"
+          trend={!usersError && usersReport && <PeriodTrend current={usersReport.totalActiveUsers} previous={previousUsers?.totalActiveUsers} />}
+          hint={!usersError && usersReport && (
+            <>
+              <StatMeta icon={<ConsoleIcons.Plus size={15} />} label="tài khoản mới trong kỳ">{formatNumber(usersReport.newActiveUsersInPeriod)}</StatMeta>
+              <StatMeta icon={<ConsoleIcons.Lock size={15} />} label="tài khoản khóa hoặc ngừng">{formatNumber(usersReport.inactiveOrSuspendedCount)}</StatMeta>
+            </>
+          )}
+        />
+        <StatCard
+          label={
+            <>
+              Hồ sơ hoàn trả đã chốt
+              <InfoTooltip ariaLabel="Định nghĩa hồ sơ hoàn trả" content="Số hồ sơ trả hàng và khiếu nại hệ thống đã xử lý xong trong kỳ. Hồ sơ còn mở cuối kỳ được đếm riêng." />
+            </>
+          }
+          icon={<ConsoleIcons.Scale size={18} />}
+          value={
+            isReturnsInitial ? <LoadingSkeleton type="text" height={28} width="55%" />
+              : returnsError ? <span className="og-dash-kpi__error" data-testid="uc81-kpi-error">Không tải được dữ liệu</span>
+                : returnsReport && <span data-testid="uc81-total-resolved">{formatNumber(returnsReport.totalResolvedCases)}</span>
+          }
+          tone="warning"
+          trend={!returnsError && returnsReport && <PeriodTrend current={returnsReport.totalResolvedCases} previous={previousReturns?.totalResolvedCases} goodWhen="down" />}
+          hint={!returnsError && returnsReport && (
+            <span data-testid="uc81-open-pending"><StatMeta icon={<ConsoleIcons.History size={15} />} label="đang mở cuối kỳ">{formatNumber(openPendingCount)}</StatMeta></span>
+          )}
+        />
+      </StatRow>
 
       {/* Tier 2 — Workspace Tabs */}
       <div className="og-dash-tabs" role="tablist" aria-label="Phân nhóm báo cáo quản trị">
         {(
           [
             ['overview', 'Tổng quan'],
-            ['revenue', 'Doanh thu'],
+            ['revenue', 'Doanh thu phí sàn'],
             ['users', 'Người dùng'],
-            ['demand', 'Mặt hàng'],
-            ['returns', 'Hoàn trả & Khiếu nại'],
+            ['demand', 'Mặt hàng tìm mua'],
+            ['returns', 'Hoàn trả & khiếu nại'],
           ] as Array<[DashboardTab, string]>
         ).map(([tabId, label]) => (
           <button
@@ -987,6 +958,7 @@ export const AdminDashboardPage: React.FC = () => {
                   </div>
                 ) : (
                   <AreaLineChart
+                    variant="bar"
                     points={revenueChartPoints}
                     ariaLabel={revenueSeriesMode === 'FEE' ? 'Biểu đồ doanh thu phí sàn theo kỳ' : 'Biểu đồ GMV theo kỳ'}
                     strokeColor={
@@ -1029,18 +1001,16 @@ export const AdminDashboardPage: React.FC = () => {
                     </button>
                   </Alert>
                 ) : usersReport ? (
-                  <DonutChart
-                    slices={roleDonutSlices}
-                    totalLabel="Hoạt động"
-                    totalValue={usersReport.totalActiveUsers}
-                    ariaLabel="Biểu đồ tròn cơ cấu tài khoản hoạt động theo nhóm vai trò"
+                  <ShareBar
+                    slices={roleSlices}
+                    ariaLabel="Cơ cấu tài khoản hoạt động theo vai trò"
                   />
                 ) : null}
               </div>
             </section>
           </div>
 
-          <div className="og-dash-grid-two">
+          <div className="og-dash-grid-main">
             {/* Top Demand Preview (BarList) */}
             <section className="og-dash-panel" aria-labelledby="overview-demand-heading">
               <div className={`og-dash-progress-track ${showDemandRefresh ? 'is-active' : ''}`} aria-hidden="true">
@@ -1088,7 +1058,7 @@ export const AdminDashboardPage: React.FC = () => {
                 ) : activeDemandMost.length === 0 ? (
                   <div className="og-dash-empty">
                     <strong>Chưa có lượt phát sinh trong kỳ</strong>
-                    <p>Mở tab Mặt hàng để xem danh sách ít quan tâm hoặc thay đổi bộ lọc thời gian.</p>
+                    <p>Mở tab Mặt hàng tìm mua để xem danh sách ít quan tâm hoặc thay đổi bộ lọc thời gian.</p>
                   </div>
                 ) : (
                   <div className="og-dash-barlist" data-testid="overview-demand-list">
@@ -1097,12 +1067,12 @@ export const AdminDashboardPage: React.FC = () => {
                       const pct = Math.round((count / maxDemandMostVal) * 100);
                       return (
                         <div key={row.productId} className="og-dash-barlist__row">
-                          <div className="og-dash-barlist__fill" style={{ width: `${pct}%` }} />
                           <div className="og-dash-barlist__text">
                             <span className="og-dash-barlist__name">{row.productTitle}</span>
                             <span className="og-dash-barlist__sub">{row.categories}</span>
                           </div>
-                          <span className="og-dash-barlist__metric">{count.toLocaleString('vi-VN')}</span>
+                          <span className="og-dash-barlist__metric">{formatNumber(count)}</span>
+                          <div className="og-dash-barlist__track"><div style={{ width: `${pct}%` }} /></div>
                         </div>
                       );
                     })}
@@ -1119,7 +1089,7 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="og-dash-panel__head">
                 <div className="og-dash-panel__title-wrap">
                   <h2 id="overview-returns-heading" className="og-dash-panel__title">
-                    Hoàn trả theo danh mục
+                    Hoàn trả &amp; khiếu nại
                   </h2>
                 </div>
                 <button type="button" className="og-dash-link-btn" onClick={() => handleSelectTab('returns')}>
@@ -1141,25 +1111,17 @@ export const AdminDashboardPage: React.FC = () => {
                     <p>Hồ sơ đang chờ cuối kỳ: {openPendingCount}</p>
                   </div>
                 ) : (
-                  <div className="og-dash-barlist" data-testid="overview-returns-list">
-                    {categoryReturns.slice(0, 5).map((row) => {
-                      const pct = Math.round((row.totalOrders / maxCategoryCases) * 100);
-                      return (
-                        <div key={row.category} className="og-dash-barlist__row">
-                          <div className="og-dash-barlist__fill og-dash-barlist__fill--danger" style={{ width: `${pct}%` }} />
-                          <div className="og-dash-barlist__text">
-                            <span className="og-dash-barlist__name">{row.category}</span>
-                            <span className="og-dash-barlist__sub">
-                              Trả hàng: {row.returnCount} · Khiếu nại HT: {row.complaintCount}
-                            </span>
-                          </div>
-                          <span className="og-dash-barlist__metric">
-                            {row.totalOrders} ({row.returnRate})
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  returnsReport && (
+                    <InfoList
+                      items={[
+                        { label: 'Hoàn tiền người mua', value: `${returnsReport.returnRefundedCount} hồ sơ` },
+                        { label: 'Miễn hoàn tiền', value: `${returnsReport.returnExemptNoRefundCount} hồ sơ` },
+                        { label: 'Bác hoặc rút yêu cầu', value: `${rejectedOrWithdrawnCount} hồ sơ` },
+                        { label: 'Khiếu nại hệ thống', value: `${systemIssueTotalCount} hồ sơ` },
+                        { label: 'Còn mở cuối kỳ', value: `${openPendingCount} hồ sơ` },
+                      ]}
+                    />
+                  )
                 )}
               </div>
             </section>
@@ -1238,13 +1200,12 @@ export const AdminDashboardPage: React.FC = () => {
                 </div>
                 <div className="og-dash-stat">
                   <span className="og-dash-stat__label">Biên lai đã thu</span>
-                  <strong className="og-dash-stat__val">{revenueReport.receiptCount.toLocaleString('vi-VN')}</strong>
+                  <strong className="og-dash-stat__val">{formatNumber(revenueReport.receiptCount)}</strong>
                   <span className="og-dash-stat__meta">{revenueReport.paidOrderCount} đơn thanh toán trong kỳ</span>
                 </div>
                 <div className="og-dash-stat">
-                  <span className="og-dash-stat__label">Tiền đang giữ (Escrow)</span>
+                  <span className="og-dash-stat__label">Tiền đang giữ</span>
                   <strong className="og-dash-stat__val">{formatVnd(revenueReport.escrowBalanceVnd)}</strong>
-                  <span className="og-dash-stat__meta">Không tính vào doanh thu sàn</span>
                 </div>
               </div>
 
@@ -1256,6 +1217,7 @@ export const AdminDashboardPage: React.FC = () => {
               ) : (
                 <>
                   <AreaLineChart
+                    variant="bar"
                     points={revenueChartPoints}
                     ariaLabel={
                       revenueSeriesMode === 'FEE' ? 'Biểu đồ doanh thu phí sàn theo kỳ' : 'Biểu đồ GMV theo kỳ'
@@ -1365,35 +1327,32 @@ export const AdminDashboardPage: React.FC = () => {
               <div className="og-dash-stat-strip">
                 <div className="og-dash-stat">
                   <span className="og-dash-stat__label">Tổng tài khoản hoạt động</span>
-                  <strong className="og-dash-stat__val">{usersReport.totalActiveUsers.toLocaleString('vi-VN')}</strong>
-                  <span className="og-dash-stat__meta">Kiêm Mua &amp; Bán chỉ đếm 1 lần</span>
+                  <strong className="og-dash-stat__val">{formatNumber(usersReport.totalActiveUsers)}</strong>
                 </div>
                 <div className="og-dash-stat">
                   <span className="og-dash-stat__label">Hoạt động mới trong kỳ</span>
-                  <strong className="og-dash-stat__val">+{usersReport.newActiveUsersInPeriod.toLocaleString('vi-VN')}</strong>
+                  <strong className="og-dash-stat__val">+{formatNumber(usersReport.newActiveUsersInPeriod)}</strong>
                 </div>
                 <div className="og-dash-stat">
                   <span className="og-dash-stat__label">Đã khóa / Ngừng hoạt động</span>
-                  <strong className="og-dash-stat__val">{usersReport.inactiveOrSuspendedCount.toLocaleString('vi-VN')}</strong>
-                  <span className="og-dash-stat__meta">Loại khỏi tổng hoạt động</span>
+                  <strong className="og-dash-stat__val">{formatNumber(usersReport.inactiveOrSuspendedCount)}</strong>
                 </div>
               </div>
 
               <div className="og-dash-grid-main">
                 <div>
                   <AreaLineChart
+                    variant={usersSeriesMode === 'NEW' ? 'bar' : 'line'}
                     points={usersChartPoints}
                     ariaLabel="Biểu đồ tài khoản đang hoạt động theo thời gian"
                     strokeColor="var(--og-dash-chart-primary)"
-                    formatValue={(v) => `${Math.round(v).toLocaleString('vi-VN')} tài khoản`}
+                    formatValue={(v) => `${formatNumber(Math.round(v))} tài khoản`}
                     height={230}
                   />
                 </div>
-                <DonutChart
-                  slices={roleDonutSlices}
-                  totalLabel="Hoạt động"
-                  totalValue={usersReport.totalActiveUsers}
-                  ariaLabel="Biểu đồ tròn cơ cấu tài khoản hoạt động theo nhóm vai trò"
+                <ShareBar
+                  slices={roleSlices}
+                  ariaLabel="Cơ cấu tài khoản hoạt động theo vai trò"
                 />
               </div>
 
@@ -1410,8 +1369,8 @@ export const AdminDashboardPage: React.FC = () => {
                     {usersReport.series.map((row) => (
                       <tr key={row.periodLabel}>
                         <td><strong>{formatPeriodFullLabel(row.periodLabel)}</strong></td>
-                        <td className="is-num">+{row.newUsers.toLocaleString('vi-VN')}</td>
-                        <td className="is-num is-highlight">{row.activeUsersAtPeriodEnd.toLocaleString('vi-VN')}</td>
+                        <td className="is-num">+{formatNumber(row.newUsers)}</td>
+                        <td className="is-num is-highlight">{formatNumber(row.activeUsersAtPeriodEnd)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1553,7 +1512,7 @@ export const AdminDashboardPage: React.FC = () => {
               <table className="og-dash-table">
                 <thead>
                   <tr>
-                    <th style={{ width: 42 }}>#</th>
+                    <th className="og-dash-rank">#</th>
                     <th>Mặt hàng</th>
                     <th className="is-num">Tìm kiếm</th>
                     <th className="is-num">Tương tác</th>
@@ -1566,7 +1525,7 @@ export const AdminDashboardPage: React.FC = () => {
                     const pct = Math.round((activeVal / maxDemandTableVal) * 100);
                     return (
                       <tr key={row.productId}>
-                        <td className="is-num" style={{ textAlign: 'left', color: 'var(--og-color-text-muted)' }}>
+                        <td className="og-dash-rank">
                           {index + 1}
                         </td>
                         <td>
@@ -1581,10 +1540,10 @@ export const AdminDashboardPage: React.FC = () => {
                               <div className="og-dash-inline-meter__track">
                                 <div className="og-dash-inline-meter__fill" style={{ width: `${pct}%` }} />
                               </div>
-                              <span>{row.searchCount.toLocaleString('vi-VN')}</span>
+                              <span>{formatNumber(row.searchCount)}</span>
                             </div>
                           ) : (
-                            row.searchCount.toLocaleString('vi-VN')
+                            formatNumber(row.searchCount)
                           )}
                         </td>
                         <td className={`is-num ${activeDemandMetric === 'INTERACTION' ? 'is-highlight' : ''}`}>
@@ -1593,10 +1552,10 @@ export const AdminDashboardPage: React.FC = () => {
                               <div className="og-dash-inline-meter__track">
                                 <div className="og-dash-inline-meter__fill" style={{ width: `${pct}%` }} />
                               </div>
-                              <span>{row.interactionCount.toLocaleString('vi-VN')}</span>
+                              <span>{formatNumber(row.interactionCount)}</span>
                             </div>
                           ) : (
-                            row.interactionCount.toLocaleString('vi-VN')
+                            formatNumber(row.interactionCount)
                           )}
                         </td>
                         <td className={`is-num ${activeDemandMetric === 'PURCHASE' ? 'is-highlight' : ''}`}>
@@ -1605,10 +1564,10 @@ export const AdminDashboardPage: React.FC = () => {
                               <div className="og-dash-inline-meter__track">
                                 <div className="og-dash-inline-meter__fill" style={{ width: `${pct}%` }} />
                               </div>
-                              <span>{row.purchaseCount.toLocaleString('vi-VN')}</span>
+                              <span>{formatNumber(row.purchaseCount)}</span>
                             </div>
                           ) : (
-                            row.purchaseCount.toLocaleString('vi-VN')
+                            formatNumber(row.purchaseCount)
                           )}
                         </td>
                       </tr>
@@ -1731,7 +1690,7 @@ export const AdminDashboardPage: React.FC = () => {
                       className="og-dash-stackbar__seg"
                       style={{
                         flexGrow: returnsReport.returnRefundedCount,
-                        background: 'var(--og-color-danger)',
+                        background: 'var(--og-dash-series-1)',
                       }}
                       title={`Hoàn tiền: ${returnsReport.returnRefundedCount}`}
                     />
@@ -1751,7 +1710,7 @@ export const AdminDashboardPage: React.FC = () => {
                       className="og-dash-stackbar__seg"
                       style={{
                         flexGrow: rejectedOrWithdrawnCount,
-                        background: 'var(--og-dash-series-4)',
+                        background: 'var(--og-dash-series-3)',
                       }}
                       title={`Bác / Rút yêu cầu: ${rejectedOrWithdrawnCount}`}
                     />
@@ -1761,7 +1720,7 @@ export const AdminDashboardPage: React.FC = () => {
                       className="og-dash-stackbar__seg"
                       style={{
                         flexGrow: systemIssueTotalCount,
-                        background: 'var(--og-dash-series-3)',
+                        background: 'var(--og-dash-series-4)',
                       }}
                       title={`Khiếu nại hệ thống: ${systemIssueTotalCount}`}
                     />
@@ -1771,26 +1730,26 @@ export const AdminDashboardPage: React.FC = () => {
                 {/* Compact Outcome Summary Strip */}
                 <div className="og-dash-stat-strip">
                   <div className="og-dash-stat">
-                    <span className="og-dash-stat__label">Hoàn tiền</span>
+                    <span className="og-dash-stat__label"><span className="og-dash-share__dot" style={{ background: 'var(--og-dash-series-1)' }} />Hoàn tiền</span>
                     <strong className="og-dash-stat__val">{returnsReport.returnRefundedCount}</strong>
                   </div>
                   <div className="og-dash-stat">
-                    <span className="og-dash-stat__label">Miễn hoàn (KTV duyệt)</span>
+                    <span className="og-dash-stat__label"><span className="og-dash-share__dot" style={{ background: 'var(--og-dash-series-2)' }} />Miễn hoàn (KTV duyệt)</span>
                     <strong className="og-dash-stat__val">{returnsReport.returnExemptNoRefundCount}</strong>
                   </div>
                   <div className="og-dash-stat">
-                    <span className="og-dash-stat__label">Bác / Rút yêu cầu</span>
+                    <span className="og-dash-stat__label"><span className="og-dash-share__dot" style={{ background: 'var(--og-dash-series-3)' }} />Bác / Rút yêu cầu</span>
                     <strong className="og-dash-stat__val">{rejectedOrWithdrawnCount}</strong>
                   </div>
                   <div className="og-dash-stat">
-                    <span className="og-dash-stat__label">Khiếu nại hệ thống</span>
+                    <span className="og-dash-stat__label"><span className="og-dash-share__dot" style={{ background: 'var(--og-dash-series-4)' }} />Khiếu nại hệ thống</span>
                     <strong className="og-dash-stat__val">{systemIssueTotalCount}</strong>
                   </div>
                   <div className={`og-dash-stat ${openPendingCount > 0 ? 'og-dash-stat--warning' : ''}`}>
                     <span className="og-dash-stat__label">Đang mở cuối kỳ</span>
                     <strong className="og-dash-stat__val">{openPendingCount}</strong>
                     {openPendingCount > 0 && (
-                      <Link to="/admin/escalated-cases" className="og-dash-link-btn" style={{ padding: 0 }}>
+                      <Link to="/admin/escalated-cases" className="og-dash-link-btn og-dash-link-btn--flush">
                         Mở hàng chờ SLA →
                       </Link>
                     )}

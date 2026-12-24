@@ -105,7 +105,7 @@ describe('eKYC presentation', () => {
     fireEvent.click(verifiedButton);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Hồ sơ định danh eKYC: Trần Đình Trọng/ })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Trần Đình Trọng' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Phê duyệt eKYC' })).toBeNull();
     });
   });
@@ -137,5 +137,107 @@ describe('eKYC presentation', () => {
       expect(screen.getByRole('button', { name: 'Tải lại' })).toBeInTheDocument();
       expect(screen.queryByText('Trần Đình Trọng')).toBeNull();
     });
+  });
+
+  const pendingRow = (profileId: number, fullName: string) => ({
+    profileId, userId: profileId + 400, username: fullName, fullName, email: 'x@example.com', revisionNo: 1,
+    state: 'PENDING' as const, submittedAt: '2026-12-01T10:00:00Z', maskedCccdNumber: '0010••••2345',
+  });
+  const queueOf = (...items: ReturnType<typeof pendingRow>[]) => ({ items, page: 0, size: 50, totalElements: items.length, totalPages: 1 });
+
+  it('blocks approval until the documents of the profile have loaded', async () => {
+    vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue(queueOf(pendingRow(1, 'Hồ sơ Một')));
+    const getDetail = vi.spyOn(ekycKtvApi, 'getDetail').mockRejectedValueOnce(new Error('Mất kết nối'));
+    render(<KtvKycPage />);
+    expect(await screen.findByText(/Mất kết nối/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Phê duyệt eKYC' })).toBeDisabled();
+    getDetail.mockResolvedValue(pendingRow(1, 'Hồ sơ Một'));
+    fireEvent.click(screen.getByRole('button', { name: 'Thử lại chi tiết' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Phê duyệt eKYC' })).toBeEnabled());
+  });
+
+  it('sends one approval for repeated clicks', async () => {
+    vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue(queueOf(pendingRow(1, 'Hồ sơ Một')));
+    vi.spyOn(ekycKtvApi, 'getDetail').mockResolvedValue(pendingRow(1, 'Hồ sơ Một'));
+    const approve = vi.spyOn(ekycKtvApi, 'approve').mockResolvedValue({ profileId: 1, outcome: 'VERIFIED', message: '' });
+    render(<KtvKycPage />);
+    const button = await screen.findByRole('button', { name: 'Phê duyệt eKYC' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    fireEvent.click(button);
+    await screen.findByText(/Đã phê duyệt eKYC cho người bán Hồ sơ Một/);
+    expect(approve).toHaveBeenCalledOnce();
+  });
+
+  it('warns about unopened profiles and approves only after confirming a bulk decision', async () => {
+    vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue(queueOf(pendingRow(1, 'Hồ sơ Một'), pendingRow(2, 'Hồ sơ Hai')));
+    vi.spyOn(ekycKtvApi, 'getDetail').mockResolvedValue(pendingRow(1, 'Hồ sơ Một'));
+    const approve = vi.spyOn(ekycKtvApi, 'approve').mockResolvedValue({ profileId: 1, outcome: 'VERIFIED', message: '' });
+    render(<KtvKycPage />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Phê duyệt eKYC' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Chọn tất cả hồ sơ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Duyệt eKYC đã chọn' }));
+    const dialog = within(screen.getByRole('dialog'));
+    expect(dialog.getByText('Có 1 hồ sơ bạn chưa mở xem giấy tờ.')).toBeInTheDocument();
+    expect(approve).not.toHaveBeenCalled();
+    fireEvent.click(dialog.getByRole('button', { name: 'Gỡ hồ sơ Hồ sơ Hai' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Duyệt 1 hồ sơ' }));
+    await screen.findByText('Đã phê duyệt định danh cho 1 hồ sơ.');
+    expect(approve.mock.calls.map(([id]) => id)).toEqual([1]);
+  });
+
+  it('says a linked profile has left the queue instead of opening another person', async () => {
+    window.history.pushState({}, '', '/ktv/kyc?profileId=9');
+    vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue(queueOf(pendingRow(2, 'Hồ sơ Hai')));
+    const getDetail = vi.spyOn(ekycKtvApi, 'getDetail').mockResolvedValue({ ...pendingRow(9, 'Hồ sơ Chín'), state: 'VERIFIED' });
+    render(<KtvKycPage />);
+    expect(await screen.findByRole('heading', { name: 'Hồ sơ này không còn trong hàng chờ' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Phê duyệt eKYC' })).toBeNull();
+    expect(getDetail).not.toHaveBeenCalledWith(2);
+    getDetail.mockResolvedValue(pendingRow(2, 'Hồ sơ Hai'));
+    fireEvent.click(screen.getByRole('button', { name: 'Xem hồ sơ Hồ sơ Hai' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Phê duyệt eKYC' })).toBeEnabled());
+    window.history.pushState({}, '', '/');
+  });
+
+  it('opens a linked profile that is still pending but outside the first page', async () => {
+    window.history.pushState({}, '', '/ktv/kyc?profileId=9');
+    vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue({ ...queueOf(pendingRow(2, 'Hồ sơ Hai')), totalElements: 60, totalPages: 2 });
+    vi.spyOn(ekycKtvApi, 'getDetail').mockResolvedValue(pendingRow(9, 'Hồ sơ Chín'));
+    render(<KtvKycPage />);
+    expect(await screen.findByRole('heading', { name: 'Hồ sơ Chín' })).toBeInTheDocument();
+    window.history.pushState({}, '', '/');
+  });
+
+  it('closes the rejection form when the profile disappears after a failed rejection', async () => {
+    // Hồ sơ Một được mở tự động, KTV chưa bấm chọn.
+    vi.spyOn(ekycKtvApi, 'getQueue')
+      .mockResolvedValueOnce(queueOf(pendingRow(1, 'Hồ sơ Một'), pendingRow(2, 'Hồ sơ Hai')))
+      .mockResolvedValue(queueOf(pendingRow(2, 'Hồ sơ Hai')));
+    vi.spyOn(ekycKtvApi, 'getDetail').mockImplementation(async (id) => pendingRow(id, id === 1 ? 'Hồ sơ Một' : 'Hồ sơ Hai'));
+    const reject = vi.spyOn(ekycKtvApi, 'reject').mockRejectedValue(new Error('Hồ sơ đã được xử lý'));
+    render(<KtvKycPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Từ chối hồ sơ' }));
+    fireEvent.change(screen.getByLabelText(/Lý do từ chối hồ sơ/), { target: { value: 'Ảnh mờ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận từ chối' }));
+    expect(await screen.findByRole('heading', { name: 'Hồ sơ này không còn trong hàng chờ' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Xác nhận từ chối' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Xem hồ sơ Hồ sơ Hai' }));
+    expect(await screen.findByRole('button', { name: 'Từ chối hồ sơ' })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Lý do từ chối hồ sơ/)).toBeNull();
+    expect(reject.mock.calls.map(([id]) => id)).toEqual([1]);
+  });
+
+  it('keeps the rejection form and reason when the failed profile is still pending', async () => {
+    vi.spyOn(ekycKtvApi, 'getQueue').mockResolvedValue(queueOf(pendingRow(1, 'Hồ sơ Một')));
+    vi.spyOn(ekycKtvApi, 'getDetail').mockResolvedValue(pendingRow(1, 'Hồ sơ Một'));
+    vi.spyOn(ekycKtvApi, 'reject').mockRejectedValue(new Error('Mất kết nối'));
+    render(<KtvKycPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Từ chối hồ sơ' }));
+    fireEvent.change(screen.getByLabelText(/Lý do từ chối hồ sơ/), { target: { value: 'Ảnh mờ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận từ chối' }));
+    expect(await screen.findByText('Mất kết nối')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Xác nhận từ chối' })).toBeEnabled());
+    expect(screen.getByLabelText(/Lý do từ chối hồ sơ/)).toHaveValue('Ảnh mờ');
   });
 });

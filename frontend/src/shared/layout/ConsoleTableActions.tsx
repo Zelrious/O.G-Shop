@@ -23,162 +23,69 @@ export const TableActionDropdown: React.FC<TableActionDropdownProps> = ({
   direction = 'auto',
   ariaLabel = 'Tùy chọn thao tác',
 }) => {
-  const [isOpen, setIsOpen] = useState(false);
-  const [openUpward, setOpenUpward] = useState(false);
+  // Menu đặt theo màn hình (fixed) để khung cuộn ngang của bảng không cắt mất.
+  const [position, setPosition] = useState<React.CSSProperties | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const isOpen = position !== null;
 
-  const handleToggle = (e: React.MouseEvent) => {
+  const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    if (!isOpen && containerRef.current) {
-      if (direction === 'up') {
-        setOpenUpward(true);
-      } else if (direction === 'down') {
-        setOpenUpward(false);
-      } else {
-        const rect = containerRef.current.getBoundingClientRect();
-        const spaceBelow = window.innerHeight - rect.bottom;
-        setOpenUpward(spaceBelow < 220 && rect.top > 200);
-      }
+    if (isOpen) {
+      setPosition(null);
+      return;
     }
-    setIsOpen((prev) => !prev);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const upward = direction === 'up' || (direction === 'auto' && window.innerHeight - rect.bottom < 220 && rect.top > 200);
+    setPosition({
+      ...(upward ? { bottom: window.innerHeight - rect.top + 4 } : { top: rect.bottom + 4 }),
+      ...(align === 'right' ? { right: document.documentElement.clientWidth - rect.right } : { left: rect.left }),
+    });
   };
 
   useEffect(() => {
+    if (!isOpen) return;
+    const close = () => setPosition(null);
     const handleClickOutside = (event: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setIsOpen(false);
-      }
+      if (!containerRef.current?.contains(event.target as Node)) close();
     };
-
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsOpen(false);
-      }
+      if (event.key !== 'Escape') return;
+      close();
+      containerRef.current?.querySelector('button')?.focus();
     };
-
-    if (isOpen) {
-      document.addEventListener('mousedown', handleClickOutside);
-      document.addEventListener('keydown', handleKeyDown);
-    }
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
     };
   }, [isOpen]);
 
   return (
-    <div ref={containerRef} style={{ position: 'relative', display: 'inline-block' }}>
-      <button
-        type="button"
-        aria-label={ariaLabel}
-        aria-haspopup="true"
-        aria-expanded={isOpen}
-        onClick={handleToggle}
-        style={{
-          width: '32px',
-          height: '32px',
-          borderRadius: '6px',
-          border: '1px solid var(--og-color-border-strong)',
-          background: isOpen ? 'var(--og-color-surface-subtle)' : 'var(--og-color-surface)',
-          color: 'var(--og-color-text-secondary)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-          transition: 'all 0.15s ease',
-          padding: 0,
-        }}
-        onMouseEnter={(e) => {
-          if (!isOpen) e.currentTarget.style.background = 'var(--og-color-surface-hover)';
-        }}
-        onMouseLeave={(e) => {
-          if (!isOpen) e.currentTarget.style.background = 'var(--og-color-surface)';
-        }}
-      >
+    <div ref={containerRef} className="og-cx-menu">
+      <button type="button" className="og-cx-menu__trigger" aria-label={ariaLabel} aria-haspopup="true" aria-expanded={isOpen} onClick={handleToggle}>
         <ConsoleIcons.MoreVertical size={16} />
       </button>
-
-      {isOpen && (
-        <div
-          role="menu"
-          style={{
-            position: 'absolute',
-            ...(openUpward
-              ? { bottom: 'calc(100% + 4px)' }
-              : { top: 'calc(100% + 4px)' }),
-            [align === 'right' ? 'right' : 'left']: 0,
-            zIndex: 100,
-            minWidth: '180px',
-            background: 'var(--og-color-surface)',
-            border: '1px solid var(--og-color-border)',
-            borderRadius: '8px',
-            boxShadow: '0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)',
-            padding: '6px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '2px',
-          }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {items.map((item, idx) => (
+      {position && (
+        <div role="menu" className="og-cx-menu__list" style={position} onClick={(e) => e.stopPropagation()}>
+          {items.map((item) => (
             <button
-              key={idx}
+              key={item.label}
               type="button"
               role="menuitem"
+              className={item.variant === 'danger' ? 'is-danger' : undefined}
               disabled={item.disabled}
               onClick={() => {
-                setIsOpen(false);
+                setPosition(null);
                 item.onClick();
               }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'flex-start',
-                width: '100%',
-                padding: '8px 12px',
-                borderRadius: '6px',
-                border: item.variant === 'danger' ? '1px solid var(--og-color-danger-border, rgba(239, 68, 68, 0.25))' : '1px solid transparent',
-                background: item.variant === 'danger' ? 'var(--og-color-danger-subtle, rgba(239, 68, 68, 0.05))' : 'transparent',
-                color: item.variant === 'danger' ? 'var(--og-color-danger, #ef4444)' : 'var(--og-color-text-primary, #1f2937)',
-                fontSize: '13px',
-                fontWeight: 500,
-                cursor: item.disabled ? 'not-allowed' : 'pointer',
-                opacity: item.disabled ? 0.5 : 1,
-                textAlign: 'left',
-                gap: '10px',
-                transition: 'all 0.15s ease',
-                boxSizing: 'border-box',
-              }}
-              onMouseEnter={(e) => {
-                if (!item.disabled) {
-                  e.currentTarget.style.background =
-                    item.variant === 'danger'
-                      ? 'var(--og-color-danger-subtle-hover, rgba(239, 68, 68, 0.12))'
-                      : 'var(--og-color-surface-hover, rgba(0, 0, 0, 0.05))';
-                }
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background =
-                  item.variant === 'danger'
-                    ? 'var(--og-color-danger-subtle, rgba(239, 68, 68, 0.05))'
-                    : 'transparent';
-              }}
             >
-              {item.icon && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    flexShrink: 0,
-                    width: '18px',
-                    color: item.variant === 'danger' ? 'var(--og-color-danger, #ef4444)' : 'var(--og-color-text-secondary, #6b7280)',
-                  }}
-                >
-                  {item.icon}
-                </span>
-              )}
-              <span style={{ textAlign: 'left', flex: 1, whiteSpace: 'nowrap' }}>{item.label}</span>
+              {item.icon}
+              {item.label}
             </button>
           ))}
         </div>
@@ -210,73 +117,25 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({
   if (selectedCount === 0) return null;
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: '12px',
-        padding: '12px 18px',
-        background: 'var(--og-color-primary-light)',
-        border: '1px solid var(--og-color-border)',
-        borderRadius: '10px',
-        marginBottom: '16px',
-        boxShadow: '0 2px 4px rgba(37, 99, 235, 0.05)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-        <span
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            minWidth: '24px',
-            height: '24px',
-            borderRadius: '12px',
-            background: 'var(--og-color-primary)',
-            color: 'var(--og-color-surface)',
-            fontSize: '0.78rem',
-            fontWeight: 700,
-            padding: '0 6px',
-          }}
-        >
-          {selectedCount}
-        </span>
-        <span style={{ fontSize: '0.9rem', color: 'var(--og-color-text-primary)', fontWeight: 600 }}>
-          Đã chọn <strong>{selectedCount}</strong> hàng
-        </span>
-        <button
-          type="button"
-          onClick={onClearSelection}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--og-color-primary)',
-            fontSize: '0.84rem',
-            fontWeight: 600,
-            cursor: 'pointer',
-            textDecoration: 'underline',
-            padding: '2px 6px',
-          }}
-        >
-          Bỏ chọn tất cả
-        </button>
+    <div className="og-bulk-bar">
+      <div>
+        <span>Đã chọn <strong>{selectedCount}</strong></span>
+        <button type="button" onClick={onClearSelection}>Bỏ chọn tất cả</button>
       </div>
-
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-        {actions.map((action, idx) => {
-          return (
-            <Button key={idx}
-              type="button"
-              disabled={action.disabled}
-              onClick={action.onClick}
-              variant={action.variant === 'primary' ? 'primary' : action.variant === 'danger' ? 'danger-outline' : 'secondary'}>
-              {action.icon}
-              <span>{action.label}</span>
-            </Button>
-          );
-        })}
+      <div>
+        {actions.map((action) => (
+          <Button
+            key={action.label}
+            type="button"
+            size="sm"
+            disabled={action.disabled}
+            onClick={action.onClick}
+            variant={action.variant === 'primary' ? 'primary' : action.variant === 'danger' ? 'danger-outline' : 'secondary'}
+          >
+            {action.icon}
+            {action.label}
+          </Button>
+        ))}
       </div>
     </div>
   );

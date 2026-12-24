@@ -95,3 +95,9 @@ export const adminFeesApi = {
     return parseJsonOrThrow<TransactionFeePolicyItem>(res);
   },
 };
+
+/** Mã phiên bản kế tiếp, ví dụ LISTING_V3_2027: số thứ tự sau phiên bản lớn nhất, năm theo ngày hiệu lực. */
+export function nextListingPolicyCode(policies: Pick<ListingFeePolicyItem, 'policyCode'>[], effectiveFrom: string): string {
+  const versions = policies.map(({ policyCode }) => Number(/(?:^|_)V(\d+)(?=_|$)/i.exec(policyCode)?.[1] ?? 0));
+  return `LISTING_V${Math.max(policies.length, ...versions) + 1}_${effectiveFrom.slice(0, 4)}`;
+}

@@ -26,8 +26,7 @@ export interface DisputePageResponse {
   items: DisputeSummary[];
   page: number;
   size: number;
-  totalElements: number;
-  totalPages: number;
+  total: number;
 }
 
 export interface DisputeDetail {

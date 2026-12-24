@@ -200,25 +200,28 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
       </MemoryRouter>
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId('escrow-row-501')).toBeInTheDocument();
-      expect(screen.getByTestId('escrow-row-502')).toBeInTheDocument();
-    });
-
-    expect(screen.getByText(/Đang giữ tiền do có hồ sơ RETURN #77/i)).toBeInTheDocument();
-    expect(screen.getByText(/Mở hồ sơ #77/i)).toBeInTheDocument();
+    const table = await screen.findByRole('table', { name: 'Đơn hàng ký quỹ' });
+    const row = within(table).getByRole('row', { name: /ORD-501/ });
+    expect(within(table).getByRole('row', { name: /ORD-502/ })).toBeInTheDocument();
+    expect(within(row).getByText('Có hồ sơ trả hàng #77 đang mở')).toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: 'Mở hồ sơ #77' })).toHaveAttribute('href', '/ktv/disputes?caseId=77&source=CASE&type=RETURN');
+    expect(within(row).getByRole('link', { name: 'Chi tiết đơn ORD-501' })).toHaveAttribute('href', '/ktv/escrow/orders/501');
     expect(screen.queryByText(/Giải ngân hàng loạt/i)).not.toBeInTheDocument();
+  });
 
-    // Open detail modal for ORD-501
-    const detailButtons = screen.getAllByRole('button', { name: /Chi tiết đối soát/i });
-    fireEvent.click(detailButtons[0]);
-
-    await waitFor(() => {
-      expect(screen.getByTestId('ktv-escrow-detail-modal')).toBeInTheDocument();
-      expect(screen.getByText('GOODS_CASH')).toBeInTheDocument();
-      expect(screen.getByText('PLATFORM_GOODS_SUBSIDY')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'ORD-502' })).toBeInTheDocument();
-    });
+  it('keeps filters in the URL and returns to them from the order detail', async () => {
+    render(
+      <MemoryRouter initialEntries={['/ktv/escrow?q=ORD&status=HELD&page=2']}>
+        <Routes>
+          <Route path="/ktv/escrow" element={<><KtvEscrowPage /><LocationEcho /></>} />
+          <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    );
+    fireEvent.click(await screen.findByRole('link', { name: 'Chi tiết đơn ORD-501' }));
+    expect(ktvEscrowApi.listEscrowOrders).toHaveBeenCalledWith({ query: 'ORD', status: 'HELD', page: 1, size: 20 });
+    fireEvent.click(await screen.findByRole('link', { name: 'Quay lại Dòng tiền Escrow' }));
+    expect(await screen.findByTestId('location-echo')).toHaveTextContent('/ktv/escrow?q=ORD&status=HELD&page=2');
   });
 
   it('renders empty state when search matches no escrow orders', async () => {
@@ -247,7 +250,7 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('ktv-escrow-empty')).toBeInTheDocument();
+      expect(screen.getByText('Không có đơn ký quỹ phù hợp')).toBeInTheDocument();
     });
   });
 
@@ -265,8 +268,7 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
     });
   });
 
-  it('navigates Mở đơn to /ktv/escrow/orders/:orderId and Mở hồ sơ to exact case URLs for multi-case order', async () => {
-    vi.mocked(ktvEscrowApi.listEscrowOrders).mockResolvedValueOnce(mockListResponse);
+  it('links every related case of an order to its own screen and shows Vietnamese ledger labels', async () => {
     vi.mocked(ktvEscrowApi.getEscrowOrderDetail).mockResolvedValueOnce({
       ...mockDetailResponse,
       relatedCases: [
@@ -294,22 +296,21 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
     });
 
     render(
-      <MemoryRouter initialEntries={['/ktv/escrow']}>
+      <MemoryRouter initialEntries={['/ktv/escrow/orders/501']}>
         <Routes>
-          <Route path="/ktv/escrow" element={<KtvEscrowPage />} />
-          <Route path="/ktv/escrow/orders/:orderId" element={<LocationEcho />} />
+          <Route path="/ktv/escrow/orders/:orderId" element={<KtvEscrowOrderDetailPage />} />
           <Route path="/ktv/disputes" element={<LocationEcho />} />
           <Route path="/ktv/complaints/:caseId" element={<LocationEcho />} />
         </Routes>
       </MemoryRouter>
     );
 
-    await waitFor(() => expect(screen.getByText('ORD-501')).toBeInTheDocument());
-
-    // Open detail modal and verify multi-case navigation for SYSTEM_ISSUE #9002
-    fireEvent.click(screen.getAllByRole('button', { name: 'Chi tiết đối soát' })[0]);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Mở hồ sơ #9002' })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole('button', { name: 'Mở hồ sơ #9002' }));
+    expect(await screen.findByRole('link', { name: 'Mở hồ sơ #9001' })).toBeInTheDocument();
+    expect(screen.getByText('Tiền hàng người mua trả')).toBeInTheDocument();
+    expect(screen.getByText('Sàn tài trợ tiền hàng')).toBeInTheDocument();
+    expect(screen.queryByText(/GOODS_CASH|order_fund_components|settlement_operations/)).toBeNull();
+    expect(screen.getByRole('link', { name: 'ORD-502' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Mở hồ sơ #9002' }));
     await waitFor(() => {
       expect(screen.getByTestId('location-echo')).toHaveTextContent('/ktv/complaints/9002');
     });
@@ -329,10 +330,10 @@ describe('KtvEscrowPage (UC71 Real Data Monitor)', () => {
 
     await waitFor(() => {
       expect(screen.getByText('Chi tiết đơn hàng ORD-501')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Mở hồ sơ #77' })).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Mở hồ sơ #77' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mở hồ sơ #77' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Mở hồ sơ #77' }));
     await waitFor(() => {
       expect(screen.getByTestId('location-echo')).toHaveTextContent('/ktv/disputes?caseId=77&source=CASE&type=RETURN');
     });

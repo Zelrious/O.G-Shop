@@ -10,3 +10,6 @@ export function formatVnd(amount: number | null | undefined, includeUnit = true)
   const formatted = Math.round(amount).toLocaleString('en-US');
   return includeUnit ? `${formatted} VNĐ` : formatted;
 }
+
+/** Số có dấu phẩy hàng nghìn (1,284), cùng kiểu với tiền. */
+export const formatNumber = (value: number): string => value.toLocaleString('en-US');

@@ -39,17 +39,17 @@ describe('AdminLayoutShell Component', () => {
     expect(screen.getByText('Quản trị viên')).toBeInTheDocument();
     expect(screen.getByText('Admin Tổng Quản')).toBeInTheDocument();
 
-    // Verify all 7 Admin Navigation Links (NO AD-XX codes)
-    expect(screen.getByRole('link', { name: /Tổng quan doanh thu/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Quản lý tài khoản KTV/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /^Thông báo/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Lịch sử thao tác hệ thống/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Quản lý phí hệ thống/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Tạo & Quản lý Voucher/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Điều hướng thông báo/i })).toBeInTheDocument();
+    // Verify all Admin Navigation Links (NO AD-XX codes)
+    expect(screen.getByRole('link', { name: /^Tổng quan$/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Tài khoản KTV/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Cảnh báo khẩn/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Nhật ký hoạt động/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Phí hệ thống/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Voucher hệ thống/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Thông báo diện rộng/i })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Hồ sơ leo thang SLA/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Thưởng KPI Seller/i })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /Sự cố vận đơn GHN/i })).toBeNull();
+    expect(screen.getByRole('link', { name: /Thưởng KPI người bán/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Sự cố vận đơn GHN/i })).toHaveAttribute('href', '/admin/fulfillment-incidents');
 
     // Verify NO "Về sàn mua sắm" link exists
     expect(screen.queryByText(/Về sàn mua sắm/i)).toBeNull();

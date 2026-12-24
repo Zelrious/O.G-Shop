@@ -1,4 +1,5 @@
 import React, { useId, useMemo, useState } from 'react';
+import { formatNumber } from '../../../shared/utils/currency';
 import { formatPeriodAxisLabel, formatPeriodFullLabel } from './dashboardFormatters';
 
 export interface AreaChartPoint {
@@ -10,6 +11,8 @@ export interface AreaChartPoint {
 export interface AreaLineChartProps {
   points: AreaChartPoint[];
   ariaLabel: string;
+  /** `bar` cho tổng phát sinh trong từng kỳ, `line` cho số dư cuối kỳ. */
+  variant?: 'line' | 'bar';
   strokeColor?: string;
   formatValue: (value: number) => string;
   formatAxisValue?: (value: number) => string;
@@ -46,12 +49,14 @@ const computeNiceMax = (rawMax: number): number => {
 export const AreaLineChart: React.FC<AreaLineChartProps> = ({
   points,
   ariaLabel,
+  variant = 'line',
   strokeColor = 'var(--og-dash-chart-primary)',
   formatValue,
   formatAxisValue = defaultCompactAxis,
   height = 220,
 }) => {
   const gradientId = useId();
+  const isBar = variant === 'bar';
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   const layout = useMemo(() => {
@@ -69,7 +74,7 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
     const maxVal = computeNiceMax(rawMax);
 
     const coords = points.map((p, idx) => {
-      const ratioX = points.length <= 1 ? 0.5 : idx / (points.length - 1);
+      const ratioX = isBar ? (idx + 0.5) / points.length : points.length <= 1 ? 0.5 : idx / (points.length - 1);
       const x = PL + ratioX * uw;
       const y = PT + (1 - Math.max(0, p.value) / maxVal) * uh;
       const axisLabel = formatPeriodAxisLabel(p.label);
@@ -130,7 +135,7 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
     }
 
     return { W, H, PL, PR, PT, PB, uw, uh, bottomY, maxVal, coords, lineD, areaD, visibleTickIndices };
-  }, [points, height]);
+  }, [points, height, isBar]);
 
   if (points.length === 0) return null;
 
@@ -142,7 +147,10 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
       : null;
 
   const tooltipLeftPct = activePoint ? Math.min(82, Math.max(18, (activePoint.x / layout.W) * 100)) : 50;
-  const hitWidth = layout.coords.length > 1 ? layout.uw / (layout.coords.length - 1) : layout.uw;
+  const band = layout.uw / layout.coords.length;
+  const barWidth = Math.min(36, Math.max(3, band * 0.6));
+  const centerTicks = isBar && band >= 72;
+  const hitWidth = isBar ? band : layout.coords.length > 1 ? layout.uw / (layout.coords.length - 1) : layout.uw;
 
   return (
     <figure className="og-dash-chart" aria-label={ariaLabel}>
@@ -155,7 +163,7 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
             </linearGradient>
           </defs>
 
-          {[0, 0.33, 0.66, 1].map((ratio, idx) => {
+          {(layout.maxVal < 4 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1]).map((ratio, idx) => {
             const yVal = layout.PT + (1 - ratio) * layout.uh;
             const tickVal = Math.round(ratio * layout.maxVal);
             return (
@@ -174,10 +182,10 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
             );
           })}
 
-          {layout.areaD && <path d={layout.areaD} fill={`url(#${gradientId})`} />}
-          <path d={layout.lineD} fill="none" stroke={strokeColor} strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          {!isBar && layout.areaD && <path d={layout.areaD} fill={`url(#${gradientId})`} />}
+          {!isBar && <path d={layout.lineD} fill="none" stroke={strokeColor} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />}
 
-          {activePoint && (
+          {!isBar && activePoint && (
             <line
               x1={activePoint.x}
               y1={layout.PT}
@@ -190,13 +198,22 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
           {layout.coords.map((c, idx) => {
             const isHovered = activeIndex === idx;
             const showLabel = layout.visibleTickIndices.has(idx);
-            const showDot = isHovered || layout.coords.length <= 14;
+            const showDot = !isBar && (isHovered || layout.coords.length <= 14);
+            const barHeight = layout.bottomY - c.y;
+            const radius = Math.min(4, barWidth / 2, barHeight);
             return (
               <g key={`${c.label}-${idx}`}>
+                {isBar && barHeight > 0 && (
+                  <path
+                    d={`M ${c.x - barWidth / 2} ${layout.bottomY} V ${c.y + radius} q 0 ${-radius} ${radius} ${-radius} h ${barWidth - 2 * radius} q ${radius} 0 ${radius} ${radius} V ${layout.bottomY} Z`}
+                    fill={strokeColor}
+                    opacity={activeIndex === null || isHovered ? 1 : 0.45}
+                  />
+                )}
                 <rect
                   x={Math.max(layout.PL, c.x - hitWidth / 2)}
                   y={layout.PT}
-                  width={Math.max(12, hitWidth)}
+                  width={isBar ? hitWidth : Math.max(12, hitWidth)}
                   height={layout.uh + 8}
                   fill="transparent"
                   tabIndex={0}
@@ -221,7 +238,7 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
                   <text
                     x={c.x}
                     y={layout.H - 9}
-                    textAnchor={idx === 0 ? 'start' : idx === layout.coords.length - 1 ? 'end' : 'middle'}
+                    textAnchor={centerTicks ? 'middle' : idx === 0 ? 'start' : idx === layout.coords.length - 1 ? 'end' : 'middle'}
                     className={`og-dash-chart__axis-text ${isHovered ? 'og-dash-chart__axis-text--active' : ''}`}
                   >
                     {c.axisLabel}
@@ -265,7 +282,7 @@ export const AreaLineChart: React.FC<AreaLineChartProps> = ({
   );
 };
 
-export interface DonutSlice {
+export interface ShareSlice {
   id: string;
   label: string;
   value: number;
@@ -273,117 +290,33 @@ export interface DonutSlice {
   color: string;
 }
 
-export interface DonutChartProps {
-  slices: DonutSlice[];
-  totalLabel: string;
-  totalValue: number;
-  ariaLabel: string;
-}
-
-export const DonutChart: React.FC<DonutChartProps> = ({
-  slices,
-  totalLabel,
-  totalValue,
-  ariaLabel,
-}) => {
+/** Thanh tỷ trọng; chú giải luôn ghi rõ tên và số nên không phụ thuộc vào màu. */
+export function ShareBar({ slices, ariaLabel }: { slices: ShareSlice[]; ariaLabel: string }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const size = 156;
-  const strokeWidth = 22;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-
-  const totalSliceValue = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0);
-
-  const segments = useMemo(() => {
-    if (totalSliceValue <= 0) return [];
-    let accumulatedRatio = 0;
-    return slices
-      .filter((s) => s.value > 0)
-      .map((slice) => {
-        const ratio = slice.value / totalSliceValue;
-        const dashLength = Math.max(0, ratio * circumference - (slices.filter((s) => s.value > 0).length > 1 ? 2.5 : 0));
-        const dashOffset = -accumulatedRatio * circumference;
-        accumulatedRatio += ratio;
-        return { ...slice, dashLength, dashOffset };
-      });
-  }, [slices, totalSliceValue, circumference]);
-
-  const activeSlice = hoveredId ? slices.find((s) => s.id === hoveredId) ?? null : null;
-
+  const stateClass = (id: string) => (hoveredId === null ? '' : hoveredId === id ? ' is-active' : ' is-dimmed');
   return (
-    <div className="og-dash-donut">
-      <div className="og-dash-donut__ring-wrap">
-        <svg
-          width={size}
-          height={size}
-          viewBox={`0 0 ${size} ${size}`}
-          className="og-dash-donut__svg"
-          role="img"
-          aria-label={ariaLabel}
-        >
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            stroke="var(--og-color-surface-subtle)"
-            strokeWidth={strokeWidth}
+    <div className="og-dash-share">
+      <div className="og-dash-stackbar" role="img" aria-label={ariaLabel}>
+        {slices.filter((slice) => slice.value > 0).map((slice) => (
+          <div
+            key={slice.id}
+            className={`og-dash-stackbar__seg${stateClass(slice.id)}`}
+            style={{ flexGrow: slice.value, background: slice.color }}
+            title={`${slice.label}: ${formatNumber(slice.value)} (${slice.percentage.toFixed(1)}%)`}
+            onMouseEnter={() => setHoveredId(slice.id)}
+            onMouseLeave={() => setHoveredId(null)}
           />
-          {segments.map((seg) => {
-            const isDimmed = hoveredId !== null && hoveredId !== seg.id;
-            return (
-              <circle
-                key={seg.id}
-                cx={size / 2}
-                cy={size / 2}
-                r={radius}
-                fill="none"
-                stroke={seg.color}
-                strokeWidth={hoveredId === seg.id ? strokeWidth + 3 : strokeWidth}
-                strokeDasharray={`${seg.dashLength} ${circumference}`}
-                strokeDashoffset={seg.dashOffset}
-                transform={`rotate(-90 ${size / 2} ${size / 2})`}
-                opacity={isDimmed ? 0.35 : 1}
-                style={{
-                  cursor: 'pointer',
-                  transition: 'opacity 160ms ease, stroke-width 160ms ease, stroke-dasharray 240ms ease, stroke-dashoffset 240ms ease',
-                }}
-                onMouseEnter={() => setHoveredId(seg.id)}
-                onMouseLeave={() => setHoveredId(null)}
-              >
-                <title>{`${seg.label}: ${seg.value} (${seg.percentage.toFixed(1)}%)`}</title>
-              </circle>
-            );
-          })}
-        </svg>
-        <div className="og-dash-donut__center" aria-hidden="true">
-          <strong>{activeSlice ? activeSlice.value.toLocaleString('vi-VN') : totalValue.toLocaleString('vi-VN')}</strong>
-          <span>{activeSlice ? `${activeSlice.percentage.toFixed(1)}%` : totalLabel}</span>
-        </div>
+        ))}
       </div>
-
-      <ul className="og-dash-donut__legend">
-        {slices.map((slice) => {
-          const isActive = hoveredId === slice.id;
-          return (
-            <li
-              key={slice.id}
-              className={`og-dash-donut__legend-item ${isActive ? 'is-active' : ''}`}
-              onMouseEnter={() => setHoveredId(slice.id)}
-              onMouseLeave={() => setHoveredId(null)}
-            >
-              <span className="og-dash-donut__legend-label">
-                <span className="og-dash-donut__dot" style={{ backgroundColor: slice.color }} />
-                <span>{slice.label}</span>
-              </span>
-              <span className="og-dash-donut__legend-val">
-                <strong>{slice.value.toLocaleString('vi-VN')}</strong>
-                <small>{slice.percentage.toFixed(1)}%</small>
-              </span>
-            </li>
-          );
-        })}
+      <ul>
+        {slices.map((slice) => (
+          <li key={slice.id} className={stateClass(slice.id).trim() || undefined} onMouseEnter={() => setHoveredId(slice.id)} onMouseLeave={() => setHoveredId(null)}>
+            <span className="og-dash-share__dot" style={{ background: slice.color }} />
+            <span>{slice.label}</span>
+            <strong>{formatNumber(slice.value)} · {slice.percentage.toFixed(1)}%</strong>
+          </li>
+        ))}
       </ul>
     </div>
   );
-};
+}
