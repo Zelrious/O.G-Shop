@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { AdminLayoutShell } from './AdminLayoutShell';
 import { KtvLayoutShell } from './KtvLayoutShell';
 
-vi.mock('../../features/auth', () => ({ useAuth: () => ({ user: { roles: [], fullName: 'UI test' }, logout: vi.fn() }) }));
+vi.mock('../../features/auth', () => ({ useAuth: () => ({ user: { roles: ['KTV'], fullName: 'UI test' }, logout: vi.fn() }) }));
 vi.mock('../../features/notifications/NotificationBell', () => ({ NotificationBell: () => <button>Thông báo</button> }));
 vi.mock('../../features/notifications/notificationApi', () => ({ notificationApi: { list: () => Promise.reject(new Error('offline')) } }));
 vi.mock('./useKtvQueueCounts', () => ({ useKtvQueueCounts: () => ({ chatReports: 0, complaints: 0, kyc: 0, disputes: 0 }) }));

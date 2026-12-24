@@ -96,7 +96,7 @@ function CaseReview({ issue, admins, adminsError, reload }: { issue: ReturnCaseD
       <div className="og-cx-detail__body">
         {error && <Alert type="danger">{error}</Alert>}
         <DetailSection title="Nội dung khiếu nại">
-          <p className="og-cx-text">{issue.fullDescription || 'Người gửi không ghi mô tả.'}</p>
+          <p className="og-cx-text">{issue.fullDescription || (issue.state === 'OPEN' ? 'Tiếp nhận để xem nội dung.' : 'Người gửi không ghi mô tả.')}</p>
         </DetailSection>
         <div className="og-cx-columns">
           <DetailSection title="Thông tin hồ sơ">

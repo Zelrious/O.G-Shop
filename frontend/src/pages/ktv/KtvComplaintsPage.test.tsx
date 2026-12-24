@@ -87,3 +87,15 @@ it('keeps the queue usable when the admin list fails and separates closed issues
   expect(screen.getByRole('article', { name: 'Hồ sơ #52' })).toBeInTheDocument();
   expect(screen.queryByLabelText('Nội dung xử lý')).toBeNull();
 });
+
+it('asks the KTV to receive an open issue before its description is shown', async () => {
+  const row = { caseId: 61, orderId: 0, state: 'OPEN' };
+  vi.spyOn(returnCaseApi, 'getKtvAdmins').mockResolvedValue([]);
+  vi.spyOn(returnCaseApi, 'getKtvSystemIssues').mockResolvedValueOnce([row]).mockResolvedValue([{ ...row, state: 'REVIEWING' }]);
+  vi.spyOn(returnCaseApi, 'issueProgress').mockResolvedValue(row);
+  render(<MemoryRouter><KtvComplaintsPage /></MemoryRouter>);
+  expect(await screen.findByText('Tiếp nhận để xem nội dung.')).toBeInTheDocument();
+  expect(screen.queryByText('Người gửi không ghi mô tả.')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Tiếp nhận' }));
+  expect(await screen.findByText('Người gửi không ghi mô tả.')).toBeInTheDocument();
+});

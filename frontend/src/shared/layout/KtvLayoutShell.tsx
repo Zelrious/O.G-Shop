@@ -4,9 +4,13 @@ import { ConsoleIcons } from './ConsoleIcons';
 import { ConsoleShell, type ConsoleNavGroup } from './ConsoleShell';
 import { useKtvQueueCounts } from './useKtvQueueCounts';
 
+/** Các trang KTV mà máy chủ cho tài khoản chỉ có quyền Admin sử dụng. */
+const ADMIN_PAGES = ['/ktv/moderation', '/ktv/disputes', '/ktv/seller-kpi'];
+
 export const KtvLayoutShell: React.FC = () => {
   const { user } = useAuth();
-  const counts = useKtvQueueCounts(Boolean(user?.roles?.includes('KTV')));
+  const isKtvRole = Boolean(user?.roles?.includes('KTV'));
+  const counts = useKtvQueueCounts(isKtvRole);
 
   const navGroups: ConsoleNavGroup[] = [
     { items: [{ to: '/ktv', label: 'Việc cần làm', icon: ConsoleIcons.BarChart, exact: true }] },
@@ -41,7 +45,7 @@ export const KtvLayoutShell: React.FC = () => {
       roleLabel="Kỹ thuật viên"
       areaLabel="Không gian KTV"
       sidebarLabel="Bảng điều khiển kiểm duyệt và vận hành KTV"
-      navGroups={navGroups}
+      navGroups={isKtvRole ? navGroups : navGroups.map((group) => ({ ...group, items: group.items.filter((item) => ADMIN_PAGES.includes(item.to)) })).filter((group) => group.items.length > 0)}
       logoutTitle="Xác nhận đăng xuất KTV"
       logoutMessage="Bạn có chắc chắn muốn đăng xuất khỏi phiên làm việc Kỹ thuật viên?"
     />

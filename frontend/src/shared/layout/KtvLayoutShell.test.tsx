@@ -121,4 +121,16 @@ describe('KtvLayoutShell Component', () => {
       expect(container.querySelectorAll('.og-admin-sidebar__badge').length).toBe(0);
     });
   });
+
+  it('shows an Admin only the pages the server lets them read', () => {
+    vi.spyOn(disputeApi, 'getDisputes').mockResolvedValue({ items: [], page: 0, size: 1, total: 0 });
+    (authHook.useAuth as unknown as ReturnType<typeof vi.fn>).mockReturnValue({
+      user: { userId: 1, fullName: 'Admin', email: 'admin@ogshop.vn', roles: ['ADMIN'] },
+      isAuthenticated: true,
+      logout: vi.fn(),
+    });
+    render(<MemoryRouter><KtvLayoutShell /></MemoryRouter>);
+    const links = within(screen.getByRole('navigation')).getAllByRole('link').map((link) => link.getAttribute('href'));
+    expect(links).toEqual(['/ktv/moderation', '/ktv/disputes', '/ktv/seller-kpi']);
+  });
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Badge, Button, ConfirmDialog, DecisionBar, DetailPanel, DetailSection, EmptyState, InfoList, PageHeader,
   QueueItem, QueueLayout, QueuePanel, ReasonField,
@@ -43,8 +43,10 @@ export const KtvKycPage: React.FC = () => {
   const [items, setItems] = useState<QueueRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(() => Number(new URLSearchParams(window.location.search).get('profileId')) || null);
+  const selectedRef = useRef(selectedProfileId);
   const [detail, setDetail] = useState<KtvEkycDetail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailRefresh, setDetailRefresh] = useState(0);
@@ -57,14 +59,32 @@ export const KtvKycPage: React.FC = () => {
   const [openedIds, setOpenedIds] = useState<Set<number>>(new Set());
   const [showBulkConfirm, setShowBulkConfirm] = useState(false);
 
+  const choose = useCallback((id: number | null) => {
+    selectedRef.current = id;
+    setSelectedProfileId(id);
+  }, []);
+  const closeRejection = useCallback(() => { setIsRejecting(false); setRejectReason(''); }, []);
+
   const fetchQueue = useCallback(async (signal?: { cancelled: boolean }) => {
     setLoading(true);
     try {
       const page = await ekycKtvApi.getQueue(0, PAGE_SIZE);
       if (signal?.cancelled) return;
-      const next = Array.isArray(page?.items) ? page.items : [];
+      let next = Array.isArray(page?.items) ? page.items : [];
+      const totalElements = page?.totalElements ?? next.length;
+      const wanted = selectedRef.current;
+      if (wanted !== null && totalElements > next.length && !next.some((item) => item.profileId === wanted)) {
+        // Danh sách chỉ hiện trang đầu: hỏi lại máy chủ xem hồ sơ đang chọn còn chờ duyệt hay không.
+        const outside = await ekycKtvApi.getDetail(wanted).catch(() => null);
+        if (signal?.cancelled) return;
+        if (outside?.state === 'PENDING') next = [...next, { ...outside, maskedCccdNumber: maskCccd(outside.submittedData?.cccdNumber ?? '') }];
+      }
+      // Giữ cố định hồ sơ đang xem. Khi nó rời hàng chờ, KTV phải tự chọn hồ sơ khác.
+      if (selectedRef.current === null) choose(next[0]?.profileId ?? null);
+      else if (!next.some((item) => item.profileId === selectedRef.current)) closeRejection();
       setItems(next);
-      setTotal(page?.totalElements ?? next.length);
+      setTotal(totalElements);
+      setLoaded(true);
       setLoadError(null);
     } catch (err: unknown) {
       if (signal?.cancelled) return;
@@ -72,7 +92,7 @@ export const KtvKycPage: React.FC = () => {
     } finally {
       if (!signal?.cancelled) setLoading(false);
     }
-  }, []);
+  }, [choose, closeRejection]);
 
   useEffect(() => {
     const signal = { cancelled: false };
@@ -80,7 +100,8 @@ export const KtvKycPage: React.FC = () => {
     return () => { signal.cancelled = true; };
   }, [fetchQueue]);
 
-  const selected = items.find((item) => item.profileId === selectedProfileId) ?? items[0] ?? null;
+  const selected = items.find((item) => item.profileId === selectedProfileId) ?? null;
+  const missing = loaded && selectedProfileId !== null && !selected;
   const selectedId = selected?.profileId;
 
   useEffect(() => {
@@ -114,8 +135,7 @@ export const KtvKycPage: React.FC = () => {
       return next;
     });
 
-  const closeRejection = () => { setIsRejecting(false); setRejectReason(''); };
-  const select = (id: number) => { setSelectedProfileId(id); closeRejection(); };
+  const select = (id: number) => { choose(id); closeRejection(); };
 
   const run = async (action: () => Promise<void>) => {
     if (busy) return;
@@ -134,7 +154,7 @@ export const KtvKycPage: React.FC = () => {
     try {
       await ekycKtvApi.approve(row.profileId, APPROVE_NOTE);
       setSuccessMessage(`Đã phê duyệt eKYC cho người bán ${row.fullName} thành công.`);
-      setSelectedProfileId(null);
+      choose(null);
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Phê duyệt thất bại.');
     }
@@ -144,7 +164,7 @@ export const KtvKycPage: React.FC = () => {
     try {
       await ekycKtvApi.reject(row.profileId, rejectReason.trim());
       setSuccessMessage(`Đã từ chối eKYC của ${row.fullName}.`);
-      setSelectedProfileId(null);
+      choose(null);
       closeRejection();
     } catch (err: unknown) {
       setErrorMessage(err instanceof Error ? err.message : 'Từ chối thất bại.');
@@ -158,6 +178,7 @@ export const KtvKycPage: React.FC = () => {
       try {
         await ekycKtvApi.approve(row.profileId, APPROVE_NOTE);
         approved++;
+        if (row.profileId === selectedRef.current) { choose(null); closeRejection(); }
       } catch {
         // Hồ sơ lỗi được báo gộp bên dưới; các hồ sơ khác vẫn tiếp tục.
       }
@@ -296,6 +317,12 @@ export const KtvKycPage: React.FC = () => {
                   <Button variant="primary" disabled={busy || !current} onClick={() => void approve(selected)}>Phê duyệt eKYC</Button>
                 </DecisionBar>
               ))}
+            </DetailPanel>
+          ) : missing ? (
+            <DetailPanel label="Hồ sơ eKYC được chọn" title="Hồ sơ này không còn trong hàng chờ">
+              <div className="og-cx-detail__body">
+                <Alert type="warning">Hồ sơ #{selectedProfileId} có thể đã được người khác xử lý.{items.length > 0 && ' Chọn hồ sơ khác trong danh sách để tiếp tục.'}</Alert>
+              </div>
             </DetailPanel>
           ) : (
             <DetailPanel label="Hồ sơ eKYC được chọn" title="Chọn hồ sơ để kiểm duyệt" meta="Thông tin và tài liệu đối chiếu sẽ xuất hiện tại đây.">{null}</DetailPanel>
