@@ -12,6 +12,8 @@ const auth = vi.hoisted(() => ({
 }));
 const profileApiMock = vi.hoisted(() => ({
   createAddress: vi.fn(),
+  updateAddress: vi.fn(),
+  getProfile: vi.fn(),
   updateBankAccount: vi.fn(),
   getProvinces: vi.fn(),
   getDistricts: vi.fn(),
@@ -49,12 +51,34 @@ async function completeOtpToSellerPrompt() {
   fireEvent.click(screen.getByRole('button', { name: 'Xác nhận và tạo tài khoản' }));
   await screen.findByRole('heading', { name: 'Bạn có muốn đăng ký bán hàng?' });
 }
+function fillPickup(detail = '12 Lê Lợi') {
+  const pickup = within(screen.getByRole('group', { name: 'Địa chỉ lấy hàng' }));
+  for (const [label, value] of [['Tỉnh / Thành phố', 'TP. Hồ Chí Minh'], ['Quận / Huyện', 'Quận 1'], ['Phường / Xã', 'Phường Bến Nghé'], ['Địa chỉ chi tiết', detail]]) {
+    fireEvent.change(pickup.getByLabelText(new RegExp(label)), { target: { value } });
+  }
+}
+const next = () => fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục →' }));
+const finish = () => fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất đăng ký bán hàng' }));
+async function openBankStep(onSuccess = vi.fn()) {
+  render(<RegisterForm onSuccess={onSuccess} />);
+  enterBuyer();
+  await completeOtpToSellerPrompt();
+  fireEvent.click(screen.getByRole('button', { name: 'Đăng ký bán hàng ngay' }));
+  fillPickup();
+  next();
+  fireEvent.change(screen.getByLabelText(/^Ngân hàng/), { target: { value: 'Vietcombank' } });
+  fireEvent.change(screen.getByLabelText(/Số tài khoản ngân hàng/), { target: { value: '123456789' } });
+  fireEvent.change(screen.getByLabelText(/Tên chủ tài khoản/), { target: { value: 'NGUYEN VAN A' } });
+  return onSuccess;
+}
 beforeEach(() => {
   vi.resetAllMocks();
   auth.register.mockResolvedValue(pending());
   auth.verifyRegistration.mockResolvedValue(completed);
   auth.reloadCurrentUser.mockResolvedValue(undefined);
   profileApiMock.createAddress.mockResolvedValue({ id: 42 });
+  profileApiMock.updateAddress.mockResolvedValue({ id: 42 });
+  profileApiMock.getProfile.mockResolvedValue({ bankName: null, bankAccountHolder: null, bankAccountNumberMasked: null });
   profileApiMock.getProvinces.mockResolvedValue([]);
   profileApiMock.getDistricts.mockResolvedValue([]);
   profileApiMock.getWards.mockResolvedValue([]);
@@ -200,9 +224,10 @@ describe('email registration', () => {
 
     await waitFor(() => expect(success).toHaveBeenCalledWith(expect.objectContaining({ nextStep: 'SELLER_VERIFICATION' })));
     expect(profileApiMock.createAddress).toHaveBeenCalledTimes(1);
+    // Số liên hệ riêng chỉ nằm ở địa chỉ lấy hàng; hotline vẫn theo số tài khoản.
+    expect(profileApiMock.createAddress).toHaveBeenCalledWith(expect.objectContaining({ phoneNumber: '0914405241' }));
     expect(sellerSettingsApiMock.updateSettings).toHaveBeenCalledWith({
       storeName: 'Test Store',
-      contactPhone: '0914405241',
       pickupAddressId: 42,
       returnAddressId: 42,
     });
@@ -257,3 +282,115 @@ describe('email registration', () => {
   });
 });
 
+describe('seller onboarding retries', () => {
+  it('does not repeat finished steps when the bank step fails once', async () => {
+    profileApiMock.updateBankAccount.mockRejectedValueOnce(new Error('Lỗi ngân hàng'));
+    const success = await openBankStep();
+    finish();
+    await screen.findByText('Lỗi ngân hàng');
+    finish();
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(profileApiMock.createAddress).toHaveBeenCalledTimes(1);
+    expect(sellerSettingsApiMock.updateSettings).toHaveBeenCalledTimes(1);
+    expect(profileApiMock.updateBankAccount).toHaveBeenCalledTimes(2);
+  });
+
+  it('updates the saved address instead of creating another when it is edited after a failure', async () => {
+    profileApiMock.updateBankAccount.mockRejectedValueOnce(new Error('Lỗi ngân hàng'));
+    const success = await openBankStep();
+    finish();
+    await screen.findByText('Lỗi ngân hàng');
+    fireEvent.click(screen.getByRole('button', { name: '← Quay lại' }));
+    fillPickup('99 Nguyễn Huệ');
+    next();
+    finish();
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(profileApiMock.createAddress).toHaveBeenCalledTimes(1);
+    expect(profileApiMock.updateAddress).toHaveBeenCalledWith(42, expect.objectContaining({ detailAddress: '99 Nguyễn Huệ' }));
+  });
+
+  it('only reloads the session again when everything was already saved', async () => {
+    auth.reloadCurrentUser.mockRejectedValueOnce(new Error('Mất kết nối'));
+    const success = await openBankStep();
+    finish();
+    await screen.findByText('Mất kết nối');
+    expect(screen.getByText(/Thông tin bán hàng đã được lưu/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Số tài khoản ngân hàng/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: '← Quay lại' })).toBeDisabled();
+    finish();
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(profileApiMock.createAddress).toHaveBeenCalledTimes(1);
+    expect(profileApiMock.updateBankAccount).toHaveBeenCalledTimes(1);
+    expect(auth.reloadCurrentUser).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not resend the bank account when the first response was lost but it was saved', async () => {
+    profileApiMock.updateBankAccount.mockRejectedValueOnce(new Error('Failed to fetch'));
+    const success = await openBankStep();
+    finish();
+    await screen.findByText('Failed to fetch');
+    profileApiMock.getProfile.mockResolvedValue({ bankName: 'Vietcombank', bankAccountHolder: 'NGUYEN VAN A', bankAccountNumberMasked: '*****6789' });
+    finish();
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(profileApiMock.updateBankAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('blocks an invalid contact phone at the address step', async () => {
+    render(<RegisterForm />);
+    enterBuyer();
+    await completeOtpToSellerPrompt();
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng ký bán hàng ngay' }));
+    fillPickup();
+    const phone = screen.getByLabelText(/Số điện thoại liên hệ/);
+    fireEvent.change(phone, { target: { value: '123' } });
+    next();
+    expect(screen.getByRole('heading', { name: 'Thiết lập địa chỉ lấy hàng' })).toBeInTheDocument();
+    expect(screen.getByText(/Số điện thoại liên hệ không đúng định dạng/)).toBeInTheDocument();
+    expect(phone).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(phone, { target: { value: '0914 405 241' } });
+    expect(phone).toHaveAttribute('aria-invalid', 'false');
+    next();
+    expect(screen.getByRole('heading', { name: 'Thiết lập tài khoản ngân hàng' })).toBeInTheDocument();
+  });
+
+  it('blocks a bank account number that is not 6 to 30 digits', async () => {
+    await openBankStep();
+    fireEvent.change(screen.getByLabelText(/Số tài khoản ngân hàng/), { target: { value: '12ab' } });
+    finish();
+    expect(screen.getByText(/phải gồm 6 đến 30 chữ số/)).toBeInTheDocument();
+    expect(profileApiMock.createAddress).not.toHaveBeenCalled();
+  });
+
+  it('keeps entered data when moving back and forth between seller steps', async () => {
+    await openBankStep();
+    fireEvent.click(screen.getByRole('button', { name: '← Quay lại' }));
+    expect(screen.getByLabelText(/Địa chỉ chi tiết/)).toHaveValue('12 Lê Lợi');
+    fireEvent.click(screen.getByRole('button', { name: '← Quay lại' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đăng ký bán hàng ngay' }));
+    expect(screen.getByLabelText(/Địa chỉ chi tiết/)).toHaveValue('12 Lê Lợi');
+    next();
+    expect(screen.getByLabelText(/Số tài khoản ngân hàng/)).toHaveValue('123456789');
+    expect(screen.getByLabelText(/Tên chủ tài khoản/)).toHaveValue('NGUYEN VAN A');
+  });
+
+  it('starts a new registration without the previous wrong-code state', async () => {
+    auth.verifyRegistration.mockRejectedValueOnce(new AuthRequestError('Mã không đúng', 'OTP_INVALID'));
+    vi.mocked(authApi.cancelRegistration).mockResolvedValue();
+    render(<RegisterForm />);
+    enterBuyer();
+    const openOtp = async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Đăng ký' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Gửi mã xác thực' }));
+      return screen.findByLabelText(/Mã xác thực email/);
+    };
+    const code = await openOtp();
+    fireEvent.change(code, { target: { value: '000000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận và tạo tài khoản' }));
+    await screen.findByText('Mã không đúng');
+    expect(code).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.click(screen.getByText('Hủy đăng ký'));
+    await screen.findByText('Đã hủy đăng ký. Chưa có tài khoản được tạo.');
+    enterBuyer();
+    expect(await openOtp()).not.toHaveAttribute('aria-invalid', 'true');
+  });
+});

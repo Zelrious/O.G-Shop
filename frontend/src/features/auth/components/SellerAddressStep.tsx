@@ -9,6 +9,7 @@ interface SellerAddressStepProps {
   onChange: (value: SellerRegistration) => void;
   disabled?: boolean;
   defaultFullName?: string;
+  contactPhoneInvalid?: boolean;
 }
 
 export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
@@ -16,6 +17,7 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
   onChange,
   disabled = false,
   defaultFullName = '',
+  contactPhoneInvalid = false,
 }) => {
   const [sameAddress, setSameAddress] = useState(
     () => JSON.stringify(value.pickupAddress) === JSON.stringify(value.returnAddress)
@@ -43,6 +45,7 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
           type="tel"
           value={value.contactPhone}
           onChange={(event) => change('contactPhone', event.target.value)}
+          aria-invalid={contactPhoneInvalid}
           required
           pattern="(0|\+84)[35789][0-9]{8}"
           disabled={disabled}

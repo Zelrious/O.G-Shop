@@ -2,7 +2,7 @@ import React, { useEffect, useState, useRef } from 'react';
 import { useAuth } from '../useAuth';
 import { authApi, AuthRequestError } from '../authApi';
 import { acceptsNewPassword, NEW_PASSWORD_HINT } from '../passwordPolicy';
-import type { RegistrationChallenge, RegistrationCompletion, SellerRegistration, GoogleRegistration, GoogleResponse, AuthChallenge } from '../types';
+import type { RegistrationAddress, RegistrationChallenge, RegistrationCompletion, SellerRegistration, GoogleRegistration, GoogleResponse, AuthChallenge } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { AuthOtpForm } from './AuthOtpForm';
 import { Input, Button, Alert } from '../../../shared/components';
@@ -13,7 +13,26 @@ import { OtpBoxes } from './OtpBoxes';
 import { emptySeller } from '../registrationDraft';
 import { RegisterVisualPanel, type AuthTag } from './RegisterVisualPanel';
 import { profileApi } from '../../profile/profileApi';
+import type { UpdateBankPayload, UserProfile } from '../../profile/types';
 import { sellerSettingsApi } from '../../seller/sellerSettingsApi';
+
+const VN_PHONE = /^(0|\+84)[35789][0-9]{8}$/;
+const PHONE_FORMAT_ERROR = 'không đúng định dạng Việt Nam (ví dụ: 0912345678).';
+const normalizePhone = (value: string) => value.replace(/[\s\-().]/g, '');
+const normalizeAccount = (value: string) => value.replace(/\s/g, '');
+
+/** API chỉ trả số tài khoản đã che, nên so tên ngân hàng, chủ tài khoản và 4 số cuối. */
+const isSameBank = (profile: UserProfile, bank: UpdateBankPayload) =>
+  profile.bankName === bank.bankName
+  && profile.bankAccountHolder === bank.bankAccountHolder
+  && Boolean(profile.bankAccountNumberMasked?.endsWith(bank.bankAccountNumber.slice(-4)));
+
+interface SavedSellerSteps {
+  pickup?: { id: number; key: string };
+  return?: { id: number; key: string };
+  settings?: string;
+  bankAttempted?: boolean;
+}
 
 interface RegisterFormProps {
   onSuccess?: (result: RegistrationCompletion) => void;
@@ -51,6 +70,9 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   const [pending, setPending] = useState<RegistrationChallenge | null>(null);
   const [code, setCode] = useState('');
   const [badCode, setBadCode] = useState(false);
+  // Các bước đã lưu xong khi thiết lập bán hàng, để bấm lại sau lỗi không gửi trùng.
+  const savedSteps = useRef<SavedSellerSteps>({});
+  const [bankSaved, setBankSaved] = useState(false);
   const [checkedStep, setCheckedStep] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [invalidFields, setInvalidFields] = useState<Record<string, boolean>>({});
@@ -114,11 +136,10 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
   /** Tô đỏ cùng lúc mọi ô sai; thông báo nêu lỗi đầu tiên cần sửa. */
   const validateStep1 = (): boolean => {
-    const phone = phoneNumber.replace(/[\s\-().]/g, '');
     const bad = {
       fullName: !fullName.trim(),
       email: !/^\S+@\S+\.\S+$/.test(email.trim()),
-      phoneNumber: !/^(0|\+84)[35789][0-9]{8}$/.test(phone),
+      phoneNumber: !VN_PHONE.test(normalizePhone(phoneNumber)),
       password: !acceptsNewPassword(password),
       confirmPassword: !confirmPassword || password !== confirmPassword,
     };
@@ -126,7 +147,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
     const message = !fullName.trim() || !email.trim() ? 'Vui lòng nhập họ tên và email.'
       : bad.email ? 'Email không đúng định dạng (ví dụ: ten@email.com).'
       : !phoneNumber.trim() ? 'Vui lòng nhập số điện thoại.'
-      : bad.phoneNumber ? 'Số điện thoại không đúng định dạng Việt Nam (ví dụ: 0912345678).'
+      : bad.phoneNumber ? `Số điện thoại ${PHONE_FORMAT_ERROR}`
       : bad.password ? NEW_PASSWORD_HINT
       : bad.confirmPassword ? 'Xác nhận mật khẩu không khớp.'
       : null;
@@ -142,7 +163,13 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
     }
     const contact = seller.contactPhone.trim() || phoneNumber.trim();
     if (!contact) {
+      setInvalidFields({ contactPhone: true });
       setError('Vui lòng nhập số điện thoại liên hệ cửa hàng.');
+      return false;
+    }
+    if (!VN_PHONE.test(normalizePhone(contact))) {
+      setInvalidFields({ contactPhone: true });
+      setError(`Số điện thoại liên hệ ${PHONE_FORMAT_ERROR}`);
       return false;
     }
     const p = seller.pickupAddress;
@@ -161,6 +188,11 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   const validateStep3SellerBank = (): boolean => {
     if (!seller.bankName.trim() || !seller.accountNumber.trim() || !seller.accountHolder.trim()) {
       setError('Vui lòng điền đầy đủ thông tin ngân hàng nhận thanh toán.');
+      return false;
+    }
+    if (!/^[0-9]{6,30}$/.test(normalizeAccount(seller.accountNumber))) {
+      setInvalidFields({ accountNumber: true });
+      setError('Số tài khoản ngân hàng phải gồm 6 đến 30 chữ số.');
       return false;
     }
     return true;
@@ -197,43 +229,54 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
     setIsSubmitting(true);
     try {
-      const normalizedContact = (seller.contactPhone.trim() || phoneNumber.trim()).replace(/[\s\-().]/g, '');
+      const phone = normalizePhone(seller.contactPhone || phoneNumber);
       const storeName = seller.storeName.trim() || fullName.trim();
-      const pickupSaved = await profileApi.createAddress({
-        recipientName: storeName,
-        phoneNumber: normalizedContact,
-        province: seller.pickupAddress.province.trim(),
-        district: seller.pickupAddress.district.trim(),
-        ward: seller.pickupAddress.ward.trim(),
-        detailAddress: seller.pickupAddress.detailAddress.trim(),
-        isDefault: true,
-      });
+      const saved = savedSteps.current;
 
-      const sameReturn = JSON.stringify(seller.pickupAddress) === JSON.stringify(seller.returnAddress);
-      const returnSaved = sameReturn
-        ? pickupSaved
-        : await profileApi.createAddress({
-            recipientName: storeName,
-            phoneNumber: normalizedContact,
-            province: seller.returnAddress.province.trim(),
-            district: seller.returnAddress.district.trim(),
-            ward: seller.returnAddress.ward.trim(),
-            detailAddress: seller.returnAddress.detailAddress.trim(),
-            isDefault: false,
-          });
+      /** Bấm lại sau lỗi: địa chỉ không đổi thì dùng lại, đã đổi thì sửa bản cũ, không tạo bản mới. */
+      const saveAddress = async (slot: 'pickup' | 'return', address: RegistrationAddress) => {
+        const payload = {
+          recipientName: storeName,
+          phoneNumber: phone,
+          province: address.province.trim(),
+          district: address.district.trim(),
+          ward: address.ward.trim(),
+          detailAddress: address.detailAddress.trim(),
+          isDefault: slot === 'pickup',
+        };
+        const key = JSON.stringify(payload);
+        const previous = saved[slot];
+        if (previous?.key === key) return previous.id;
+        const { id } = previous
+          ? await profileApi.updateAddress(previous.id, payload)
+          : await profileApi.createAddress(payload);
+        saved[slot] = { id, key };
+        return id;
+      };
 
-      await sellerSettingsApi.updateSettings({
-        storeName,
-        contactPhone: normalizedContact,
-        pickupAddressId: pickupSaved.id,
-        returnAddressId: returnSaved.id,
-      });
+      if (!bankSaved) {
+        const pickupAddressId = await saveAddress('pickup', seller.pickupAddress);
+        const sameReturn = JSON.stringify(seller.pickupAddress) === JSON.stringify(seller.returnAddress);
+        const returnAddressId = sameReturn ? pickupAddressId : await saveAddress('return', seller.returnAddress);
 
-      await profileApi.updateBankAccount({
-        bankName: seller.bankName.trim(),
-        bankAccountNumber: seller.accountNumber.trim(),
-        bankAccountHolder: seller.accountHolder.trim(),
-      });
+        const settings = { storeName, pickupAddressId, returnAddressId };
+        const settingsKey = JSON.stringify(settings);
+        if (saved.settings !== settingsKey) {
+          await sellerSettingsApi.updateSettings(settings);
+          saved.settings = settingsKey;
+        }
+
+        const bank = {
+          bankName: seller.bankName.trim(),
+          bankAccountNumber: normalizeAccount(seller.accountNumber),
+          bankAccountHolder: seller.accountHolder.trim(),
+        };
+        // Lần trước có thể đã lưu nhưng mất phản hồi. Gửi lại sẽ bị coi là đổi tài khoản và đòi OTP.
+        const alreadySaved = saved.bankAttempted && isSameBank(await profileApi.getProfile(), bank);
+        saved.bankAttempted = true;
+        if (!alreadySaved) await profileApi.updateBankAccount(bank);
+        setBankSaved(true);
+      }
 
       await reloadCurrentUser();
       onSuccess?.({
@@ -252,7 +295,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
     setIsSubmitting(true);
     setError(null);
     try {
-      const finalPhoneNumber = phoneNumber.replace(/[\s\-().]/g, '');
+      const finalPhoneNumber = normalizePhone(phoneNumber);
       const result = await register({
         fullName: fullName.trim(),
         email: email.trim(),
@@ -264,6 +307,8 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
       setConfirmingEmail(false);
       setPending(result);
+      setCode('');
+      setBadCode(false);
       setPassword('');
       setConfirmPassword('');
       setExhausted(false);
@@ -382,7 +427,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   };
 
   const startSellerOnboarding = () => {
-    const normalizedPhone = phoneNumber.replace(/[\s\-().]/g, '');
+    const normalizedPhone = normalizePhone(phoneNumber);
     setError(null);
     setNotice(null);
     setSeller((prev) => ({
@@ -403,6 +448,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
   const goBack = () => {
     if (loginChallenge) setLoginChallenge(null);
+    else if (sellerStep === 'bank' && bankSaved) finishAsBuyer();
     else if (sellerStep === 'bank') { setError(null); setSellerStep('address'); scrollToTop(); }
     else if (sellerStep === 'address') { setError(null); setSellerStep('prompt'); scrollToTop(); }
     else if (sellerStep === 'prompt') finishAsBuyer();
@@ -428,6 +474,9 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
       {/* ALERTS */}
       {error && <Alert type="danger">{error}</Alert>}
       {notice && <Alert type="success">{notice}</Alert>}
+      {sellerStep === 'bank' && bankSaved && error && (
+        <Alert type="info">Thông tin bán hàng đã được lưu. Bấm “Hoàn tất đăng ký bán hàng” để thử lại bước cuối.</Alert>
+      )}
       {!pending && resendSeconds > 0 && (
         <p role="timer" aria-live="off" style={{ fontSize: '0.9rem', color: 'var(--og-color-text-secondary)', marginBottom: '12px' }}>
           Bạn có thể gửi lại mã sau <strong>{resendSeconds} giây</strong>.
@@ -471,7 +520,11 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
           <fieldset disabled={isSubmitting} className="og-lawful-fieldset">
             <SellerAddressStep
               value={seller}
-              onChange={setSeller}
+              onChange={(next) => {
+                if (next.contactPhone !== seller.contactPhone) clearInvalid('contactPhone');
+                setSeller(next);
+              }}
+              contactPhoneInvalid={Boolean(invalidFields.contactPhone)}
               disabled={isSubmitting}
               defaultFullName={fullName.trim()}
             />
@@ -505,8 +558,12 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
           <fieldset disabled={isSubmitting} className="og-lawful-fieldset">
             <SellerBankStep
               value={seller}
-              onChange={setSeller}
-              disabled={isSubmitting}
+              onChange={(next) => {
+                if (next.accountNumber !== seller.accountNumber) clearInvalid('accountNumber');
+                setSeller(next);
+              }}
+              accountNumberInvalid={Boolean(invalidFields.accountNumber)}
+              disabled={isSubmitting || bankSaved}
             />
           </fieldset>
 
@@ -519,7 +576,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
                 setSellerStep('address');
                 scrollToTop();
               }}
-              disabled={isSubmitting}
+              disabled={isSubmitting || bankSaved}
             >
               ← Quay lại
             </Button>

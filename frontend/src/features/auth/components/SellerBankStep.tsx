@@ -7,12 +7,14 @@ interface SellerBankStepProps {
   value: SellerRegistration;
   onChange: (value: SellerRegistration) => void;
   disabled?: boolean;
+  accountNumberInvalid?: boolean;
 }
 
 export const SellerBankStep: React.FC<SellerBankStepProps> = ({
   value,
   onChange,
   disabled = false,
+  accountNumberInvalid = false,
 }) => {
   const change = (key: keyof SellerRegistration, text: string) => {
     onChange({ ...value, [key]: text });
@@ -50,6 +52,7 @@ export const SellerBankStep: React.FC<SellerBankStepProps> = ({
             label="Số tài khoản ngân hàng"
             value={value.accountNumber}
             onChange={(event) => change('accountNumber', event.target.value)}
+            aria-invalid={accountNumberInvalid}
             inputMode="numeric"
             required
             pattern="[0-9]{6,30}"

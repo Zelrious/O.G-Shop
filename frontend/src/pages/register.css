@@ -478,30 +478,6 @@
   background: var(--og-color-primary);
 }
 
-.og-input-icon-wrap {
-  position: relative;
-  width: 100%;
-}
-
-.og-input-start-icon {
-  position: absolute;
-  left: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding-right: 12px;
-  border-right: 1px solid var(--og-auth-border-secondary);
-  color: #6b7280;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.og-input.og-input--with-icon {
-  padding-left: 52px;
-}
-
 .og-lawful-register[data-screen='login'] .og-label span {
   display: none;
 }
