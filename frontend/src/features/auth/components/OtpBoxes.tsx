@@ -9,6 +9,8 @@ export interface OtpBoxesProps {
   disabled?: boolean;
   autoFocus?: boolean;
   error?: string;
+  /** Mã bị từ chối: ô và số chuyển đỏ, không thêm dòng chữ. */
+  invalid?: boolean;
 }
 
 export const OtpBoxes: React.FC<OtpBoxesProps> = ({
@@ -20,6 +22,7 @@ export const OtpBoxes: React.FC<OtpBoxesProps> = ({
   disabled = false,
   autoFocus = true,
   error,
+  invalid = false,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isFocused, setIsFocused] = useState(false);
@@ -37,7 +40,7 @@ export const OtpBoxes: React.FC<OtpBoxesProps> = ({
   };
 
   return (
-    <div className={`og-otp-field ${error ? 'og-otp-field--error' : ''}`}>
+    <div className={`og-otp-field ${error ? 'og-otp-field--error' : ''} ${invalid ? 'og-otp-field--invalid' : ''}`}>
       {label && (
         <label htmlFor={id} className="og-input-label og-otp-label">
           {label}
@@ -64,6 +67,7 @@ export const OtpBoxes: React.FC<OtpBoxesProps> = ({
           onBlur={() => setIsFocused(false)}
           className="og-otp-hidden-input"
           aria-label={label}
+          aria-invalid={invalid || undefined}
         />
 
         {/* Separated visual digit boxes */}

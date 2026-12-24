@@ -1,0 +1,59 @@
+<svg width="160" height="104" viewBox="0 0 160 104" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="envBody" x1="80" y1="42" x2="80" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#52B788"/>
+      <stop offset="100%" stop-color="#2D6A4F"/>
+    </linearGradient>
+    <linearGradient id="envBack" x1="80" y1="14" x2="80" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D8F3DC"/>
+      <stop offset="100%" stop-color="#B7E4C7"/>
+    </linearGradient>
+    <linearGradient id="envInner" x1="80" y1="38" x2="80" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B4332"/>
+      <stop offset="100%" stop-color="#2D6A4F"/>
+    </linearGradient>
+    <linearGradient id="letterCard" x1="80" y1="24" x2="80" y2="78" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#EDF7F0"/>
+    </linearGradient>
+    <linearGradient id="shieldGrad" x1="80" y1="38" x2="80" y2="69" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2E7D4F"/>
+      <stop offset="100%" stop-color="#1A4D2E"/>
+    </linearGradient>
+    <linearGradient id="rayGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#52B788"/>
+      <stop offset="100%" stop-color="#2D6A4F"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Soft decorative mint puff top-right -->
+  <ellipse cx="118" cy="34" rx="18" ry="12" fill="#E6F4EA" opacity="0.9"/>
+
+  <!-- Two playful notification rays top-left -->
+  <rect x="44" y="10" width="5.5" height="17" rx="2.75" transform="rotate(-14 44 10)" fill="url(#rayGrad)" opacity="0.88"/>
+  <rect x="26" y="29" width="15" height="5.5" rx="2.75" transform="rotate(20 26 29)" fill="url(#rayGrad)" opacity="0.88"/>
+
+  <!-- Open envelope top flap (back) -->
+  <path d="M46 44L74.5 18.5C77.6 15.7 82.4 15.7 85.5 18.5L114 44H46Z" fill="url(#envBack)"/>
+
+  <!-- Envelope inner dark green shadow -->
+  <path d="M44 46C44 43.8 45.8 42 48 42H112C114.2 42 116 43.8 116 46V88C116 92.4 112.4 96 108 96H52C47.6 96 44 92.4 44 88V46Z" fill="url(#envInner)"/>
+
+  <!-- Letter peeking out -->
+  <rect x="51" y="24" width="58" height="56" rx="7" fill="url(#letterCard)" stroke="#D8F3DC" stroke-width="1"/>
+  <!-- Small green accent dash + subtle lines on letter -->
+  <rect x="58" y="34" width="11" height="2.6" rx="1.3" fill="#2D6A4F"/>
+  <rect x="74" y="34" width="27" height="2.6" rx="1.3" fill="#D8F3DC"/>
+  <rect x="58" y="45" width="43" height="2.6" rx="1.3" fill="#E3F2E7"/>
+  <rect x="58" y="54" width="35" height="2.6" rx="1.3" fill="#E3F2E7"/>
+
+  <!-- Envelope front left & right & bottom fold -->
+  <path d="M44 46.5L76.6 70.8C78.6 72.3 81.4 72.3 83.4 70.8L116 46.5V88C116 92.4 112.4 96 108 96H52C47.6 96 44 92.4 44 88V46.5Z" fill="url(#envBody)"/>
+  <!-- Subtle bottom flap highlight -->
+  <path d="M48 95L77.2 72.2C78.9 70.9 81.1 70.9 82.8 72.2L112 95C110.8 95.6 109.4 96 108 96H52C50.6 96 49.2 95.6 48 95Z" fill="#40916C" opacity="0.45"/>
+
+  <!-- Center Green Shield with Checkmark -->
+  <path d="M80 38L91 42.5V51.2C91 58.6 86.3 64.9 80 67.5C73.7 64.9 69 58.6 69 51.2V42.5L80 38Z" fill="url(#shieldGrad)"/>
+  <path d="M75.3 52.3L78.6 55.6L85.1 48.6" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+

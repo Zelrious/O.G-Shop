@@ -6549,6 +6549,31 @@ body.og-header-collapsed .og-listing-fixed-header-action {
   color: var(--og-color-info);
 }
 
+/* Input with leading icon */
+.og-input-icon-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.og-input-start-icon {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding-right: 12px;
+  border-right: 1px solid var(--og-auth-border-secondary, var(--og-color-border-strong));
+  color: #6b7280;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.og-input.og-input--with-icon {
+  padding-left: 52px;
+}
+
 /* Password Field with Eye Toggle */
 .og-password-container {
   position: relative;
@@ -6655,14 +6680,44 @@ body.og-header-collapsed .og-listing-fixed-header-action {
 .og-register-glass-card {
   position: relative;
   z-index: 10;
-  max-width: 660px;
+  max-width: 480px;
   width: 100%;
-  padding: 30px 32px;
+  padding: 24px;
   background: var(--og-color-surface);
   border: 1px solid var(--og-color-border);
-  border-radius: 20px;
+  border-radius: 16px;
   box-shadow: 0 12px 32px rgba(20, 35, 28, 0.08), 0 2px 6px rgba(20, 35, 28, 0.04);
   transition: all var(--og-transition-base);
+}
+
+.og-register-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.og-register-form-stack .og-field {
+  margin-bottom: 0;
+}
+
+.og-register-help-text {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--og-color-text-secondary);
+}
+
+.og-register-btn-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.og-register-btn-stack .og-button {
+  min-height: 44px;
+  width: 100%;
+  justify-content: center;
 }
 
 [data-theme='dark'] .og-register-glass-card {

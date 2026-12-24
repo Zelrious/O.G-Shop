@@ -15,6 +15,7 @@ interface Props {
 export function AuthOtpForm({ challenge, onChange, onVerify, onCancel, genericNotice }: Props) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
+  const [badCode, setBadCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [retryAt, setRetryAt] = useState(0);
@@ -42,6 +43,7 @@ export function AuthOtpForm({ challenge, onChange, onVerify, onCancel, genericNo
     catch (e) {
       setError(e instanceof Error ? e.message : 'Không xử lý được yêu cầu. Hãy thử lại.');
       if (e instanceof AuthRequestError) {
+        if (e.code === 'OTP_INVALID' || e.code === 'OTP_EXPIRED') setBadCode(true);
         if (e.retryAfter) { const received = Date.now(); setNow(received); setRetryAt(received + e.retryAfter * 1000); }
         if (e.code === 'OTP_ATTEMPTS_EXHAUSTED' || e.code === 'OTP_UNAVAILABLE') setExhausted(true);
       }
@@ -65,14 +67,17 @@ export function AuthOtpForm({ challenge, onChange, onVerify, onCancel, genericNo
         key={challenge.challengeId}
         onSubmit={(e) => {
           e.preventDefault();
-          if (!expired && !exhausted && /^[0-9]{6}$/.test(code)) void run(() => onVerify(code));
+          if (expired || exhausted) return;
+          if (!/^[0-9]{6}$/.test(code)) { setBadCode(true); setError('Vui lòng nhập mã gồm 6 chữ số.'); return; }
+          void run(() => onVerify(code));
         }}
       >
         <OtpBoxes
           id="auth-otp-input"
           label="Mã OTP"
           value={code}
-          onChange={setCode}
+          onChange={(v) => { setCode(v); setBadCode(false); }}
+          invalid={badCode}
           disabled={busy || expired || exhausted}
           autoFocus
         />
@@ -113,6 +118,7 @@ export function AuthOtpForm({ challenge, onChange, onVerify, onCancel, genericNo
             void run(async () => {
               onChange(await authApi.resendChallenge(challenge.challengeId));
               setCode('');
+              setBadCode(false);
               setExhausted(false);
               setRetryAt(0);
               setNow(Date.now());

@@ -1,0 +1,598 @@
+.og-lawful-register {
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+  padding: 48px 24px;
+  background: var(--og-color-bg);
+  font-family: var(--og-font-sans);
+}
+
+.og-lawful-register[data-screen='confirm'] {
+  background: var(--og-color-bg-subtle);
+}
+
+.og-lawful-card {
+  display: grid;
+  grid-template-columns: minmax(0, 480fr) minmax(0, 638fr);
+  width: min(100%, 1120px);
+  min-height: 792px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--og-color-surface);
+  border: 1px solid var(--og-auth-border-secondary);
+  border-radius: 24px;
+  box-shadow: 0 20px 48px -8px rgb(15 23 41 / 8%);
+}
+
+.og-lawful-register[data-screen='account'] .og-lawful-card {
+  min-height: 792px;
+}
+
+.og-lawful-panel {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  padding: 18px clamp(24px, 3.1vw, 44px) 24px clamp(24px, 3.9vw, 56px);
+}
+
+.og-lawful-nav {
+  display: grid;
+  grid-template-columns: 36px 1fr 36px;
+  justify-items: center;
+  align-items: center;
+}
+
+.og-lawful-nav button,
+.og-lawful-login button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.og-lawful-nav button:focus-visible,
+.og-lawful-login button:focus-visible {
+  outline: 2px solid var(--og-color-primary);
+  outline-offset: 3px;
+}
+
+.og-lawful-nav button:disabled,
+.og-lawful-login button:disabled {
+  cursor: default;
+}
+
+.og-lawful-nav .og-lawful-back,
+.og-lawful-nav .og-lawful-close {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--og-color-bg-subtle);
+}
+
+.og-lawful-nav .og-lawful-close {
+  background: var(--og-color-surface);
+  border-color: var(--og-auth-border-secondary);
+}
+
+.og-lawful-nav .og-lawful-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--og-color-primary);
+  font-weight: 700;
+  line-height: 20px;
+}
+
+.og-lawful-mark {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--og-color-primary-fill);
+  color: var(--og-color-primary-contrast, #fff);
+  font-size: 12px;
+}
+
+.og-lawful-content {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  width: 100%;
+  margin-inline: auto;
+}
+
+.og-lawful-content--no-footer {
+  padding-bottom: 36px;
+}
+
+.og-lawful-register[data-screen='account'] .og-lawful-content { max-width: 392px; }
+.og-lawful-register[data-screen='login'] .og-lawful-content { max-width: 440px; }
+.og-lawful-register:is([data-screen='confirm'], [data-screen='otp'], [data-screen='seller-prompt'], [data-screen='forgot-email'], [data-screen='forgot-otp'], [data-screen='forgot-reset']) .og-lawful-content { max-width: 420px; }
+
+.og-lawful-heading {
+  display: grid;
+  gap: 8px;
+}
+
+.og-lawful-heading h1 {
+  margin: 0;
+  color: var(--og-color-text-primary);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 34px;
+  letter-spacing: normal;
+}
+
+.og-lawful-heading p {
+  margin: 0;
+  color: var(--og-color-text-secondary);
+  font-size: 14px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.og-lawful-heading strong { color: var(--og-color-primary); }
+.og-lawful-register:is([data-screen='account'], [data-screen='login'], [data-screen='confirm'], [data-screen='otp'], [data-screen='seller-prompt'], [data-screen='address'], [data-screen='bank'], [data-screen='forgot-email'], [data-screen='forgot-otp'], [data-screen='forgot-reset']) .og-lawful-heading { text-align: center; }
+.og-lawful-register[data-screen='account'] .og-lawful-heading { gap: 4px; }
+
+.og-lawful-register .og-lawful-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.og-lawful-register[data-screen='account'] .og-lawful-fieldset { gap: 8px; }
+
+.og-lawful-register .og-field { margin-bottom: 0; }
+
+.og-lawful-register .og-input-label {
+  margin-bottom: 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.og-lawful-register .og-input {
+  min-height: 44px;
+  border-color: var(--og-auth-border-secondary);
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.og-lawful-register .og-input:focus {
+  border-color: var(--og-color-primary);
+}
+
+.og-lawful-register .og-input.og-input--error,
+.og-lawful-register .og-input[aria-invalid='true'] {
+  border-color: var(--og-color-danger, #dc2626);
+  border-width: 1.5px;
+  background: #fffafa;
+}
+
+.og-lawful-register .og-alert {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.og-lawful-register .og-button {
+  min-height: 44px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.og-lawful-register .og-button--outline,
+.og-lawful-register .og-google-btn-pill,
+.og-lawful-register .og-google-signin-wrap button {
+  border-color: var(--og-auth-border-secondary);
+}
+
+.og-lawful-register .og-register-btn-stack { margin-top: 0; }
+
+.og-lawful-register:is([data-screen='confirm'], [data-screen='otp'], [data-screen='seller-prompt'], [data-screen='forgot-otp']) .og-register-btn-stack {
+  width: min(100%, 380px);
+  margin-inline: auto;
+}
+
+.og-lawful-register[data-screen='confirm'] .og-register-form-stack { gap: 12px; }
+.og-lawful-register[data-screen='confirm'] .og-register-btn-stack { margin-top: 8px; }
+.og-lawful-register[data-screen='confirm'] .og-register-btn-stack .og-button--ghost {
+  min-height: 32px;
+  color: var(--og-color-text-secondary);
+}
+
+.og-lawful-mail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  overflow: hidden;
+}
+
+.og-lawful-mail img {
+  grid-area: 1 / 1;
+  max-width: none;
+}
+
+.og-lawful-register[data-screen='otp'] .og-register-form-stack { gap: 12px; }
+.og-lawful-register[data-screen='otp'] .og-lawful-heading { margin-bottom: 8px; }
+.og-lawful-register[data-screen='otp'] .og-otp-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.og-lawful-register .og-otp-container {
+  justify-content: center;
+  max-width: 374px;
+  margin: 0 auto;
+}
+
+.og-lawful-register .og-otp-boxes-row {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 54px));
+  justify-content: center;
+  width: 100%;
+}
+
+.og-lawful-register .og-otp-box {
+  width: auto;
+  border-width: 1px;
+  border-color: var(--og-auth-border-secondary);
+  border-radius: 10px;
+  font-size: 20px;
+  background: var(--og-color-surface);
+  box-shadow: none;
+}
+
+.og-lawful-register .og-otp-box--active {
+  border: 2px solid var(--og-color-primary);
+  transform: none;
+}
+
+.og-lawful-register .og-otp-status-row { justify-content: center; }
+.og-lawful-register .og-otp-expires-text { font-size: 13px; text-align: center; }
+
+.og-lawful-register .og-google-auth-section { margin-top: 0; }
+.og-lawful-register .og-auth-divider { margin: 0 0 14px; }
+
+.og-lawful-seller-form {
+  display: grid;
+  gap: 20px;
+}
+
+.og-lawful-register[data-screen='bank'] .og-lawful-seller-form { gap: 32px; }
+
+.og-lawful-seller-form .og-form-section {
+  margin-top: 20px;
+  padding: 16px;
+  border: 1px solid var(--og-auth-border-secondary);
+  border-radius: 16px;
+}
+
+.og-lawful-seller-form .og-form-section-title {
+  font-size: 18px;
+  line-height: 28px;
+  font-weight: 600;
+}
+
+.og-lawful-seller-form .og-form-section-desc {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.og-lawful-bank-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.og-lawful-bank-heading .og-form-section-title { margin: 0; }
+.og-lawful-bank-fields {
+  display: grid;
+  gap: 20px;
+}
+
+.og-lawful-seller-form .og-step-actions { margin: 0; }
+.og-lawful-seller-form .og-step-actions > .og-button {
+  min-width: 114px;
+  min-height: 48px;
+}
+.og-lawful-seller-form .og-step-actions > .og-button[type='submit'] { min-width: 124px; }
+.og-lawful-seller-form input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--og-color-primary-fill);
+}
+
+.og-lawful-login {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  color: var(--og-color-text-secondary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.og-lawful-login button {
+  border: 0;
+  background: transparent;
+  color: var(--og-color-primary);
+  font-weight: 600;
+  padding: 0;
+}
+
+.og-lawful-login button:hover,
+.og-lawful-nav .og-lawful-brand:not(:disabled):hover {
+  text-decoration: underline;
+}
+
+[data-theme='dark'] .og-lawful-nav img { filter: invert(1); }
+
+@media (max-width: 820px) {
+  .og-lawful-register { padding: 24px 16px; }
+
+  .og-lawful-card {
+    width: min(100%, 620px);
+    grid-template-columns: 1fr;
+  }
+
+  .og-lawful-panel { padding: 20px clamp(16px, 5vw, 36px) 24px; }
+}
+
+@media (max-width: 480px) {
+  .og-lawful-card,
+  .og-lawful-register[data-screen='account'] .og-lawful-card { min-height: auto; }
+  .og-lawful-panel { gap: 24px; }
+  .og-lawful-mail img { width: min(100%, 534px); height: auto; }
+  .og-lawful-register .og-otp-boxes-row { gap: 6px; }
+  .og-lawful-register .og-otp-box { height: 48px; }
+  .og-lawful-seller-form .og-step-actions--between { flex-direction: row; }
+  .og-lawful-seller-form .og-step-actions--between > .og-button { width: auto; min-width: 0; }
+}
+
+.og-lawful-seller-form input:is([id$='-province'], [id$='-district'], [id$='-ward']) {
+  padding-inline-end: 38px;
+  background-image: url('/auth/lawful-dropdown.svg');
+  background-position: right 12px center;
+  background-repeat: no-repeat;
+}
+
+.og-lawful-seller-form .og-form-group:has(input:disabled) {
+  opacity: 0.5;
+}
+
+.og-lawful-seller-form .og-bank-combobox-group > label {
+  font-size: 14px;
+  font-weight: 600;
+}
+:root:not([data-theme='dark']) .og-lawful-register {
+  --og-auth-border-secondary: #b6c1b8;
+  --og-color-bg: #f3f5f4;
+  --og-color-bg-subtle: #f5f2ea;
+  --og-color-border: #b6c1b8;
+  --og-color-border-strong: #b6c1b8;
+  --og-color-text-primary: #101712;
+  --og-color-text-secondary: #58675f;
+  --og-color-primary: #1a4d2e;
+  --og-color-primary-fill: #1a4d2e;
+}
+
+[data-theme='dark'] .og-lawful-register {
+  --og-auth-border-secondary: var(--og-color-border-strong);
+}
+
+.og-seller-prompt-illus {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  margin: 0 auto;
+  border-radius: 12px;
+  object-fit: contain;
+}
+
+.og-auth-badge-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin: 0 auto;
+  border-radius: 16px;
+  background: #e8f4ec;
+}
+
+.og-lawful-forgot-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.og-reset-checklist {
+  display: grid;
+  gap: 10px;
+  padding: 4px;
+}
+
+.og-reset-checklist-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--og-color-text-primary);
+}
+
+.og-reset-checklist-items {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.og-reset-check-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13.5px;
+  line-height: 20px;
+  color: var(--og-color-text-secondary);
+}
+
+.og-reset-check-item.is-met {
+  color: var(--og-color-primary);
+  font-weight: 500;
+}
+
+.og-reset-check-circle {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.25px solid var(--og-auth-border-secondary);
+  background: transparent;
+  color: #fff;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.og-reset-check-item.is-met .og-reset-check-circle {
+  border-color: var(--og-color-primary);
+  background: var(--og-color-primary);
+}
+
+.og-lawful-register[data-screen='login'] .og-label span {
+  display: none;
+}
+
+.og-lawful-register[data-screen='login'] .og-register-form-stack {
+  gap: 16px;
+}
+
+.og-lawful-register[data-screen='login'] .og-button[type='submit'] {
+  min-height: 46px;
+}
+
+.og-lawful-register .og-button:not(.og-button--ghost),
+.og-lawful-nav .og-lawful-back,
+.og-lawful-nav .og-lawful-close,
+.og-lawful-register .og-google-auth-section [aria-label='Tiếp tục bằng Google'] {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.og-lawful-register .og-button--primary:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px -4px rgb(26 77 46 / 32%), 0 2px 6px rgb(26 77 46 / 16%);
+}
+
+.og-lawful-register .og-button--outline:hover:not(:disabled),
+.og-lawful-nav .og-lawful-back:hover:not(:disabled),
+.og-lawful-nav .og-lawful-close:hover:not(:disabled),
+.og-lawful-register .og-google-auth-section [aria-label='Tiếp tục bằng Google']:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px -4px rgb(15 23 41 / 14%), 0 2px 5px rgb(15 23 41 / 8%);
+}
+
+.og-lawful-register .og-button:not(.og-button--ghost):active:not(:disabled),
+.og-lawful-nav .og-lawful-back:active:not(:disabled),
+.og-lawful-nav .og-lawful-close:active:not(:disabled),
+.og-lawful-register .og-google-auth-section [aria-label='Tiếp tục bằng Google']:active {
+  transform: translateY(0);
+  box-shadow: 0 2px 6px rgb(15 23 41 / 10%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .og-lawful-register .og-button:not(.og-button--ghost),
+  .og-lawful-nav .og-lawful-back,
+  .og-lawful-nav .og-lawful-close,
+  .og-lawful-register .og-google-auth-section [aria-label='Tiếp tục bằng Google'] {
+    transition: box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+  }
+
+  .og-lawful-register .og-button:not(.og-button--ghost):hover:not(:disabled),
+  .og-lawful-nav .og-lawful-back:hover:not(:disabled),
+  .og-lawful-nav .og-lawful-close:hover:not(:disabled),
+  .og-lawful-register .og-google-auth-section [aria-label='Tiếp tục bằng Google']:hover {
+    transform: none;
+  }
+}
+
+:root:not([data-theme='dark']) .og-lawful-register[data-screen='confirm'] {
+  --og-color-bg-subtle: #fbf9f4;
+}
+
+.og-lawful-register .og-form-group { margin: 0; }
+
+.og-lawful-register .og-label {
+  display: block;
+  padding: 0;
+  line-height: 20px;
+}
+
+.og-lawful-register[data-screen='account'] .og-label { font-size: 13px; }
+.og-lawful-register[data-screen='account'] .og-lawful-heading p { font-size: 13px; }
+.og-lawful-register[data-screen='account'] .og-seller-optin-container { margin: 0; }
+.og-lawful-register[data-screen='account'] .og-seller-optin-card { padding: 6px 14px; }
+.og-lawful-register[data-screen='account'] .og-register-form-stack { row-gap: 10px; }
+.og-lawful-register[data-screen='account'] .og-lawful-fieldset { row-gap: 8px; }
+.og-lawful-register[data-screen='account'] .og-register-help-text { margin-top: 2px; }
+.og-lawful-register[data-screen='account'] .og-google-auth-section > p { margin-block: 0; }
+
+.og-lawful-register .og-otp-field { margin: 0; }
+.og-lawful-register .og-otp-status-row { margin: 0 0 8px; }
+.og-lawful-register .og-otp-expires-text strong {
+  padding: 0;
+  color: var(--og-color-text-primary);
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+}
+/* ---- Trạng thái sai thông tin theo Figma v3 (đăng nhập + đăng ký) ---- */
+.og-lawful-register:not([data-screen^='forgot']) {
+  --og-err: #b3261e;
+  --og-err-bg: #fbe6e3;
+}
+.og-lawful-register:not([data-screen^='forgot']) .og-alert--danger {
+  gap: 10px;
+  padding: 12px 14px;
+  border: 0;
+  background: var(--og-err-bg);
+  color: #14231b;
+  font-size: 14px;
+  line-height: 22px;
+}
+.og-lawful-register:not([data-screen^='forgot']) .og-alert--danger > span { display: inline-flex; padding-top: 2px; color: var(--og-err); }
+/* Viền 1px + bóng 1px = 2px, để ô không xê dịch khi báo lỗi. */
+.og-lawful-register:not([data-screen^='forgot']) .og-input[aria-invalid='true'],
+.og-lawful-register:not([data-screen^='forgot']) [data-checked] .og-input:required:enabled:placeholder-shown {
+  border: 1px solid var(--og-err);
+  box-shadow: 0 0 0 1px var(--og-err);
+  background-color: var(--og-color-surface);
+}
+.og-lawful-register:not([data-screen^='forgot']) [data-checked] .og-bank-combobox-trigger:has(input:required) {
+  border-color: var(--og-err) !important;
+  box-shadow: 0 0 0 1px var(--og-err) !important;
+}
+.og-lawful-register:not([data-screen^='forgot']) .og-otp-field--invalid .og-otp-box {
+  border: 2px solid var(--og-err);
+  color: var(--og-err);
+}
+.og-lawful-register:not([data-screen^='forgot']) .og-otp-field--invalid .og-otp-char { color: var(--og-err); }

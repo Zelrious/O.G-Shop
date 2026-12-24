@@ -10,6 +10,7 @@ interface CascadingAddressFieldsProps {
   value: RegistrationAddress;
   onChange: (value: RegistrationAddress) => void;
   disabled?: boolean;
+  requireParentAddress?: boolean;
 }
 
 // Built-in administrative data for instant offline/speedy response
@@ -101,6 +102,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
   value,
   onChange,
   disabled = false,
+  requireParentAddress = false,
 }) => {
   const [provinces, setProvinces] = useState<GhnProvince[]>(POPULAR_PROVINCES);
   const [districts, setDistricts] = useState<GhnDistrict[]>([]);
@@ -236,7 +238,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
             required
             maxLength={100}
             disabled={disabled}
-            placeholder="Chọn hoặc nhập Tỉnh / TP (VD: TP. Hồ Chí Minh)"
+            placeholder="Chọn hoặc nhập tỉnh"
             autoComplete="off"
           />
           {activeDropdown === 'province' && !disabled && filteredProvinces.length > 0 && (
@@ -298,8 +300,8 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
             onFocus={() => !disabled && setActiveDropdown('district')}
             required
             maxLength={100}
-            disabled={disabled}
-            placeholder={value.province ? 'Chọn hoặc nhập Quận / Huyện (VD: Quận 1)' : 'Vui lòng chọn Tỉnh/Thành trước'}
+            disabled={disabled || (requireParentAddress && !value.province.trim())}
+            placeholder={value.province ? 'Chọn hoặc nhập quận/huyện' : 'Chọn tỉnh/thành trước'}
             autoComplete="off"
           />
           {activeDropdown === 'district' && !disabled && districts.length > 0 && (
@@ -361,8 +363,8 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
             onFocus={() => !disabled && setActiveDropdown('ward')}
             required
             maxLength={100}
-            disabled={disabled}
-            placeholder={value.district ? 'Chọn hoặc nhập Phường / Xã (VD: Phường Bến Nghé)' : 'Vui lòng chọn Quận/Huyện trước'}
+            disabled={disabled || (requireParentAddress && !value.district.trim())}
+            placeholder={value.district ? 'Chọn hoặc nhập phường/xã' : 'Chọn quận/huyện trước'}
             autoComplete="off"
           />
           {activeDropdown === 'ward' && !disabled && wards.length > 0 && (
@@ -421,7 +423,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
             required
             maxLength={255}
             disabled={disabled}
-            placeholder="Số nhà, tên ngõ/đường, tòa nhà..."
+            placeholder="Số nhà, tên đường"
           />
         </div>
       </div>

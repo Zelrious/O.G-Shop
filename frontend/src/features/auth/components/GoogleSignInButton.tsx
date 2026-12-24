@@ -26,12 +26,14 @@ interface GoogleSignInButtonProps {
   onResult: (result: GoogleResponse) => Promise<void>;
   showDivider?: boolean;
   dividerText?: string;
+  mode?: 'signin' | 'signup';
 }
 
 export function GoogleSignInButton({
   onResult,
   showDivider = true,
   dividerText = 'Hoặc tiếp tục với Google',
+  mode = 'signin',
 }: GoogleSignInButtonProps) {
   const themeCtx = useContext(ThemeContext);
   const resolvedTheme = themeCtx?.resolvedTheme || (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light');
@@ -83,8 +85,11 @@ export function GoogleSignInButton({
       } });
       container.current.replaceChildren();
       window.google.accounts.id.renderButton(container.current, {
-        type: 'icon',
-        shape: 'circle',
+        type: 'standard',
+        shape: 'rectangular',
+        text: mode === 'signup' ? 'signup_with' : 'signin_with',
+        locale: 'vi',
+        width: Math.min(container.current.clientWidth || 400, 400),
         theme: isDark ? 'filled_black' : 'outline',
         size: 'large',
       });
@@ -98,9 +103,9 @@ export function GoogleSignInButton({
       }
     });
     return () => { active = false; };
-  }, [attempt, isDark]);
+  }, [attempt, isDark, mode]);
   return (
-    <div className="og-google-auth-section" style={{ width: '100%', marginTop: 8 }}>
+    <div className="og-google-auth-section" style={{ width: '100%' }}>
       {showDivider && configured !== false && (
         <div className="og-auth-divider">
           <span>{dividerText}</span>
@@ -111,32 +116,34 @@ export function GoogleSignInButton({
           Đăng nhập Google chưa được cấu hình.
         </p>
       )}
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          width: '100%',
-        }}
-      >
+      {configured !== false && (
         <div
-          ref={container}
-          aria-label="Tiếp tục bằng Google"
           style={{
-            display: 'inline-flex',
+            display: 'flex',
             justifyContent: 'center',
             alignItems: 'center',
-            width: '42px',
-            height: '42px',
-            borderRadius: '50%',
-            overflow: 'hidden',
-            boxShadow: isDark ? '0 0 0 1px rgba(255, 255, 255, 0.15)' : '0 1px 3px rgba(0, 0, 0, 0.12)',
-            background: isDark ? '#131314' : '#ffffff',
-            transition: 'transform 0.18s ease, box-shadow 0.18s ease',
-            ...(busy ? { pointerEvents: 'none', opacity: 0.6 } : undefined),
+            width: '100%',
           }}
-        />
-      </div>
+        >
+          <div
+            ref={container}
+            aria-label="Tiếp tục bằng Google"
+            style={{
+              display: 'inline-flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              width: '100%',
+              minHeight: '44px',
+              borderRadius: 10,
+              overflow: 'hidden',
+              boxShadow: 'none',
+              background: 'transparent',
+              transition: 'transform 0.18s ease, box-shadow 0.18s ease',
+              ...(busy ? { pointerEvents: 'none', opacity: 0.6 } : undefined),
+            }}
+          />
+        </div>
+      )}
       {busy && <p role="status" style={{ textAlign: 'center', fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', marginTop: 8 }}>Đang xác minh Google…</p>}
       {error && (
         <div style={{ marginTop: 12 }}>
