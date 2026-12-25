@@ -1,5 +1,10 @@
 # Project Status
 
+## Làm lại giao diện khách, người mua, tài khoản, người bán (v3) — TASK-0160 / 2026-12-25
+
+- Toàn bộ màn hình phía người dùng theo Figma trang 04–08, sáng/tối và điện thoại; khu KTV/Admin giữ nguyên. Sửa kèm nút hoàn tất đơn có quyền trả hàng, tìm kiếm trên đầu trang, quay lại sau đăng nhập, lối xác minh của người bán chưa có eKYC.
+- Kiểm chứng: tsc, eslint 0 lỗi, vitest 546 đạt, build đạt; đã chạy luồng mua với backend thật trên bản sao DB cục bộ. Chưa thử camera, OTP, Google, VNPay thật, tải ảnh. [Task](active/TASK-0160-user-redesign-v3.md)
+
 ## Làm lại giao diện KTV và Admin (đợt 5/6) — TASK-0159 / 2026-12-23
 
 - Khung mới cho không gian KTV và Admin: menu chia nhóm, thanh trên hiện vị trí trang, menu mở đè trên màn hẹp; Admin có lại mục "Sự cố vận đơn GHN". Thêm bộ component console dùng chung. Đã làm lại Kiểm duyệt tin, Duyệt eKYC, Khiếu nại, Escrow, Người dùng, Voucher KTV, Thưởng KPI, Cảnh báo khẩn, Leo thang SLA, Sự cố GHN, Thông báo diện rộng, Tổng quan, Phí hệ thống, Voucher Admin, Tài khoản KTV, Nhật ký và thêm trang Việc cần làm tại `/ktv`; Kiểm duyệt tin nhắn và Tranh chấp chưa đổi. Đã chạy với backend thật: Việc cần làm, duyệt eKYC, tiếp nhận khiếu nại, Phí hệ thống, Voucher Admin; các trang còn lại mới xem với dữ liệu giả. [Task](active/TASK-0159-console-redesign-v2.md)
