@@ -19,13 +19,34 @@ public class ChatRepository {
     public Optional<Thread> byProduct(long buyer,long seller,long product){return jdbc.query("SELECT * FROM public.conversations WHERE record_type='conversations' AND buyer_id=? AND seller_id=? AND product_id=?",this::mapThread,buyer,seller,product).stream().findFirst();}
     public Optional<Thread> findBuyerProductConversation(long buyer,long product){return jdbc.query("SELECT * FROM public.conversations WHERE record_type='conversations' AND buyer_id=? AND product_id=? ORDER BY conversation_id DESC LIMIT 1",this::mapThread,buyer,product).stream().findFirst();}
     public Optional<Thread> thread(long id){return jdbc.query("SELECT * FROM public.conversations WHERE record_type='conversations' AND conversation_id=?",this::mapThread,id).stream().findFirst();}
+    /** Tùy chọn riêng của người xem (V79); tham số: actor. */
+    private static final String PREFERENCE=" LEFT JOIN public.conversation_user_preferences p ON p.conversation_id=c.conversation_id AND p.user_id=? ";
+    /** Hội thoại đã xóa chỉ hiện lại khi có tin mới mà người xem được thấy; tham số: actor. */
+    private static final String LISTED="(p.cleared_through_message_id IS NULL OR EXISTS(SELECT 1 FROM og_compat.messages x WHERE x.conversation_id=c.conversation_id AND x.deleted_at IS NULL"
+        +" AND x.message_id>p.cleared_through_message_id AND NOT (x.sender_id<>? AND "+hiddenFromRecipient("x")+"))) ";
+    /** Điều kiện tin nằm sau mốc đã xóa của người xem; tham số: conversation, actor. */
+    private static final String AFTER_CLEARED=" AND message_id>COALESCE((SELECT p.cleared_through_message_id FROM public.conversation_user_preferences p WHERE p.conversation_id=? AND p.user_id=?),0)";
+    public boolean pinned(long actor,long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM public.conversation_user_preferences WHERE user_id=? AND conversation_id=? AND pinned_at IS NOT NULL)",Boolean.class,actor,id));}
+    public long pinnedCount(long actor){return jdbc.queryForObject("SELECT count(*) FROM public.conversation_user_preferences WHERE user_id=? AND pinned_at IS NOT NULL",Long.class,actor);}
+    /** Tuần tự hóa các lệnh ghim của một người để không vượt giới hạn khi gửi đồng thời. */
+    public void lockPins(long actor){jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended('chat-pin:'||?,0))",rs->{},String.valueOf(actor));}
+    public void pin(long actor,long id){jdbc.update("""
+        INSERT INTO public.conversation_user_preferences(user_id,conversation_id,pinned_at) VALUES(?,?,clock_timestamp())
+        ON CONFLICT(user_id,conversation_id) DO UPDATE SET pinned_at=excluded.pinned_at,updated_at=now()""",actor,id);}
+    public void unpin(long actor,long id){jdbc.update("UPDATE public.conversation_user_preferences SET pinned_at=NULL,updated_at=now() WHERE user_id=? AND conversation_id=? AND pinned_at IS NOT NULL",actor,id);}
+    /** Gọi khi đang giữ khóa hội thoại nên không tin nào chen vào giữa lúc lấy mốc. */
+    public void clear(long actor,long id){jdbc.update("""
+        INSERT INTO public.conversation_user_preferences(user_id,conversation_id,cleared_through_message_id)
+        VALUES(?,?,(SELECT COALESCE(max(message_id),0) FROM og_compat.messages WHERE conversation_id=?))
+        ON CONFLICT(user_id,conversation_id) DO UPDATE SET pinned_at=NULL,cleared_through_message_id=excluded.cleared_through_message_id,updated_at=now()""",actor,id,id);}
     public List<Thread> list(long actor,String query,int page,int size){
         return jdbc.query("""
-            SELECT c.* FROM public.conversations c WHERE c.record_type='conversations' AND ? IN(c.buyer_id,c.seller_id)
-            AND c.product_title_snapshot ILIKE '%'||?||'%' ORDER BY c.last_activity_at DESC,c.conversation_id DESC LIMIT ? OFFSET ?
-            """,this::mapThread,actor,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query),size,(long)page*size);
+            SELECT c.* FROM public.conversations c"""+PREFERENCE+"""
+             WHERE c.record_type='conversations' AND ? IN(c.buyer_id,c.seller_id) AND """+LISTED+"""
+             AND c.product_title_snapshot ILIKE '%'||?||'%' ORDER BY p.pinned_at DESC NULLS LAST,c.last_activity_at DESC,c.conversation_id DESC LIMIT ? OFFSET ?
+            """,this::mapThread,actor,actor,actor,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query),size,(long)page*size);
     }
-    public long count(long actor,String query){return jdbc.queryForObject("SELECT count(*) FROM public.conversations WHERE record_type='conversations' AND ? IN(buyer_id,seller_id) AND product_title_snapshot ILIKE '%'||?||'%'",Long.class,actor,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query));}
+    public long count(long actor,String query){return jdbc.queryForObject("SELECT count(*) FROM public.conversations c"+PREFERENCE+" WHERE c.record_type='conversations' AND ? IN(c.buyer_id,c.seller_id) AND "+LISTED+" AND c.product_title_snapshot ILIKE '%'||?||'%'",Long.class,actor,actor,actor,com.oldbutgold.shop.shared.persistence.SqlLikePatterns.escape(query));}
     /** TASK-0150: ảnh đang chờ agent quét chỉ ẩn với người nhận trong khoảng này, sau đó vẫn giao (an toàn khi worker dừng). */
     public static final int SCAN_PENDING_GRACE_SECONDS=120;
     /** Ảnh người nhận chưa được thấy: bị chặn, hoặc đang chờ quét trong {@link #SCAN_PENDING_GRACE_SECONDS}. Khớp {@code ChatMediaScan.hiddenFromRecipient}. */
@@ -71,12 +92,13 @@ public class ChatRepository {
         if(conversation>0)args.add(conversation);
         return jdbc.queryForObject("""
         SELECT count(*) FROM og_compat.messages m JOIN og_compat.conversation_user_state s USING(conversation_id)
-        WHERE s.user_id=? AND m.sender_id<>? AND m.deleted_at IS NULL
+        LEFT JOIN public.conversation_user_preferences p ON p.conversation_id=s.conversation_id AND p.user_id=s.user_id
+        WHERE s.user_id=? AND m.sender_id<>? AND m.deleted_at IS NULL AND m.message_id>COALESCE(p.cleared_through_message_id,0)
         AND (m.message_id>COALESCE(s.last_read_message_id,0) OR
         ("""+visibleSince("m")+">COALESCE(s.last_read_at,'-infinity'::timestamptz) AND NOT "+seenByRecipient("m")+"))"+"""
         AND NOT """+hiddenFromRecipient("m",now)+(conversation>0?" AND m.conversation_id=?":""),Long.class,args.toArray());}
     /** Xem trước tin mới nhất mà {@code actor} được thấy. */
-    public String preview(long id,long actor){return jdbc.query("SELECT CASE WHEN message_type='TEXT' THEN left(content,90) WHEN message_type='OFFER' THEN 'Đề nghị trả giá' WHEN message_type='IMAGE' THEN 'Hình ảnh' WHEN message_type='VIDEO' THEN 'Video' ELSE 'Cập nhật hội thoại' END FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("")+") ORDER BY message_id DESC LIMIT 1",(r,n)->r.getString(1),id,actor).stream().findFirst().orElse("");}
+    public String preview(long id,long actor){return jdbc.query("SELECT CASE WHEN message_type='TEXT' THEN left(content,90) WHEN message_type='OFFER' THEN 'Đề nghị trả giá' WHEN message_type='IMAGE' THEN 'Hình ảnh' WHEN message_type='VIDEO' THEN 'Video' ELSE 'Cập nhật hội thoại' END FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("")+")"+AFTER_CLEARED+" ORDER BY message_id DESC LIMIT 1",(r,n)->r.getString(1),id,actor,id,actor).stream().findFirst().orElse("");}
     public long create(long buyer,long seller,long product,String title,BigDecimal price,String thumbnail,Instant now){
         long id=jdbc.queryForObject("""
             INSERT INTO og_compat.conversations(buyer_id,seller_id,product_id,product_title_snapshot,product_price_at_start,product_thumbnail_snapshot,currency,last_activity_at)
@@ -200,8 +222,8 @@ public class ChatRepository {
     public List<StoredMessage> visibleMessages(long id,long actor,Long before,int size,Instant at){
         List<Object> args=new ArrayList<>(List.of(id,actor));String now="CURRENT_TIMESTAMP";
         if(at!=null){now="?::timestamptz";args.add(Timestamp.from(at));}
-        if(before!=null)args.add(before);args.add(size);
-        return jdbc.query("SELECT * FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("",now)+")"+(before==null?"":" AND message_id<?")+" ORDER BY message_id DESC LIMIT ?",this::stored,args.toArray());
+        args.add(id);args.add(actor);if(before!=null)args.add(before);args.add(size);
+        return jdbc.query("SELECT * FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL AND NOT (sender_id<>? AND "+hiddenFromRecipient("",now)+")"+AFTER_CLEARED+(before==null?"":" AND message_id<?")+" ORDER BY message_id DESC LIMIT ?",this::stored,args.toArray());
     }
     /** Ảnh chờ agent quét, chưa có worker nhận hoặc lần nhận đã quá {@code claimedBeforeMs}. */
     public List<Long> pendingScans(long claimedBeforeMs,int limit){return jdbc.query("""

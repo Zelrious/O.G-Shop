@@ -1,5 +1,11 @@
 # Communication Module
 
+## Ghim và xóa hội thoại ở phía một người — TASK-0160 / V79 / 2026-12-25
+
+- Bảng `public.conversation_user_preferences` (`user_id`, `conversation_id`, `pinned_at`, `cleared_through_message_id`). Không dùng `participant_state` vì `og70_write_view` ghi lại phần tử theo danh sách cột cố định, khóa mới sẽ mất.
+- Xóa chỉ đặt mốc `cleared_through_message_id` (đang giữ khóa hội thoại) và bỏ ghim. Danh sách, tổng, số chưa đọc, xem trước và lịch sử của người đó chỉ tính tin sau mốc; đối tác và KTV không bị ảnh hưởng.
+- Ghim tối đa 5, tuần tự hóa bằng advisory lock theo người dùng. [API](../api/CHAT_OFFER_API.md)
+
 ## Trần giá đề nghị bằng giá niêm yết — TASK-0155 / 2026-12-15
 
 - `OfferService.requireWithinListedPrice`: đề nghị đầu tiên và trả giá khác (COUNTER) cao hơn `listed_price` hiện tại → 400 `OFFER_PRICE_ABOVE_LISTED`; bằng giá niêm yết vẫn nhận. Đề nghị đã gửi trước thay đổi không bị đóng (BR-UC19-08/09).
