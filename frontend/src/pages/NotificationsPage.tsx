@@ -281,22 +281,18 @@ export function NotificationsPage() {
     <section className="og-notifications-page">
       <header className="og-notifications-header">
         <div>
-          <span className="og-eyebrow">HOẠT ĐỘNG CỦA BẠN</span>
           <h1>Thông báo</h1>
-          <p>
-            {data?.unreadCount ?? 0} thông báo chưa đọc
-            {data && ` • Tổng số ${data.totalElements} thông báo`}
-          </p>
+          <p>{data?.unreadCount ?? 0} thông báo chưa đọc</p>
         </div>
         <div className="og-notifications-actions">
           {(data?.unreadCount ?? 0) > 0 && (
             <button
               type="button"
-              className="og-button og-button--primary og-button--sm"
+              className="og-button og-button--ghost og-button--sm"
               disabled={markingAll || loading}
               onClick={() => void markAllAsRead()}
             >
-              {markingAll ? 'Đang xử lý...' : 'Đánh dấu đã đọc hết'}
+              {markingAll ? 'Đang xử lý…' : 'Đánh dấu đã đọc hết'}
             </button>
           )}
           <button
@@ -326,7 +322,7 @@ export function NotificationsPage() {
                   <Link to={routeFeedback.nextStepPath} className="og-button og-button--primary og-button--sm">
                     {routeFeedback.nextStepPath.startsWith('/cart')
                       ? 'Quay lại giỏ hàng'
-                      : routeFeedback.nextStepPath.startsWith('/marketplace') ? 'Tìm mặt hàng khác' : 'Hoàn tất xác minh eKYC'}
+                      : routeFeedback.nextStepPath.startsWith('/marketplace') ? 'Tìm mặt hàng khác' : 'Xác minh danh tính'}
                   </Link>
                 )}
                 {routeFeedback.fallbackPath !== routeFeedback.nextStepPath && (
@@ -380,19 +376,12 @@ export function NotificationsPage() {
       {selectedBroadcast && (
         <aside
           aria-label="Chi tiết thông báo"
-          style={{
-            marginBottom: 20,
-            padding: 20,
-            borderRadius: 12,
-            border: '1px solid var(--og-color-primary, #166534)',
-            background: '#f0fdf4',
-          }}
+          className="og-notification-detail"
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+          <div className="og-notification-detail__head">
             <div>
-              <span className="og-eyebrow">CHI TIẾT THÔNG BÁO</span>
-              <h2 style={{ margin: '4px 0 6px' }}>{selectedBroadcast.title}</h2>
-              <time dateTime={selectedBroadcast.createdAt} style={{ fontSize: '0.85rem', color: '#4b5563' }}>
+              <h2 className="og-title-s">{selectedBroadcast.title}</h2>
+              <time dateTime={selectedBroadcast.createdAt}>
                 {new Date(selectedBroadcast.createdAt).toLocaleString('vi-VN')}
               </time>
             </div>
@@ -401,10 +390,10 @@ export function NotificationsPage() {
               className="og-button og-button--outline og-button--sm"
               onClick={closeSelectedBroadcast}
             >
-              Đóng chi tiết
+              Đóng
             </button>
           </div>
-          <p style={{ marginTop: 12, whiteSpace: 'pre-wrap', lineHeight: 1.6 }}>
+          <p>
             {selectedBroadcast.content}
           </p>
         </aside>
@@ -420,7 +409,7 @@ export function NotificationsPage() {
             <Icon name="bell" size={40} />
           </div>
           <h2>Chưa có thông báo</h2>
-          <p>Cập nhật giao dịch, đơn hàng, trao đổi và kiểm duyệt sẽ xuất hiện tại đây.</p>
+          <p>Tin về đơn hàng, tin nhắn và tin đăng sẽ nằm ở đây.</p>
         </div>
       ) : (
         <ul className="og-notification-list">

@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { CartProvider } from '../../../shared/context';
 import { AuthContext } from '../../auth/context';
 import { AuthContextType } from '../../auth/types';
-import { GroupCheckoutView } from './GroupCheckoutView';
+import { GroupCheckoutView, type CartSelectionItem } from './GroupCheckoutView';
 import { checkoutApi, CheckoutApiError, GroupCheckoutPreviewResponse, GroupCheckoutResponse } from '../checkoutApi';
 import { cartApi, type ServerCartItem, type ServerCartResponse } from '../../cart/cartApi';
 
@@ -143,6 +143,11 @@ vi.mock('../checkoutApi', async (importOriginal) => {
     },
   };
 });
+
+const choosePayment = (label: string) => {
+  fireEvent.click(screen.getByRole('combobox', { name: /Phương thức thanh toán/ }));
+  fireEvent.click(screen.getByRole('option', { name: label }));
+};
 
 describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
   beforeEach(() => {
@@ -355,7 +360,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     }],
   };
 
-  const renderView = (cartSelection?: Array<{ productId: number; quantity: number }>) =>
+  const renderView = (cartSelection?: CartSelectionItem[]) =>
     render(
       <MemoryRouter initialEntries={[{ pathname: '/checkout', search: '?mode=cart', state: cartSelection ? { cartSelection } : null }]}>
         <CartProvider>
@@ -374,7 +379,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     renderView([{ productId: 101, quantity: 1 }]);
 
-    expect(await screen.findByText('Chưa có sản phẩm nào được chọn từ giỏ hàng')).toBeInTheDocument();
+    expect(await screen.findByText('Chưa chọn món nào')).toBeInTheDocument();
     expect(checkoutApi.previewGroupCheckout).not.toHaveBeenCalled();
   });
 
@@ -415,6 +420,34 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     const c = vi.mocked(checkoutApi.groupCheckout).mock.calls[2][0];
     expect(c.expectedTotal).toBe(140000);
     expect(c.commandKey).not.toBe(a.commandKey);
+  });
+
+  it('orders with the agreed price and lets the Buyer fall back to the listed price when the offer expired', async () => {
+    localStorage.setItem('og_cart_items:guest', JSON.stringify([cartItem(101)]));
+    const expired = structuredClone(singleItemPreview);
+    expired.canCheckout = false;
+    expired.issues = [{ productId: 101, productTitle: 'Món 101', code: 'OFFER_NO_LONGER_VALID', severity: 'BLOCKING', message: 'Giá thương lượng đã hết hiệu lực.', previousUnitPrice: 80000, currentUnitPrice: 100000 }];
+    const agreed = structuredClone(singleItemPreview);
+    Object.assign(agreed.paymentGroups[0].orders[0].items[0], { agreedPrice: 80000, priceSource: 'OFFER' });
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(agreed);
+    vi.mocked(checkoutApi.groupCheckout).mockRejectedValue(new Error('Giá đã hết hiệu lực'));
+
+    renderView([{ productId: 101, quantity: 1, expectedUnitPrice: 80000, acceptedOfferId: 77 }]);
+    await screen.findByDisplayValue('Người Nhận');
+    expect(await screen.findByText(/giá đã chốt/)).toBeInTheDocument();
+    vi.mocked(checkoutApi.previewGroupCheckout).mockResolvedValue(expired);
+    fireEvent.click(screen.getByTestId('submit-group-1'));
+    await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalled());
+    expect(vi.mocked(checkoutApi.groupCheckout).mock.calls[0][0].items).toEqual([
+      { productId: 101, quantity: 1, expectedReturnAllowed: true, expectedUnitPrice: 80000, acceptedOfferId: 77 },
+    ]);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Mua theo giá niêm yết' }));
+    await waitFor(() => {
+      const sent = vi.mocked(checkoutApi.previewGroupCheckout).mock.lastCall?.[0].items[0];
+      expect(sent).toMatchObject({ productId: 101, expectedUnitPrice: 100000 });
+      expect(sent).not.toHaveProperty('acceptedOfferId');
+    });
   });
 
   it('opens the existing payment route for a group that still has money to pay', async () => {
@@ -468,7 +501,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
     await screen.findByDisplayValue('Người Nhận');
     // Choose E_WALLET_MOCK before submitting
-    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    choosePayment('Ví điện tử (thử nghiệm)');
     fireEvent.click(await screen.findByTestId('submit-group-1'));
 
     expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
@@ -584,7 +617,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
     await screen.findByDisplayValue('Người Nhận');
-    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    choosePayment('Ví điện tử (thử nghiệm)');
     fireEvent.click(await screen.findByTestId('submit-group-1'));
 
     await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1));
@@ -670,7 +703,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     const first = renderWithAuth(42, [{ productId: 101, quantity: 1 }]);
     await screen.findByDisplayValue('Người Nhận');
-    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    choosePayment('Ví điện tử (thử nghiệm)');
     fireEvent.click(await screen.findByTestId('submit-group-1'));
     expect(await screen.findByTestId('checkout-recovery-unconfirmed')).toBeInTheDocument();
 
@@ -704,7 +737,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     // After definitive 409 outcome, UI clearly displays previous outcome and unlocks new checkout
     expect(await screen.findByTestId('checkout-recovery-notice')).toHaveTextContent('Giá sản phẩm đã thay đổi');
-    expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('E_WALLET_MOCK');
+    expect(screen.getByRole('combobox', { name: /Phương thức thanh toán/ })).toHaveTextContent('Ví điện tử (thử nghiệm)');
 
     // Now Buyer edits payment method to BANK_TRANSFER_MOCK -> NEW commandKey!
     vi.mocked(checkoutApi.groupCheckout).mockResolvedValueOnce({
@@ -720,7 +753,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
       coinsUsed: 10000,
       orders: [{ orderId: 99, sellerId: 10, totalAmount: 100000, status: 'PAYMENT_PENDING', items: [] }],
     });
-    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'BANK_TRANSFER_MOCK' } });
+    choosePayment('Chuyển khoản (thử nghiệm)');
     fireEvent.click(await screen.findByTestId('submit-group-1'));
     await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(3));
     const editedCall = vi.mocked(checkoutApi.groupCheckout).mock.calls[2][0];
@@ -796,7 +829,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
 
     expect(checkoutApi.getCheckoutGroupByCommandKey).not.toHaveBeenCalled();
     expect(screen.queryByTestId('checkout-recovery-unconfirmed')).not.toBeInTheDocument();
-    expect((screen.getByLabelText('Phương thức thanh toán') as HTMLSelectElement).value).toBe('VNPAY');
+    expect(screen.getByRole('combobox', { name: /Phương thức thanh toán/ })).toHaveTextContent('VNPay');
   });
 
   it('404 -> 409 COMMAND_KEY_CONFLICT (manual address vs default address): keeps old key locked, survives temporary lookup error, and recovers original group without issuing a new key', async () => {
@@ -817,7 +850,7 @@ describe('GroupCheckoutView (PR1 Multi-Item Cart Checkout)', () => {
     fireEvent.change(screen.getByPlaceholderText('Tên người nhận'), { target: { value: 'Người Nhập Tay' } });
     fireEvent.change(screen.getByPlaceholderText('Số điện thoại'), { target: { value: '0988777666' } });
     fireEvent.change(screen.getByPlaceholderText('Địa chỉ chi tiết'), { target: { value: '999 Đường Nhập Tay' } });
-    fireEvent.change(screen.getByLabelText('Phương thức thanh toán'), { target: { value: 'E_WALLET_MOCK' } });
+    choosePayment('Ví điện tử (thử nghiệm)');
 
     fireEvent.click(await screen.findByTestId('submit-group-1'));
     await waitFor(() => expect(checkoutApi.groupCheckout).toHaveBeenCalledTimes(1));

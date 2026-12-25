@@ -12,7 +12,10 @@ import { marketplaceApi } from '../../features/marketplace/marketplaceApi';
 export interface CartItem {
   productId: number;
   title: string;
+  /** Giá niêm yết Người mua đã thấy; giá đã chốt nằm riêng ở agreedPrice. */
   price: number;
+  agreedPrice?: number | null;
+  acceptedOfferId?: number | null;
   quantity?: number;
   maxQuantity?: number;
   returnAllowed?: boolean;
@@ -23,6 +26,13 @@ export interface CartItem {
   location?: string | null;
   addedAt: string;
   itemVersion?: number;
+}
+
+/** Giá đã chốt đang áp cho dòng này; chỉ áp khi mua đúng 1 món. */
+export function appliedOffer(item: CartItem): { price: number; offerId: number } | null {
+  return item.agreedPrice != null && item.acceptedOfferId != null && Math.max(1, item.quantity ?? 1) === 1
+    ? { price: item.agreedPrice, offerId: item.acceptedOfferId }
+    : null;
 }
 
 export type CartItemLiveStatus =
@@ -366,6 +376,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
           productId: sItem.productId,
           title: sItem.title,
           price: basePrice,
+          agreedPrice: sItem.agreedPrice != null ? Number(sItem.agreedPrice) : null,
+          acceptedOfferId: sItem.acceptedOfferId ?? null,
           quantity: sItem.quantity,
           maxQuantity: sItem.quantityAvailable > 0 ? sItem.quantityAvailable : undefined,
           returnAllowed: sItem.returnAllowed ?? undefined,
@@ -1070,8 +1082,8 @@ export const CartProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (snap && (snap.status === 'UNAVAILABLE' || snap.status === 'OUT_OF_STOCK' || snap.status === 'BLOCKED')) {
       return sum;
     }
-    const effectivePrice =
-      snap?.livePrice !== null && snap?.livePrice !== undefined ? snap.livePrice : item.price || 0;
+    const effectivePrice = appliedOffer(item)?.price ??
+      (snap?.livePrice !== null && snap?.livePrice !== undefined ? snap.livePrice : item.price || 0);
     return sum + effectivePrice * Math.max(1, item.quantity ?? 1);
   }, 0);
 

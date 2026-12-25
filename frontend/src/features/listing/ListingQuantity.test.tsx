@@ -21,8 +21,8 @@ describe('Số lượng khi đăng tin', () => {
     const submit = vi.fn().mockResolvedValue(undefined);
     render(<ListingForm categories={categories} onSubmit={submit} isSubmitting={false} />);
     const quantity = screen.getByLabelText(/Số lượng/);
-    expect(quantity).toHaveValue(1);
-    fireEvent.change(screen.getByLabelText(/Giá niêm yết/), { target: { value: '80000' } });
+    expect(quantity).toHaveValue('1');
+    fireEvent.change(screen.getByLabelText(/Giá mỗi món/), { target: { value: '80000' } });
     fireEvent.change(quantity, { target: { value: '3' } });
     expect(screen.getByText(/Phí đăng tin tính trên tổng giá trị 240,000 VNĐ/)).toBeInTheDocument();
     const form = quantity.closest('form')!;
@@ -38,7 +38,7 @@ describe('Số lượng khi đăng tin', () => {
     render(<ListingForm categories={categories} onSubmit={submit} isSubmitting={false}
       initialData={{ ...base, multiQuantity: true, quantityTotal: 5, quantitySold: 2, quantityAvailable: 2 }} />);
     const quantity = screen.getByLabelText(/Số lượng/);
-    expect(quantity).toHaveValue(5);
+    expect(quantity).toHaveValue('5');
     fireEvent.change(quantity, { target: { value: '2' } });
     fireEvent.click(screen.getByRole('button', { name: /Lưu tin đăng/ }));
     expect(screen.getByText('Đã bán hoặc đang giữ 3 món, không thể giảm xuống dưới số này.')).toBeInTheDocument();

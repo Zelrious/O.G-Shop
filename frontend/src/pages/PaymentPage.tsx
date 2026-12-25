@@ -14,15 +14,11 @@ export const PaymentPage: React.FC = () => {
 
   if (!orderId) {
     return (
-      <div style={{ maxWidth: 600, margin: '60px auto', padding: '0 16px', textAlign: 'center' }}>
-        <h2 style={{ color: '#991b1b', marginBottom: 12 }}>Thiếu thông tin đơn hàng</h2>
-        <p style={{ color: 'var(--og-color-text-secondary)', marginBottom: 20 }}>
-          Không tìm thấy mã đơn hàng để tiến hành thanh toán.
-        </p>
-        <Link to="/orders" className="og-button og-button--primary">
-          Về danh sách Đơn mua
-        </Link>
-      </div>
+      <section className="og-store og-store--center">
+        <h1 className="og-title-l">Không tìm thấy đơn cần trả</h1>
+        <p>Mở lại đơn trong Đơn mua để thanh toán.</p>
+        <div className="og-store__actions"><Link className="og-button og-button--primary" to="/orders">Về đơn mua</Link></div>
+      </section>
     );
   }
 

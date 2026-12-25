@@ -1,0 +1,4 @@
+.og-brand-logo { display: inline-flex; align-items: center; height: 34px; font-family: var(--og-font-display); font-weight: 700; color: var(--og-text-on-fill); }
+.og-brand-logo svg { width: 17px; height: 34px; margin-right: -0.5px; fill: var(--og-tag-fill); }
+.og-brand-logo b { display: flex; align-items: center; height: 34px; padding: 0 9px 0 3px; border-radius: 0 4px 4px 0; background: var(--og-tag-fill); color: var(--og-tag-on); font-size: 22px; font-weight: 700; }
+.og-brand-logo > span { margin-left: 9px; font-size: 24px; }

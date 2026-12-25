@@ -149,11 +149,7 @@ export const DriftWall: React.FC<DriftWallProps> = ({
           return (
             <div
               key={`col-${colIndex}`}
-              className={`og-drift-col ${animationClass}`}
-              style={{
-                animationDuration: `${colSpeed}s`,
-                animationDelay: `${(colIndex * -4) % 15}s`,
-              }}
+              className={`og-drift-col ${animationClass}`} style={{ animationDuration: `${colSpeed}s`, animationDelay: `${(colIndex * -4) % 15}s` }}
             >
               {colItems.map((item, itemIdx) => (
                 <div key={`${item.id}-${colIndex}-${itemIdx}`} className="og-drift-tile">

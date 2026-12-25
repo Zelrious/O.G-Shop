@@ -94,7 +94,7 @@ describe('Avatar and order regressions', () => {
     actionResolved = true;
     await act(async () => { action.resolve({ orderId: 71, status: 'SELLER_CONFIRMED', message: 'Confirmed fixture' }); });
     await waitFor(() => expect(ordersApi.getSellerOrders).toHaveBeenLastCalledWith('ALL', 0, 10));
-    expect(screen.getByRole('button', { name: 'Tất cả' })).toHaveStyle({ fontWeight: '700' });
+    expect(screen.getByRole('button', { name: 'Tất cả' })).toHaveAttribute('aria-pressed', 'true');
     expect(ordersApi.getSellerOrders).toHaveBeenLastCalledWith('ALL', 0, 10);
     expect(screen.getByText('LATEST_ALL_RESULTS')).toBeInTheDocument();
   });

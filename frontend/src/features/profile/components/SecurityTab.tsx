@@ -2,9 +2,10 @@ import React, { useCallback, useContext, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { profileApi } from '../index';
 import type { TwoFactorOtpResponse, TwoFactorStatusResponse } from '../types';
-import { Alert, Button, Input } from '../../../shared/components';
+import { Alert, Badge, Button } from '../../../shared/components';
 import { acceptsNewPassword, NEW_PASSWORD_HINT } from '../../auth/passwordPolicy';
 import { authApi, SESSION_EXPIRED_EVENT } from '../../auth/authApi';
+import { Icon } from '../../../shared/components/Icon/Icon';
 import { AuthContext } from '../../auth/context';
 import { QuickFaceAuthModal } from '../../verification/components/QuickFaceAuthModal';
 
@@ -95,7 +96,7 @@ export const SecurityTab: React.FC = () => {
     setTwoFaSuccess(null);
 
     if (!twoFaStatus.hasValidEkyc) {
-      setTwoFaError('Tài khoản chưa có hồ sơ eKYC hợp lệ. Vui lòng hoàn tất xác minh danh tính (UC06) trước khi đổi thiết lập 2FA.');
+      setTwoFaError('Tài khoản chưa có hồ sơ eKYC hợp lệ. Vui lòng hoàn tất xác minh danh tính trước khi đổi thiết lập 2FA.');
       return;
     }
 
@@ -215,85 +216,35 @@ export const SecurityTab: React.FC = () => {
   };
 
   return (
-    <div className="og-profile-tab">
-      <section
-        data-testid="email-2fa-section"
-        style={{
-          marginBottom: '28px',
-          padding: '20px',
-          borderRadius: '12px',
-          border: '1px solid var(--og-color-border)',
-          background: 'var(--og-color-surface-subtle)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexWrap: 'wrap', marginBottom: '10px' }}>
-          <div>
-            <h3 style={{ margin: '0 0 4px', fontSize: '1.15rem', color: 'var(--og-color-text-primary)' }}>
-              Xác thực hai lớp qua Email (2FA)
-            </h3>
-            <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--og-color-text-secondary)' }}>
-              Khi bật, mọi lần đăng nhập bằng mật khẩu hoặc Google sẽ yêu cầu nhập mã OTP gửi tới email đang dùng.
-            </p>
-          </div>
+    <>
+      <section className="og-panel og-return" data-testid="email-2fa-section">
+        <div className="og-panel__head">
+          <h2 className="og-title-s">Xác thực hai lớp</h2>
           {isCustomer && twoFaStatus && (
-            <span
-              data-testid="twofa-status-badge"
-              style={{
-                padding: '4px 12px',
-                borderRadius: '999px',
-                fontSize: '0.82rem',
-                fontWeight: 700,
-                background: twoFaStatus.enabled ? '#def7ec' : 'var(--og-color-border)',
-                color: twoFaStatus.enabled ? '#03543f' : 'var(--og-color-text-secondary)',
-              }}
-            >
-              {twoFaStatus.enabled ? 'Đang bật' : 'Đang tắt'}
-            </span>
+            <span data-testid="twofa-status-badge"><Badge variant={twoFaStatus.enabled ? 'success' : 'neutral'}>{twoFaStatus.enabled ? 'Đang bật' : 'Đang tắt'}</Badge></span>
           )}
         </div>
 
         {!isCustomer ? (
-          <Alert type="info">
-            Thiết lập xác thực hai lớp qua email chỉ áp dụng cho tài khoản Người mua và Người bán (UC09).
-          </Alert>
+          <Alert type="info">Xác thực hai lớp chỉ áp dụng cho tài khoản Người mua và Người bán.</Alert>
         ) : twoFaLoading && !twoFaStatus ? (
-          <p style={{ margin: '8px 0', color: 'var(--og-color-text-secondary)' }}>Đang tải trạng thái bảo mật...</p>
+          <p className="og-muted" role="status">Đang tải trạng thái bảo mật…</p>
         ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginTop: '12px' }}>
+          <>
             {twoFaSuccess && <Alert type="success">{twoFaSuccess}</Alert>}
             {twoFaError && <Alert type="danger">{twoFaError}</Alert>}
-
-            {twoFaStatus && (
-              <div style={{ fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                <div>
-                  Email nhận mã OTP: <strong style={{ color: 'var(--og-color-text-primary)' }}>{twoFaStatus.maskedEmail}</strong>
-                </div>
-                <div>
-                  Xác thực khuôn mặt (UC08):{' '}
-                  <strong style={{ color: twoFaStatus.hasValidFaceAuth ? '#15803d' : 'var(--og-color-text-primary)' }}>
-                    {!twoFaStatus.hasValidEkyc
-                      ? 'Chưa có hồ sơ eKYC hợp lệ'
-                      : twoFaStatus.hasValidFaceAuth
-                        ? 'Đã xác thực và còn hiệu lực'
-                        : 'Cần quét khuôn mặt khi thay đổi'}
-                  </strong>
-                </div>
-              </div>
-            )}
+            {twoFaStatus && <p className="og-muted">Khi bật, mỗi lần đăng nhập cần mã gửi tới <strong>{twoFaStatus.maskedEmail}</strong>.{twoFaStatus.hasValidEkyc && !twoFaStatus.hasValidFaceAuth && ' Bạn sẽ quét khuôn mặt trước khi đổi.'}</p>}
 
             {twoFaStatus && !twoFaStatus.hasValidEkyc && (
-              <div data-testid="twofa-ekyc-guide" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                <span style={{ fontSize: '0.86rem', color: '#92400e' }}>
-                  Bạn cần hoàn tất xác minh danh tính eKYC (UC06) trước khi bật hoặc tắt 2FA.
-                </span>
-                <Link to="/verification/ekyc" className="og-button og-button--outline og-button--sm">
-                  Đi tới xác minh eKYC
-                </Link>
+              <div data-testid="twofa-ekyc-guide" className="og-notice og-notice--warning">
+                <Icon name="shield" size={18} />
+                <p>Xác minh danh tính trước khi bật hoặc tắt.</p>
+                <Link to="/ekyc/verification" className="og-button og-button--outline og-button--sm">Xác minh</Link>
               </div>
             )}
 
             {!otpChallenge ? (
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <div className="og-flow__actions">
                 {twoFaStatus && (
                   <Button
                     type="button"
@@ -302,136 +253,54 @@ export const SecurityTab: React.FC = () => {
                     disabled={otpBusy || !twoFaStatus.hasValidEkyc}
                     onClick={handleStartToggleTwoFactor}
                   >
-                    {otpBusy
-                      ? 'Đang gửi mã OTP...'
-                      : twoFaStatus.enabled
-                        ? 'Tắt xác thực hai lớp'
-                        : 'Bật xác thực hai lớp'}
+                    {otpBusy ? 'Đang gửi mã…' : twoFaStatus.enabled ? 'Tắt xác thực hai lớp' : 'Bật xác thực hai lớp'}
                   </Button>
                 )}
-                {!twoFaStatus && !twoFaLoading && (
-                  <Button type="button" variant="outline" onClick={() => void loadTwoFactorStatus()}>
-                    Thử tải lại
-                  </Button>
-                )}
+                {!twoFaStatus && !twoFaLoading && <Button type="button" variant="outline" onClick={() => void loadTwoFactorStatus()}>Thử tải lại</Button>}
               </div>
             ) : (
-              <form
-                onSubmit={handleConfirmOtp}
-                data-testid="twofa-otp-form"
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px',
-                  padding: '14px',
-                  borderRadius: '10px',
-                  border: '1px solid var(--og-color-border)',
-                  background: 'var(--og-color-surface)',
-                  maxWidth: '460px',
-                }}
-              >
-                <div style={{ fontSize: '0.88rem', color: 'var(--og-color-text-secondary)' }}>
-                  Mã OTP xác nhận <strong>{pendingTarget ? 'bật' : 'tắt'} 2FA</strong> đã gửi tới{' '}
-                  <strong>{otpChallenge.maskedEmail}</strong>.
-                </div>
-                <div>
-                  <label htmlFor="twofa-otp-input" style={{ display: 'block', fontSize: '0.85rem', fontWeight: 600, marginBottom: '6px' }}>
-                    Mã xác thực OTP
-                  </label>
-                  <Input
-                    id="twofa-otp-input"
+              <form className="og-form" onSubmit={handleConfirmOtp} data-testid="twofa-otp-form">
+                <label>Mã xác thực để {pendingTarget ? 'bật' : 'tắt'}, đã gửi tới {otpChallenge.maskedEmail}
+                  <input
+                    className="og-input"
                     data-testid="twofa-otp-input"
                     type="text"
                     inputMode="numeric"
+                    autoComplete="one-time-code"
                     maxLength={6}
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value)}
-                    placeholder="Nhập mã 6 chữ số"
+                    placeholder="6 chữ số"
                     disabled={otpBusy}
                   />
-                </div>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  <Button type="submit" variant="primary" data-testid="twofa-confirm-btn" disabled={otpBusy}>
-                    {otpBusy ? 'Đang xác nhận...' : 'Xác nhận'}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-testid="twofa-resend-btn"
-                    disabled={otpBusy || resendRemainingSec > 0}
-                    onClick={handleResendOtp}
-                  >
+                </label>
+                <div className="og-flow__actions">
+                  <Button type="submit" data-testid="twofa-confirm-btn" disabled={otpBusy}>{otpBusy ? 'Đang xác nhận…' : 'Xác nhận'}</Button>
+                  <Button type="button" variant="outline" data-testid="twofa-resend-btn" disabled={otpBusy || resendRemainingSec > 0} onClick={handleResendOtp}>
                     {resendRemainingSec > 0 ? `Gửi lại mã (${resendRemainingSec}s)` : 'Gửi lại mã'}
                   </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    data-testid="twofa-cancel-btn"
-                    disabled={otpBusy}
-                    onClick={() => void handleCancelOtp()}
-                  >
-                    Hủy
-                  </Button>
+                  <Button type="button" variant="ghost" data-testid="twofa-cancel-btn" disabled={otpBusy} onClick={() => void handleCancelOtp()}>Hủy</Button>
                 </div>
               </form>
             )}
-          </div>
+          </>
         )}
       </section>
 
-      <h3 style={{ margin: '0 0 16px', fontSize: '1.2rem', color: 'var(--og-color-text-primary)' }}>
-        Đổi mật khẩu
-      </h3>
-
-      {successMsg && <Alert type="success">{successMsg}</Alert>}
-      {errorMsg && <Alert type="danger">{errorMsg}</Alert>}
-
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px', marginTop: '16px', maxWidth: '480px' }}>
-        <div>
-          <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, marginBottom: '6px' }}>
-            Mật khẩu hiện tại <span style={{ color: 'var(--og-color-danger)' }}>*</span>
-          </label>
-          <Input
-            type="password"
-            value={currentPassword}
-            onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="Nhập mật khẩu đang dùng"
-            required
-          />
-        </div>
-
-        <div>
-          <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, marginBottom: '6px' }}>
-            Mật khẩu mới <span style={{ color: 'var(--og-color-danger)' }}>*</span>
-          </label>
-          <Input
-            type="password"
-            value={newPassword}
-            onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Tối thiểu 8 ký tự"
-            required
-          />
-        </div>
-
-        <div>
-          <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, marginBottom: '6px' }}>
-            Xác nhận mật khẩu mới <span style={{ color: 'var(--og-color-danger)' }}>*</span>
-          </label>
-          <Input
-            type="password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            placeholder="Nhập lại mật khẩu mới"
-            required
-          />
-        </div>
-
-        <div style={{ marginTop: '10px' }}>
-          <Button variant="primary" type="submit" disabled={isSubmitting}>
-            {isSubmitting ? 'Đang cập nhật...' : 'Cập nhật mật khẩu'}
-          </Button>
-        </div>
-      </form>
+      <section className="og-panel og-return">
+        <h2 className="og-title-s">Đổi mật khẩu</h2>
+        {successMsg && <Alert type="success">{successMsg}</Alert>}
+        {errorMsg && <Alert type="danger">{errorMsg}</Alert>}
+        <form className="og-form" onSubmit={handleSubmit}>
+          <label>Mật khẩu hiện tại<input className="og-input" type="password" autoComplete="current-password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} placeholder="Nhập mật khẩu đang dùng" required /></label>
+          <div className="og-form__row">
+            <label>Mật khẩu mới<input className="og-input" type="password" autoComplete="new-password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} placeholder="Tối thiểu 8 ký tự" required /></label>
+            <label>Nhập lại mật khẩu mới<input className="og-input" type="password" autoComplete="new-password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} placeholder="Nhập lại mật khẩu mới" required /></label>
+          </div>
+          <p className="og-muted">Đổi xong, mọi thiết bị sẽ phải đăng nhập lại.</p>
+          <div className="og-flow__actions"><Button type="submit" isLoading={isSubmitting}>Cập nhật mật khẩu</Button></div>
+        </form>
+      </section>
 
       <QuickFaceAuthModal
         isOpen={faceModalOpen}
@@ -443,12 +312,12 @@ export const SecurityTab: React.FC = () => {
         onNeedEkyc={() => {
           setFaceModalOpen(false);
           setPendingTarget(null);
-          navigate('/verification/ekyc');
+          navigate('/ekyc/verification');
         }}
         purpose="SECURITY_SETTING"
-        title="Xác thực khuôn mặt (UC08)"
+        title="Xác thực khuôn mặt"
         description="Xác thực khuôn mặt trước khi gửi mã OTP thay đổi thiết lập xác thực hai lớp."
       />
-    </div>
+    </>
   );
 };

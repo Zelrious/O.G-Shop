@@ -1,3 +1,5 @@
+import type { ComponentProps } from 'react';
+import { ChatContext } from '../../chat-offer/chatContext';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -61,6 +63,71 @@ describe('TASK-0158 seller suspended while re-verifying identity', () => {
     render(<App />);
     expect(screen.queryByText(/tạm ngưng bán/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeEnabled();
+  });
+});
+
+describe('Số lượng còn lại trên trang chi tiết', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); localStorage.clear();
+    localStorage.setItem(`${CART_IMPORTED_PREFIX}1`, 'fixture');
+    vi.mocked(cartApi.getCart).mockResolvedValue(emptyCart(1));
+  });
+
+  it('báo đúng số còn lại, không cho tăng quá số đó và thêm vào giỏ đúng số đã chọn', async () => {
+    vi.mocked(cartApi.addItem).mockResolvedValue(emptyCart(1));
+    const { rerender } = render(<App detail={{ ...product, quantityAvailable: 3 }} />);
+    expect(screen.getByText('Còn 3 món')).toBeInTheDocument();
+    const plus = screen.getByRole('button', { name: /^Tăng số lượng/ });
+    fireEvent.click(plus); fireEvent.click(plus);
+    expect(plus).toBeDisabled();
+    fireEvent.click(plus);
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm vào giỏ' }));
+    await waitFor(() => expect(cartApi.addItem).toHaveBeenCalledWith(expect.objectContaining({ quantity: 3 })));
+
+    // Có người mua bớt: số đã chọn giảm theo.
+    rerender(<App detail={{ ...product, quantityAvailable: 2 }} />);
+    expect(screen.getByText('Còn 2 món')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: /^Số lượng/ })).getByText('2')).toBeInTheDocument();
+  });
+
+  it('chỉ còn 1 món thì không có nút tăng giảm', () => {
+    render(<App />);
+    expect(screen.getByText('Chỉ còn 1 món')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Tăng số lượng/ })).not.toBeInTheDocument();
+  });
+});
+
+describe('Lối vào cửa hàng từ trang chi tiết', () => {
+  it('ảnh và tên người bán đều dẫn tới trang cửa hàng', () => {
+    localStorage.setItem(`${CART_IMPORTED_PREFIX}1`, 'fixture');
+    vi.mocked(cartApi.getCart).mockResolvedValue(emptyCart(1));
+    render(<App />);
+    const link = screen.getByRole('link', { name: 'Cửa hàng của Seller kiểm thử' });
+    expect(link).toHaveAttribute('href', '/sellers/99');
+    expect(within(link).getByText('Seller kiểm thử')).toBeInTheDocument();
+  });
+});
+
+describe('Đề nghị giá từ trang chi tiết', () => {
+  beforeEach(() => {
+    vi.clearAllMocks(); localStorage.clear();
+    localStorage.setItem(`${CART_IMPORTED_PREFIX}1`, 'fixture');
+    vi.mocked(cartApi.getCart).mockResolvedValue(emptyCart(1));
+  });
+
+  it('chuyển đúng mức giá đã kéo sang khung nhắn tin', () => {
+    const open = vi.fn();
+    render(<AuthContext.Provider value={auth(1)}><MemoryRouter><CartProvider>
+      <ChatContext.Provider value={{ enabled: true, open } as unknown as ComponentProps<typeof ChatContext.Provider>['value']}>
+        <ProductDetailView product={product} />
+      </ChatContext.Provider>
+    </CartProvider></MemoryRouter></AuthContext.Provider>);
+    const slider = screen.getByRole('slider', { name: 'Giá bạn đề nghị' });
+    fireEvent.change(slider, { target: { value: slider.getAttribute('min') } });
+    const chosen = Number((slider as HTMLInputElement).value);
+    expect(chosen).toBeLessThan(product.listedPrice);
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề nghị' }));
+    expect(open).toHaveBeenCalledWith({ productId: 101, offer: true, offerPrice: chosen });
   });
 });
 
@@ -132,11 +199,11 @@ describe('TASK-0155 sold-out listing stays viewable', () => {
   it('labels a sold-out listing and disables add-to-cart, buy-now and offer while chat stays available', () => {
     render(<App detail={{ ...product, soldOut: true, quantityAvailable: 0 }} />);
     expect(screen.getByTestId('product-detail-sold-out')).toHaveTextContent('Hết hàng');
-    expect(screen.getByRole('status')).toHaveTextContent('Sản phẩm này đã hết hàng.');
+    expect(screen.getByRole('status')).toHaveTextContent('Món này đã hết hàng.');
     expect(screen.getByRole('button', { name: 'Thêm vào giỏ' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Đề xuất Trả giá' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Nhắn tin bảo mật với người bán' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Gửi đề nghị' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Nhắn người bán' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm vào giỏ' }));
     expect(cartApi.addItem).not.toHaveBeenCalled();
   });

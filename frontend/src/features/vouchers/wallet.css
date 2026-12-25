@@ -1,0 +1,11 @@
+/* Ví voucher và xu (Figma: 06 Người mua). */
+.og-tickets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.og-ticket { display: grid; grid-template-columns: 132px minmax(0, 1fr); overflow: hidden; border-radius: 14px; background: var(--og-bg-surface); }
+.og-ticket__value { display: grid; place-items: center; margin: 0; padding: 16px 12px; border-right: 2px dashed var(--og-bg-page); background: var(--og-tag-fill); color: var(--og-tag-on); font-family: var(--og-font-display); font-size: 17px; font-weight: 700; line-height: 22px; text-align: center; overflow-wrap: anywhere; }
+.og-ticket__body { display: grid; justify-items: start; gap: 4px; min-width: 0; padding: 16px; }
+.og-ticket__body strong { color: var(--og-text-primary); overflow-wrap: anywhere; }
+.og-ticket__body p { margin: 0; color: var(--og-text-secondary); font-size: 13px; line-height: 19px; overflow-wrap: anywhere; }
+.og-ticket__body .og-button { margin-top: 8px; }
+.og-ticket__code { color: var(--og-brand-text); font-size: 13px; font-weight: 600; }
+.og-ticket.is-off .og-ticket__value { background: var(--og-bg-subtle); color: var(--og-text-muted); }
+@media (max-width: 480px) { .og-ticket { grid-template-columns: 104px minmax(0, 1fr); } }

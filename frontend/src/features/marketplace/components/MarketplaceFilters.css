@@ -1,0 +1,23 @@
+.og-filters { display: grid; gap: 20px; }
+.og-filters fieldset { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 0 0 20px; border: 0; border-bottom: 1px solid var(--og-border-default); }
+.og-filters fieldset:last-of-type { padding-bottom: 0; border-bottom: 0; }
+.og-filters legend { margin-bottom: 14px; padding: 0; font-size: 17px; font-weight: 600; line-height: 24px; }
+.og-filters .og-form-group { margin: 0; }
+.og-filters__check { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.og-filters__check input, input.og-check { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--og-brand-fill); cursor: pointer; }
+.og-filters__chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.og-filters__actions { display: grid; gap: 8px; }
+.og-chip { min-height: 36px; padding: 0 14px; border: 1px solid var(--og-border-default); border-radius: 999px; background: var(--og-bg-surface); color: var(--og-text-primary); font-size: 13px; font-weight: 500; line-height: 18px; cursor: pointer; }
+.og-chip:hover { border-color: var(--og-border-strong); }
+.og-chip[aria-pressed='true'] { border-color: transparent; background: var(--og-brand-fill); color: var(--og-text-on-fill); }
+.og-active-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.og-active-filters > button:not(.og-button) { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--og-brand-soft); color: var(--og-brand-text); font-size: 13px; font-weight: 500; cursor: pointer; }
+.og-market__open { display: none; }
+@media (max-width: 900px) {
+  .og-market__side { display: none; }
+  .og-market__open { display: block; }
+  .og-chip, .og-active-filters > button:not(.og-button) { min-height: 40px; }
+  .og-filters__check { min-height: 32px; }
+  .og-filters__actions { position: sticky; bottom: 0; grid-template-columns: 1fr 2fr; padding: 12px 0; background: var(--og-bg-surface); }
+  .og-filters__actions > :first-child { order: 2; }
+}

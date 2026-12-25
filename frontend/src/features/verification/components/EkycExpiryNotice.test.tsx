@@ -27,7 +27,7 @@ describe('TASK-0158 eKYC expiry state', () => {
     render(<EkycExpiryNotice status={{ referenceExpiresAt: '2020-01-01T00:00:00Z', referenceExpired: true }} onRenew={onRenew} />);
     expect(screen.getByText(/đã hết hạn/)).toBeInTheDocument();
     expect(screen.getByText(/tạm ngưng bán/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Làm lại eKYC' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xác minh lại' }));
     expect(onRenew).toHaveBeenCalledTimes(1);
   });
 });

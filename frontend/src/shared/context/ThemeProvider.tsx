@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useState, type ReactNode } from 'react';
 import { Theme, ThemeContext } from './themeContext';
 
 const THEME_STORAGE_KEY = 'og_shop_theme';
@@ -23,7 +23,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [systemTheme, setSystemTheme] = useState<'light' | 'dark'>(() => getInitialResolvedTheme('system'));
   const resolvedTheme = theme === 'system' ? systemTheme : theme;
 
-  useLayoutEffect(() => {
+  useInsertionEffect(() => {
     document.documentElement.setAttribute('data-theme', resolvedTheme);
     document.documentElement.classList.toggle('dark', resolvedTheme === 'dark');
     document.documentElement.style.colorScheme = resolvedTheme;

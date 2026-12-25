@@ -29,9 +29,9 @@ describe('VerificationStatusCard Component', () => {
     const user: UserPrincipal = { userId: 8, email: 'new@example.invalid', fullName: 'New Buyer',
       roles: ['BUYER'], createdAt: '2026-10-10', sellerApprovalRequired: true };
     render(<MemoryRouter><AuthContext.Provider value={createAuthContextValue(user)}><SellerVerificationPage /></AuthContext.Provider></MemoryRouter>);
-    expect(screen.getByRole('heading', { name: 'Xác minh hồ sơ Người bán' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Xác minh danh tính' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Kích hoạt quyền Người bán' })).not.toBeInTheDocument();
-    expect(screen.getByText(/sau eKYC và kiểm duyệt/)).toBeInTheDocument();
+    expect(screen.getByText(/Kỹ thuật viên duyệt hồ sơ/)).toBeInTheDocument();
   });
   it('renders call to action when no verification record exists', () => {
     render(<VerificationStatusCard record={null} />);
@@ -90,8 +90,8 @@ describe('SellerVerificationPage MVP Flow', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Chế độ MVP:/i)).toBeInTheDocument();
-    expect(screen.getByText(/bước xác minh eKYC thật đang tạm thời được bỏ qua/i)).toBeInTheDocument();
+    expect(screen.getByText(/Kích hoạt nhanh chỉ dùng khi thử nghiệm/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Xác minh danh tính' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Kích hoạt quyền Người bán/i })).toBeInTheDocument();
   });
 
@@ -151,9 +151,9 @@ describe('SellerVerificationPage MVP Flow', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Đã kích hoạt quyền Người bán/i)).toBeInTheDocument();
+    expect(screen.getByText('Cửa hàng của bạn đang mở')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Kích hoạt quyền Người bán/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Về trang Hồ sơ cá nhân/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Về hồ sơ' })).toBeInTheDocument();
   });
 });
 
@@ -202,16 +202,16 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Hồ sơ xác thực danh tính (eKYC) chưa được phê duyệt')).toBeInTheDocument();
+      expect(screen.getByText('Chưa được duyệt')).toBeInTheDocument();
       expect(screen.getByText('Ảnh mặt trước CCCD bị lóa sáng đèn flash')).toBeInTheDocument();
       expect(screen.getByText('001095012345')).toBeInTheDocument();
       expect(screen.getByText('LÊ VĂN BỊ TỪ CHỐI')).toBeInTheDocument();
-      expect(screen.getByText('CCCD Mặt trước')).toBeInTheDocument();
-      expect(screen.getByText('CCCD Mặt sau (Mã MRZ)')).toBeInTheDocument();
-      expect(screen.getByText('Chân dung Webcam')).toBeInTheDocument();
+      expect(screen.getByText('Mặt trước CCCD')).toBeInTheDocument();
+      expect(screen.getByText('Mặt sau CCCD')).toBeInTheDocument();
+      expect(screen.getByText('Ảnh khuôn mặt')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Quay lại/i })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Khiếu nại kết quả/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Xác thực lại hồ sơ mới/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Làm lại hồ sơ' })).toBeInTheDocument();
     });
   });
 
@@ -268,9 +268,9 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: /Khiếu nại kết quả/i }));
-    expect(screen.getByRole('dialog', { name: 'Khiếu nại kết quả eKYC' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Khiếu nại kết quả' })).toBeInTheDocument();
 
-    const contentInput = screen.getByPlaceholderText(/Mô tả chi tiết lý do bạn cho rằng hồ sơ đã hợp lệ/i);
+    const contentInput = screen.getByLabelText(/Vì sao hồ sơ của bạn hợp lệ/i);
     // Negative path: too short (< 10 chars)
     fireEvent.change(contentInput, { target: { value: 'Quá ngắn' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi khiếu nại' }));
@@ -283,8 +283,8 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
 
     await waitFor(() => {
       expect(createSystemIssueSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText(/Khiếu nại #777 của bạn đã được gửi thành công đến Ban Quản Trị/i)).toBeInTheDocument();
-      expect(screen.getByRole('link', { name: /Theo dõi tại Khiếu nại hệ thống/i })).toHaveAttribute('href', '/system-complaints');
+      expect(screen.getByText(/Khiếu nại #777 của bạn đã được gửi/i)).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Theo dõi khiếu nại' })).toHaveAttribute('href', '/system-complaints');
     });
   });
 
@@ -317,14 +317,14 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Xác thực lại hồ sơ mới/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Làm lại hồ sơ' })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác thực lại hồ sơ mới/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Làm lại hồ sơ' }));
 
     await waitFor(() => {
-      expect(screen.getByText(/1. Mặt trước CCCD gắn chip/i)).toBeInTheDocument();
-      expect(screen.getByText(/2. Mặt sau CCCD/i)).toBeInTheDocument();
+      expect(screen.getByLabelText('Mặt trước CCCD')).toBeInTheDocument();
+      expect(screen.getByLabelText('Mặt sau CCCD')).toBeInTheDocument();
     });
   });
 
@@ -364,12 +364,12 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Bắt đầu xác minh eKYC/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Bắt đầu xác minh' })).toBeInTheDocument();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Bắt đầu xác minh eKYC/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bắt đầu xác minh' }));
 
     await waitFor(() => {
-      expect(screen.getByText(/1. Mặt trước CCCD gắn chip/i)).toBeInTheDocument();
+      expect(screen.getByLabelText('Mặt trước CCCD')).toBeInTheDocument();
     });
 
     const frontInput = document.getElementById('frontCccdInput') as HTMLInputElement;
@@ -382,7 +382,7 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
 
     // Chỉ mới tải mặt trước -> nút vẫn bị disabled
     fireEvent.change(frontInput, { target: { files: [frontFile] } });
-    const scanBtn = screen.getByRole('button', { name: /Bóc tách OCR & Đối chiếu tiếp tục/i });
+    const scanBtn = screen.getByRole('button', { name: 'Tiếp tục' });
     expect(scanBtn).toBeDisabled();
 
     // Tải thêm mặt sau -> nút vẫn bị disabled vì bắt buộc cả ảnh chân dung
@@ -430,9 +430,9 @@ describe('SellerVerificationPage eKYC Rejected Flow', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Đăng ký mở gian hàng Người bán')).toBeInTheDocument();
-      expect(screen.getByText(/Danh tính eKYC đã được xác thực thành công/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Hoàn tất đăng ký & Kích hoạt quyền Người bán/i })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Mở cửa hàng' })).toBeInTheDocument();
+      expect(screen.getByText(/Danh tính đã xác minh/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Mở cửa hàng' })).toBeInTheDocument();
     });
   });
 });

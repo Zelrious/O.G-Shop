@@ -132,7 +132,7 @@ export function NotificationBell() {
         <>
           <div className="og-utility-topbar">
             <Link className="og-utility-top-link" to={homePath} onClick={close}>
-              Xem toàn bộ →
+              Xem toàn bộ
             </Link>
             {(data?.unreadCount ?? 0) > 0 && (
               <button

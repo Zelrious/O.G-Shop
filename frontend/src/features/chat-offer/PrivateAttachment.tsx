@@ -26,23 +26,10 @@ export function PrivateAttachment({ message, userId }: Props) {
             <video controls preload="metadata" src={url} aria-label="Video trong hội thoại" onError={() => setError('Chưa phát được video. Tải lại hoặc hỏi đối tác.')} />
             <button
               type="button"
-              className="og-chat-media-expand-btn"
+              className="og-chat-media-expand-btn og-button og-button--outline og-button--sm"
               onClick={() => setShowLightbox(true)}
               title="Xem video phóng to"
-              aria-label="Xem video phóng to"
-              style={{
-                position: 'absolute',
-                top: 8,
-                right: 8,
-                background: 'rgba(0,0,0,0.65)',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '4px',
-                padding: '4px 6px',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-              }}
+              aria-label="Xem video phóng to" style={{ position: 'absolute', top: 8, right: 8, background: 'rgba(0,0,0,0.65)', color: 'var(--og-color-text-inverse)', border: 'none', borderRadius: 4, padding: '4px 6px', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <polyline points="15 3 21 3 21 9" />
@@ -63,8 +50,7 @@ export function PrivateAttachment({ message, userId }: Props) {
                 setShowLightbox(true);
               }
             }}
-            aria-label="Mở hình ảnh trong hội thoại"
-            style={{ cursor: 'pointer', display: 'inline-block', position: 'relative' }}
+            aria-label="Mở hình ảnh trong hội thoại" style={{ cursor: 'pointer', display: 'inline-block', position: 'relative' }}
           >
             <img src={url} alt="Hình ảnh được gửi trong hội thoại" onError={() => setError('Chưa hiển thị được hình ảnh.')} />
           </div>

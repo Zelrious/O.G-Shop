@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../features/auth';
 import {
   listingApi,
@@ -7,8 +7,9 @@ import {
   SellerListingItem,
   SellerProductSummary,
 } from '../features/listing';
+import { SellerUpgradePrompt } from '../features/listing/components/SellerUpgradePrompt';
 import { ListingFeeDialog } from '../features/listing/components/ListingFeeDialog';
-import { Alert, ConfirmDialog, Select } from '../shared/components';
+import { Alert, Button, ConfirmDialog, Select } from '../shared/components';
 import { Icon } from '../shared/components/Icon/Icon';
 import { ekycApi, type EkycStatus } from '../features/verification/ekycApi';
 import { EkycExpiryNotice } from '../features/verification/components/EkycExpiryNotice';
@@ -21,6 +22,16 @@ const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
   { value: 'oldest', label: 'Cũ nhất' },
   { value: 'priceAsc', label: 'Giá tăng dần' },
   { value: 'priceDesc', label: 'Giá giảm dần' },
+];
+
+const TABS: Array<{ key: FilterTabKey; label: string }> = [
+  { key: 'ALL', label: 'Tất cả' },
+  { key: 'APPROVED_AWAITING_FEE', label: 'Đã duyệt, chờ phí' },
+  { key: 'ACTIVE', label: 'Đang bán' },
+  { key: 'PENDING', label: 'Chờ duyệt' },
+  { key: 'DRAFT', label: 'Nháp và ẩn' },
+  { key: 'SOLD', label: 'Đã bán' },
+  { key: 'REJECTED', label: 'Bị từ chối' },
 ];
 
 export const SellerListingsPage: React.FC = () => {
@@ -93,7 +104,7 @@ export const SellerListingsPage: React.FC = () => {
     setSuccessMessage(null);
     try {
       await listingApi.publishProduct(productId);
-      setSuccessMessage('Đăng bán sản phẩm thành công! Tin hiện đã hiển thị trên chợ.');
+      setSuccessMessage('Tin đã lên chợ trở lại.');
       setRefreshKey((k) => k + 1);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Không thể đăng bán sản phẩm.');
@@ -110,7 +121,7 @@ export const SellerListingsPage: React.FC = () => {
     setSuccessMessage(null);
     try {
       await listingApi.hideProduct(targetId);
-      setSuccessMessage('Đã ẩn tin đăng thành công.');
+      setSuccessMessage('Đã ẩn tin.');
       setHideConfirmTarget(null);
       setRefreshKey((k) => k + 1);
     } catch (err: unknown) {
@@ -127,7 +138,7 @@ export const SellerListingsPage: React.FC = () => {
     setSuccessMessage(null);
     try {
       await listingApi.submitProduct(productId);
-      setSuccessMessage('Đã gửi tin đăng cho KTV kiểm duyệt thành công!');
+      setSuccessMessage('Đã gửi tin đi duyệt.');
       setRefreshKey((k) => k + 1);
     } catch (err: unknown) {
       setError(
@@ -191,228 +202,60 @@ export const SellerListingsPage: React.FC = () => {
     return result;
   }, [products, activeTab, searchTerm, sortBy]);
 
-  // If user does not have SELLER role
-  if (!isSeller) {
-    return (
-      <div className="og-seller-upgrade-prompt">
-        <div className="og-seller-upgrade-prompt__icon">
-          <Icon name="store" style={{ width: '1em', height: '1em' }} />
-        </div>
-        <h1 className="og-seller-upgrade-prompt__title">Kích hoạt quyền Người bán</h1>
-        <p className="og-seller-upgrade-prompt__desc">
-          Tài khoản của bạn hiện là Người mua (Buyer). Để đăng bán món đồ cũ và quản lý tin đăng trên O.G Shop,
-          bạn cần kích hoạt quyền Người bán.
-        </p>
-        <Link to="/seller-verification" className="og-button og-button--primary">
-          Kích hoạt quyền Người bán ngay
-        </Link>
-      </div>
-    );
-  }
+  if (!isSeller) return <SellerUpgradePrompt />;
 
   return (
-    <div className="og-seller-listings-page">
-      {/* 1. Page Header */}
-      <div className="og-seller-listings-page__header">
-        <div>
-          <h1 className="og-seller-listings-page__title">Tin đăng của tôi</h1>
-          <p className="og-seller-listings-page__subtitle">
-            Bấm trực tiếp vào tin để xem chi tiết hoặc kiểm tra kết quả xét duyệt.
-          </p>
-        </div>
-        <button
-          type="button"
-          className="og-button og-button--primary og-seller-btn-primary-cta"
-          onClick={() => navigate('/seller/listings/new')}
-        >
-          <span aria-hidden="true">
-            <Icon name="plus" size={16} />
-          </span>
-          <span>Đăng tin mới</span>
-        </button>
+    <>
+      <div className="og-page-head">
+        <h1 className="og-title-l">Tin đăng</h1>
+        <Button onClick={() => navigate('/seller/listings/new')}><Icon name="plus" size={18} />Đăng bán</Button>
       </div>
 
       <EkycExpiryNotice status={ekycStatus} onRenew={() => navigate('/seller-verification')} />
-
-      {successMessage && (
-        <div style={{ marginBottom: '12px' }}>
-          <Alert type="success">{successMessage}</Alert>
-        </div>
-      )}
-
+      {successMessage && <Alert type="success">{successMessage}</Alert>}
       {error && (
-        <div style={{ marginBottom: '12px' }}>
-          <Alert type="danger">{error}</Alert>
-        </div>
+        <Alert type="danger">{error}{' '}
+          {products.length === 0 && <button type="button" className="og-link-button" onClick={() => { setIsLoading(true); setRefreshKey((k) => k + 1); }}>Thử lại</button>}
+        </Alert>
       )}
 
-      {/* 2. Filter Tabs Strip */}
-      <div className="og-seller-filter-tabs" role="tablist" aria-label="Lọc theo trạng thái tin">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'ALL'}
-          className={`og-seller-tab-btn ${activeTab === 'ALL' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('ALL')}
-        >
-          <span>Tất cả</span>
-          <span className="og-seller-tab-count">{tabCounts.ALL}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'APPROVED_AWAITING_FEE'}
-          className={`og-seller-tab-btn ${activeTab === 'APPROVED_AWAITING_FEE' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('APPROVED_AWAITING_FEE')}
-        >
-          <span>Đã duyệt, chờ phí</span>
-          <span className="og-seller-tab-count">{tabCounts.APPROVED_AWAITING_FEE}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'ACTIVE'}
-          className={`og-seller-tab-btn ${activeTab === 'ACTIVE' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('ACTIVE')}
-        >
-          <span>Đang bán</span>
-          <span className="og-seller-tab-count">{tabCounts.ACTIVE}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'PENDING'}
-          className={`og-seller-tab-btn ${activeTab === 'PENDING' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('PENDING')}
-        >
-          <span>Chờ duyệt</span>
-          <span className="og-seller-tab-count">{tabCounts.PENDING}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'DRAFT'}
-          className={`og-seller-tab-btn ${activeTab === 'DRAFT' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('DRAFT')}
-        >
-          <span>Bản nháp &amp; Ẩn</span>
-          <span className="og-seller-tab-count">{tabCounts.DRAFT}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'SOLD'}
-          className={`og-seller-tab-btn ${activeTab === 'SOLD' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('SOLD')}
-        >
-          <span>Đã bán</span>
-          <span className="og-seller-tab-count">{tabCounts.SOLD}</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'REJECTED'}
-          className={`og-seller-tab-btn ${activeTab === 'REJECTED' ? 'og-seller-tab-btn--active' : ''}`}
-          onClick={() => setActiveTab('REJECTED')}
-        >
-          <span>Bị từ chối</span>
-          <span className="og-seller-tab-count">{tabCounts.REJECTED}</span>
-        </button>
-      </div>
-
-      {/* 3. Search & Sort Toolbar */}
-      {products.length > 0 && (
-        <div className="og-seller-toolbar">
-          <div className="og-seller-search-box">
-            <span className="og-seller-search-icon" aria-hidden="true">
-              <Icon name="search" size={16} />
-            </span>
-            <input
-              type="text"
-              className="og-seller-search-input"
-              placeholder="Tìm kiếm theo tên sản phẩm hoặc địa điểm..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              aria-label="Tìm kiếm tin đăng"
-            />
-            {searchTerm && (
-              <button
-                type="button"
-                className="og-seller-search-clear"
-                aria-label="Xóa từ khóa tìm kiếm"
-                onClick={() => setSearchTerm('')}
-              >
-                <Icon name="close" size={14} />
-              </button>
-            )}
+      {products.length > 0 && <>
+        <div className="og-tabs" role="tablist" aria-label="Lọc theo trạng thái tin">
+          {TABS.map(({ key, label }) => (
+            <button key={key} type="button" role="tab" aria-selected={activeTab === key} onClick={() => setActiveTab(key)}>
+              {label} {tabCounts[key]}
+            </button>
+          ))}
+        </div>
+        <div className="og-listing-tools">
+          <div className="og-listing-search">
+            <Icon name="search" size={18} />
+            <input type="text" className="og-input" placeholder="Tìm theo tên món hoặc nơi bán" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} aria-label="Tìm kiếm tin đăng" />
+            {searchTerm && <button type="button" className="og-icon-button" aria-label="Xóa từ khóa tìm kiếm" onClick={() => setSearchTerm('')}><Icon name="close" size={16} /></button>}
           </div>
-
-          <div className="og-seller-sort-wrap">
-            <span className="og-seller-sort-label">Sắp xếp:</span>
-            <div className="og-seller-sort-control">
-              <Select
-                label="Sắp xếp tin đăng"
-                hideLabel
-                size="md"
-                value={sortBy}
-                onChange={(val) => setSortBy(val as SortOption)}
-                options={SORT_OPTIONS}
-              />
-            </div>
+          <div className="og-listing-tools__sort">
+            <Select label="Sắp xếp tin đăng" hideLabel value={sortBy} onChange={(val) => setSortBy(val as SortOption)} options={SORT_OPTIONS} />
           </div>
         </div>
-      )}
+      </>}
 
-      {/* 4. Product Listings List / Empty State */}
       {isLoading ? (
-        <div className="og-detail-loading" aria-busy="true">
-          <div className="og-spinner" />
-          <p>Đang tải danh sách tin đăng...</p>
-        </div>
-      ) : products.length === 0 ? (
-        <div className="og-empty-state">
-          <div className="og-empty-state__icon">
-            <Icon name="file" style={{ width: '1em', height: '1em' }} />
-          </div>
-          <h2 className="og-empty-state__title">Bạn chưa có tin đăng nào</h2>
-          <p className="og-empty-state__desc">
-            Hãy bắt đầu đăng bán những món đồ bạn không còn dùng tới để kết nối với người mua trên O.G Shop!
-          </p>
-          <button
-            type="button"
-            className="og-button og-button--primary og-seller-btn-primary-cta"
-            onClick={() => navigate('/seller/listings/new')}
-          >
-            <span aria-hidden="true">
-              <Icon name="plus" size={15} />
-            </span>
-            <span>Đăng tin đầu tiên</span>
-          </button>
+        <div className="og-loading" aria-busy="true" role="status"><div className="og-spinner" /><p>Đang tải tin đăng…</p></div>
+      ) : products.length === 0 ? !error && (
+        <div className="og-empty">
+          <Icon name="tag" size={32} />
+          <h2 className="og-title-s">Bạn chưa có tin đăng nào</h2>
+          <p>Chụp vài tấm ảnh, quay một đoạn video ngắn là đăng được.</p>
+          <Button onClick={() => navigate('/seller/listings/new')}>Đăng món đầu tiên</Button>
         </div>
       ) : filteredProducts.length === 0 ? (
-        <div className="og-empty-state" style={{ padding: '40px 20px' }}>
-          <div className="og-empty-state__icon" style={{ fontSize: '2.2rem' }}>
-            <Icon name="search" style={{ width: '1em', height: '1em' }} />
-          </div>
-          <h2 className="og-empty-state__title" style={{ fontSize: '1.05rem' }}>
-            Không tìm thấy tin đăng phù hợp
-          </h2>
-          <p className="og-empty-state__desc">
-            Thử thay đổi từ khóa tìm kiếm hoặc chọn tab trạng thái khác.
-          </p>
-          <button
-            type="button"
-            className="og-button og-button--secondary og-button--sm"
-            onClick={() => {
-              setActiveTab('ALL');
-              setSearchTerm('');
-            }}
-          >
-            Xem tất cả tin đăng
-          </button>
+        <div className="og-empty">
+          <Icon name="search" size={32} />
+          <h2 className="og-title-s">Không có tin nào khớp</h2>
+          <Button variant="outline" onClick={() => { setActiveTab('ALL'); setSearchTerm(''); }}>Xem tất cả tin</Button>
         </div>
       ) : (
-        <div className="og-seller-listings-list">
+        <div className="og-listing-list">
           {filteredProducts.map((p) => (
             <SellerListingItem
               key={p.productId}
@@ -452,10 +295,10 @@ export const SellerListingsPage: React.FC = () => {
 
       <ConfirmDialog
         isOpen={Boolean(hideConfirmTarget)}
-        title="Ẩn tin đăng khỏi chợ"
+        title="Ẩn tin này?"
         message={
           hideConfirmTarget
-            ? `Bạn có chắc chắn muốn ẩn tin đăng "${hideConfirmTarget.title}"? Người mua sẽ không còn thấy tin này trên chợ cho tới khi bạn đăng lại.`
+            ? `Người mua sẽ không thấy "${hideConfirmTarget.title}" cho tới khi bạn đăng lại.`
             : ''
         }
         confirmText="Ẩn tin đăng"
@@ -474,11 +317,11 @@ export const SellerListingsPage: React.FC = () => {
           onClose={() => setFeeProductId(null)}
           onPaid={() => {
             setFeeProductId(null);
-            setSuccessMessage('Đã xác nhận phí mô phỏng. Tin đăng đã mở bán.');
+            setSuccessMessage('Đã trả phí. Tin đang bán trên chợ.');
             setRefreshKey((n) => n + 1);
           }}
         />
       )}
-    </div>
+    </>
   );
 };

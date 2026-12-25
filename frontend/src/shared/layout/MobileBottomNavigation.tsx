@@ -1,65 +1,23 @@
-import React from 'react';
+import type { ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Icon } from '../components/Icon/Icon';
 import { useAuth } from '../../features/auth';
+import { Icon } from '../components/Icon/Icon';
+import { useSellPath } from './useSellPath';
 
-export const MobileBottomNavigation: React.FC = () => {
-  const { isAuthenticated, user } = useAuth();
-  const isSeller = isAuthenticated && user?.roles.includes('SELLER');
+function Tab({ to, end, children }: { to: string; end?: boolean; children: ReactNode }) {
+  return <NavLink to={to} end={end} className={({ isActive }) => `og-tabbar__item${isActive ? ' og-tabbar__item--active' : ''}`}>{children}</NavLink>;
+}
 
+export function MobileBottomNavigation() {
+  const { isAuthenticated } = useAuth();
+  const sellTo = useSellPath();
   return (
-    <nav className="og-mobile-bottom-nav" aria-label="Điều hướng chính di động">
-      <NavLink
-        to="/"
-        className={({ isActive }) =>
-          `og-mobile-tab ${isActive ? 'og-mobile-tab--active' : ''}`
-        }
-        end
-      >
-        <span className="og-mobile-tab__icon" aria-hidden="true"><Icon name="home" size={21} /></span>
-        <span>Trang chủ</span>
-      </NavLink>
-
-      <NavLink
-        to="/marketplace"
-        className={({ isActive }) =>
-          `og-mobile-tab ${isActive ? 'og-mobile-tab--active' : ''}`
-        }
-      >
-        <span className="og-mobile-tab__icon" aria-hidden="true"><Icon name="search" size={21} /></span>
-        <span>Mua sắm</span>
-      </NavLink>
-
-      <NavLink
-        to={isSeller ? '/seller/products/new' : isAuthenticated ? '/seller-verification' : '/login'}
-        className={({ isActive }) =>
-          `og-mobile-tab ${isActive ? 'og-mobile-tab--active' : ''}`
-        }
-        style={{ color: 'var(--og-color-gold-text)' }}
-      >
-        <span className="og-mobile-tab__icon" aria-hidden="true"><Icon name="plus" size={21} /></span>
-        <span>Đăng bán</span>
-      </NavLink>
-
-      <NavLink
-        to="/orders"
-        className={({ isActive }) =>
-          `og-mobile-tab ${isActive ? 'og-mobile-tab--active' : ''}`
-        }
-      >
-        <span className="og-mobile-tab__icon" aria-hidden="true"><Icon name="package" size={21} /></span>
-        <span>Đơn mua</span>
-      </NavLink>
-
-      <NavLink
-        to={isAuthenticated ? '/profile' : '/login'}
-        className={({ isActive }) =>
-          `og-mobile-tab ${isActive ? 'og-mobile-tab--active' : ''}`
-        }
-      >
-        <span className="og-mobile-tab__icon" aria-hidden="true"><Icon name="user" size={21} /></span>
-        <span>{isAuthenticated ? 'Tài khoản' : 'Đăng nhập'}</span>
-      </NavLink>
+    <nav className="og-tabbar" aria-label="Điều hướng chính di động">
+      <Tab to="/" end><Icon name="home" size={22} />Trang chủ</Tab>
+      <Tab to="/marketplace"><Icon name="search" size={22} />Mua sắm</Tab>
+      <Tab to={sellTo}><span className="og-tabbar__sell"><Icon name="plus" size={22} /></span>Đăng bán</Tab>
+      <Tab to="/orders"><Icon name="package" size={22} />Đơn mua</Tab>
+      <Tab to={isAuthenticated ? '/account' : '/login'}><Icon name="user" size={22} />Tài khoản</Tab>
     </nav>
   );
-};
+}

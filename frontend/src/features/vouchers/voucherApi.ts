@@ -1,4 +1,5 @@
 import { authApi } from '../auth';
+import { formatVnd } from '../../shared/utils/currency';
 export interface Campaign {
   id: number; revisionId: number; version: number; code: string; title: string; description: string;
   voucherType: 'ORDER_DISCOUNT' | 'SHIPPING_DISCOUNT'; discountType: 'FIXED_AMOUNT' | 'PERCENTAGE';
@@ -30,7 +31,7 @@ export const voucherApi = {
   preview: (id: number, body: Bulk) => call<Batch>(`/ktv/vouchers/${id}/preview`, 'POST', body),
   execute: (id: number, body: Bulk) => call<Batch>(`/ktv/vouchers/${id}/commands`, 'POST', body),
 };
-export const money = (v: number) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(v);
+export const money = (v: number) => formatVnd(v);
 export function benefit(c: Pick<Campaign, 'discountType' | 'discountValue' | 'maxDiscountAmount' | 'voucherType'>, format: (value: number) => string = money) {
   return `${c.voucherType === 'SHIPPING_DISCOUNT' ? 'Giảm phí vận chuyển' : 'Giảm'} ${c.discountType === 'PERCENTAGE' ? `${c.discountValue}%${c.maxDiscountAmount ? ` · tối đa ${format(c.maxDiscountAmount)}` : ''}` : format(c.discountValue)}`;
 }

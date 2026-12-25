@@ -1,7 +1,8 @@
+import { Icon } from '../../../shared/components/Icon/Icon';
 import React, { useState, useRef, useEffect } from 'react';
 import { UserProfile, profileApi, ChangePhoneModal } from '../index';
 import { useAuth } from '../../auth';
-import { Alert, Button, Input, Badge } from '../../../shared/components';
+import { Alert, Button, Badge } from '../../../shared/components';
 
 interface ProfileInfoTabProps {
   profile: UserProfile;
@@ -90,12 +91,6 @@ export const ProfileInfoTab: React.FC<ProfileInfoTabProps> = ({ profile, onProfi
       return;
     }
 
-    // Nếu người dùng muốn đổi số điện thoại, mở modal xác thực
-    if (phoneNumber.trim() !== (profile.phoneNumber || '').trim()) {
-      handleOpenPhoneModal();
-      return;
-    }
-
     setIsSaving(true);
     setSuccessMsg(null);
     setErrorMsg(null);
@@ -104,10 +99,7 @@ export const ProfileInfoTab: React.FC<ProfileInfoTabProps> = ({ profile, onProfi
       let updated: UserProfile;
       if (selectedFile) {
         updated = await profileApi.updateProfileWithAvatar(
-          {
-            fullName: fullName.trim(),
-            phoneNumber: profile.phoneNumber || undefined,
-          },
+          { fullName: fullName.trim() },
           selectedFile
         );
       } else {
@@ -139,190 +131,49 @@ export const ProfileInfoTab: React.FC<ProfileInfoTabProps> = ({ profile, onProfi
     }
   };
 
+  const avatar = previewUrl ?? (profile.avatarUrl && failedAvatarUrl !== profile.avatarUrl ? profile.avatarUrl : null);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <>
       {successMsg && <Alert type="success">{successMsg}</Alert>}
       {errorMsg && <Alert type="danger">{errorMsg}</Alert>}
 
-      <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-        {/* Avatar Section */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
-          <div
-            style={{
-              width: '100px',
-              height: '100px',
-              borderRadius: '50%',
-              backgroundColor: 'var(--og-color-surface-subtle)',
-              border: '2px dashed var(--og-color-border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              overflow: 'hidden',
-              position: 'relative',
-            }}
-          >
-            {previewUrl ? (
+      <form className="og-panel og-form" onSubmit={handleSubmit}>
+        <div className="og-avatar-edit">
+          <span className="og-avatar-edit__photo">
+            {avatar ? (
               <img
-                src={previewUrl}
-                alt="Xem trước ảnh đại diện"
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                src={avatar}
+                alt={previewUrl ? 'Xem trước ảnh đại diện' : 'Ảnh đại diện'}
+                onError={() => { if (!previewUrl) setFailedAvatarUrl(profile.avatarUrl ?? null); }}
               />
-            ) : profile.avatarUrl && failedAvatarUrl !== profile.avatarUrl ? (
-              <img
-                src={profile.avatarUrl}
-                alt="Ảnh đại diện"
-                onError={() => setFailedAvatarUrl(profile.avatarUrl ?? null)}
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            ) : (
-              <span style={{ fontSize: '2.5rem', color: 'var(--og-color-text-secondary)' }}>👤</span>
-            )}
-          </div>
-
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                Chọn ảnh mới
-              </Button>
-              {selectedFile && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleCancelSelection}
-                >
-                  Bỏ chọn
-                </Button>
-              )}
-            </div>
-            <input
-              type="file"
-              data-testid="avatar-file-input"
-              ref={fileInputRef}
-              onChange={handleFileChange}
-              accept="image/jpeg,image/png,image/webp"
-              style={{ display: 'none' }}
-            />
-            <span style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)' }}>
-              Định dạng: JPEG, PNG, WebP tĩnh. Dung lượng tối đa: 5 MiB.
-            </span>
-          </div>
-        </div>
-
-        {/* Email */}
-        <div>
-          <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, marginBottom: '6px' }}>
-            Địa chỉ Email (Định danh tài khoản)
-          </label>
-          <Input value={profile.email} disabled />
-          <span style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', marginTop: '4px', display: 'block' }}>
-            Email liên kết với tài khoản không thể thay đổi.
+            ) : <Icon name="user" size={32} />}
           </span>
-        </div>
-
-        {/* Họ tên */}
-        <div>
-          <label style={{ display: 'block', fontSize: '0.88rem', fontWeight: 600, marginBottom: '6px' }}>
-            Họ và tên <span style={{ color: 'var(--og-color-danger)' }}>*</span>
-          </label>
-          <Input
-            value={fullName}
-            onChange={(e) => setFullName(e.target.value)}
-            placeholder="Nhập họ và tên đầy đủ"
-            required
-          />
-        </div>
-
-        {/* Số điện thoại chính */}
-        <div
-          style={{
-            border: '1px solid var(--og-color-border)',
-            borderRadius: '12px',
-            padding: '16px 20px',
-            backgroundColor: 'var(--og-color-surface-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '12px',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
-            <label style={{ fontSize: '0.9rem', fontWeight: 600, margin: 0, color: 'var(--og-color-text)' }}>
-              Số điện thoại chính (Hotline gian hàng & Bảo mật)
-            </label>
-            {profile.phoneNumber ? (
-              <Badge variant="success">
-                Đã xác thực
-              </Badge>
-            ) : (
-              <Badge variant="warning">
-                Chưa thiết lập
-              </Badge>
-            )}
-          </div>
-
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: '10px',
-              backgroundColor: 'var(--og-color-surface)',
-              border: '1px solid var(--og-color-border)',
-              borderRadius: '8px',
-              padding: '16px',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                gap: '16px',
-                flexWrap: 'wrap',
-              }}
-            >
-              <div style={{ flex: 1, minWidth: '240px', maxWidth: '360px' }}>
-                <Input
-                  value={phoneNumber}
-                  onChange={(e) => setPhoneNumber(e.target.value)}
-                  readOnly
-                  placeholder="0912345678"
-                  style={{
-                    fontWeight: 600,
-                    fontSize: '1rem',
-                    backgroundColor: 'var(--og-color-surface-subtle)',
-                    cursor: 'default',
-                    margin: 0,
-                  }}
-                />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={handleOpenPhoneModal}
-              >
-                Đổi số điện thoại
-              </Button>
+          <div className="og-avatar-edit__side">
+            <div className="og-rows__actions">
+              <Button type="button" variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>Chọn ảnh mới</Button>
+              {selectedFile && <Button type="button" variant="ghost" size="sm" onClick={handleCancelSelection}>Bỏ chọn</Button>}
             </div>
-            <span style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)', display: 'block' }}>
-              Định danh duy nhất. Dùng làm hotline hiển thị trên các đơn hàng bán ra.
-            </span>
+            <input hidden type="file" data-testid="avatar-file-input" ref={fileInputRef} onChange={handleFileChange} accept="image/jpeg,image/png,image/webp" />
+            <p className="og-muted">JPEG, PNG hoặc WebP, tối đa 5 MB.</p>
           </div>
         </div>
 
-        <div style={{ marginTop: '8px', display: 'flex', justifyContent: 'flex-end' }}>
-          <Button variant="primary" type="submit" disabled={isSaving}>
-            {isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}
-          </Button>
+        <div className="og-form__row">
+          <label>Họ và tên<input className="og-input" value={fullName} onChange={(e) => setFullName(e.target.value)} autoComplete="name" required /></label>
+          <label>Email<input className="og-input" value={profile.email} disabled /></label>
         </div>
+        <div className="og-flow__actions"><Button type="submit" isLoading={isSaving}>Lưu thay đổi</Button></div>
       </form>
 
-      {/* Modern, Outline Change Phone Modal with Real-time Validation */}
+      <section className="og-panel">
+        <ul className="og-rows"><li>
+          <div className="og-rows__text"><strong>Số điện thoại</strong><span>{phoneNumber || 'Bạn chưa thêm số điện thoại'}</span></div>
+          <Badge variant={profile.phoneNumber ? 'success' : 'warning'}>{profile.phoneNumber ? 'Đã xác thực' : 'Chưa có'}</Badge>
+          <Button type="button" variant="outline" size="sm" onClick={handleOpenPhoneModal}>Đổi số điện thoại</Button>
+        </li></ul>
+      </section>
+
       <ChangePhoneModal
         isOpen={showPhoneModal}
         onClose={() => setShowPhoneModal(false)}
@@ -332,6 +183,6 @@ export const ProfileInfoTab: React.FC<ProfileInfoTabProps> = ({ profile, onProfi
         accountEmail={profile.email}
         isVerifiedSeller={user?.verifiedSeller ?? false}
       />
-    </div>
+    </>
   );
 };

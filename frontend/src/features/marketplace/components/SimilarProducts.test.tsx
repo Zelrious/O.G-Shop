@@ -41,8 +41,8 @@ describe('SimilarProducts (TASK-0142)', () => {
 
     expect(screen.getByTestId('similar-products-loading')).toBeInTheDocument();
     expect(await screen.findByText('Ống kính Canon 50mm')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Sản phẩm tương tự' })).toBeInTheDocument();
-    expect(spy).toHaveBeenCalledWith(10, 6, expect.any(AbortSignal));
+    expect(screen.getByRole('heading', { name: 'Món tương tự' })).toBeInTheDocument();
+    expect(spy).toHaveBeenCalledWith(10, 4, expect.any(AbortSignal));
     expect(screen.getAllByRole('link').some((a) => a.getAttribute('href') === '/products/12')).toBe(true);
   });
 

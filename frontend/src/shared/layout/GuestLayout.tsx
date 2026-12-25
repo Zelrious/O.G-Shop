@@ -1,9 +1,11 @@
 import { Icon } from '../components/Icon/Icon';
 import React from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
+import { useUserTheme } from './useUserTheme';
 
 export const GuestLayout: React.FC = () => {
   const location = useLocation();
+  useUserTheme();
   if (
     location.pathname.startsWith('/register') ||
     location.pathname.startsWith('/login') ||

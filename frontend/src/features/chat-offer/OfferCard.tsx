@@ -13,7 +13,7 @@ export function OfferCard({ offer, productId, sellerView, onCounter, onChanged }
     try { await chatApi.decide(offer.id, { action, expectedVersion: offer.version, commandKey: key.current.id }); setConfirm(null); onChanged(); } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Chưa ghi nhận được phản hồi.'); } finally { active.current = false; setBusy(false); }
   };
   return <section className={'og-chat-offer-card og-chat-offer-card--' + offer.status.toLowerCase()} aria-label={'Đề nghị trả giá #' + offer.id}>
-    <div className="og-chat-offer-top"><span className="og-eyebrow">ĐỀ NGHỊ GIÁ</span><span className="og-status-pill">{offerLabels[offer.status]}</span></div>
+    <div className="og-chat-offer-top"><strong>Đề nghị giá</strong><span className="og-status-pill">{offerLabels[offer.status]}</span></div>
     <strong className="og-chat-offer-price">{money(offer.price)}<small>/ 1 món</small></strong>
     {offer.parentId && <small>Tiếp nối đề nghị #{offer.parentId}</small>}
     {offer.closedReason && <p className="og-chat-offer-time">{offerClosedReasons[offer.closedReason]}</p>}

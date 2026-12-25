@@ -37,7 +37,7 @@ describe('FaceScanner Component', () => {
       />
     );
 
-    expect(screen.getByText(/quét khuôn mặt tự động/i)).toBeInTheDocument();
+    expect(screen.getByText(/Ảnh sẽ tự chụp/i)).toBeInTheDocument();
     expect(screen.getByText(/giữ yên trong 1 giây/i)).toBeInTheDocument();
     expect(screen.getByText(/Căn chỉnh khuôn mặt vào giữa khung oval/i)).toBeInTheDocument();
   });
@@ -181,15 +181,15 @@ describe('FaceScanner Component', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(19000);
     });
-    expect(screen.queryByText(/Chụp ảnh gửi KTV xét duyệt/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chụp ảnh gửi kỹ thuật viên/i)).not.toBeInTheDocument();
 
     // Qua 20 giây: Nút chụp thủ công và cảnh báo cứu hộ xuất hiện!
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
-    const captureBtn = screen.getByRole('button', { name: /Chụp ảnh gửi KTV xét duyệt/i });
+    const captureBtn = screen.getByRole('button', { name: /Chụp ảnh gửi kỹ thuật viên/i });
     expect(captureBtn).toBeInTheDocument();
-    expect(screen.getByText(/Đã quét tự động hơn 20 giây nhưng chưa khớp/i)).toBeInTheDocument();
+    expect(screen.getByText(/Quét hơn 20 giây chưa khớp/i)).toBeInTheDocument();
 
     // Bấm nút chụp thủ công -> Gọi onScanSuccess với isManualCapture: true
     await act(async () => {

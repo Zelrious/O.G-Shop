@@ -15,8 +15,8 @@ describe('VNPAY browser return', () => {
   it('does not trust browser success parameters while IPN is pending', async () => {
     vi.mocked(paymentApi.verifyVnPayReturn).mockResolvedValue({ status: 'PENDING_CONFIRMATION', orderId: 42, txnRef: 'OG_42_test', message: 'Đang chờ IPN' });
     show();
-    expect(await screen.findByText(/Đang Chờ Xác Nhận Từ Cổng VNPay/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Thanh toán Ký quỹ Thành công/i)).not.toBeInTheDocument();
+    expect(await screen.findByText('Đang chờ VNPay xác nhận')).toBeInTheDocument();
+    expect(screen.queryByText('O.G Shop đang giữ tiền cho bạn')).not.toBeInTheDocument();
     expect(paymentApi.verifyVnPayReturn).toHaveBeenCalledWith(expect.stringContaining('vnp_TxnRef=OG_42_test'));
   });
 
@@ -25,22 +25,23 @@ describe('VNPAY browser return', () => {
       .mockResolvedValueOnce({ status: 'PENDING_CONFIRMATION', orderId: 42, txnRef: 'OG_42_test', message: 'Đang chờ IPN' })
       .mockResolvedValueOnce({ status: 'SUCCESS', orderId: 42, txnRef: 'OG_42_test', message: 'Đã xác nhận' });
     show();
-    await screen.findByText(/Đang Chờ Xác Nhận Từ Cổng VNPay/i);
-    fireEvent.click(screen.getByRole('button', { name: /Kiểm tra Lại Trạng Thái/i }));
-    expect(await screen.findByText(/Thanh toán Ký quỹ Thành công/i)).toBeInTheDocument();
+    await screen.findByText('Đang chờ VNPay xác nhận');
+    fireEvent.click(screen.getByRole('button', { name: 'Kiểm tra lại' }));
+    expect(await screen.findByText('O.G Shop đang giữ tiền cho bạn')).toBeInTheDocument();
   });
 
   it('shows late-payment reconciliation separately from success', async () => {
     vi.mocked(paymentApi.verifyVnPayReturn).mockResolvedValue({ status: 'RECONCILIATION_PENDING', orderId: 42, txnRef: 'OG_42_test', message: 'Cần đối soát hoàn tiền' });
     show();
-    expect(await screen.findByRole('status')).toHaveTextContent('Giao dịch cần đối soát hoàn tiền');
-    expect(screen.queryByText(/Thanh toán Ký quỹ Thành công/i)).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Giao dịch cần đối soát' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Cần đối soát hoàn tiền');
+    expect(screen.queryByText('O.G Shop đang giữ tiền cho bạn')).not.toBeInTheDocument();
   });
 
   it('shows the server rejection for an invalid return', async () => {
     vi.mocked(paymentApi.verifyVnPayReturn).mockResolvedValue({ status: 'INVALID_SIGNATURE', orderId: null, txnRef: null, message: 'Chữ ký số không hợp lệ.' });
     show('vnp_TxnRef=invalid');
     expect(await screen.findByText('Chữ ký số không hợp lệ.')).toBeInTheDocument();
-    expect(screen.queryByText(/Thanh toán Ký quỹ Thành công/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('O.G Shop đang giữ tiền cho bạn')).not.toBeInTheDocument();
   });
 });

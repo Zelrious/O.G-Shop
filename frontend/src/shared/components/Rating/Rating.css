@@ -1,0 +1,2 @@
+.og-rating { display: inline-flex; gap: 2px; color: var(--og-text-muted); }
+.og-rating .is-on { color: var(--og-tag-hover); fill: var(--og-tag-fill); }

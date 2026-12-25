@@ -1,16 +1,14 @@
-import { Icon } from '../shared/components/Icon/Icon';
-import React, { useState, useEffect, useMemo, useContext } from 'react';
+import { useState, useEffect, useMemo, useContext } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { useCart, type CartItemLiveSnapshot } from '../shared/context';
+import { useCart, type CartItem, type CartItemLiveSnapshot } from '../shared/context';
+import { appliedOffer } from '../shared/context/CartContext';
 import { AuthContext } from '../features/auth/context';
-
-const CONDITION_MAP: Record<string, string> = {
-  LIKE_NEW: 'Như mới',
-  GOOD: 'Khá tốt',
-  FAIR: 'Chấp nhận được',
-  POOR: 'Có hao mòn',
-  FOR_PARTS: 'Lấy linh kiện',
-};
+import { CONDITION_LABELS, ProductCard, type ProductSummary, marketplaceApi } from '../features/marketplace';
+import { Button, ConfirmDialog, QuantityStepper } from '../shared/components';
+import { Icon } from '../shared/components/Icon/Icon';
+import { formatNumber, formatVnd } from '../shared/utils/currency';
+import './storefront.css';
+import './cart.css';
 
 export const CART_CHECKOUT_SELECTION_KEY = 'og_cart_checkout_selection';
 
@@ -18,7 +16,39 @@ function isItemUnavailable(snap?: CartItemLiveSnapshot): boolean {
   return snap?.status === 'OUT_OF_STOCK' || snap?.status === 'UNAVAILABLE' || snap?.status === 'BLOCKED';
 }
 
-export const CartPage: React.FC = () => {
+interface CartGroup { key: string; sellerName: string; items: CartItem[] }
+
+function groupBySeller(items: CartItem[]): CartGroup[] {
+  const groups = new Map<string, CartGroup>();
+  for (const item of items) {
+    const key = String(item.sellerId ?? item.sellerName ?? '');
+    const group = groups.get(key) ?? { key, sellerName: item.sellerName || 'Người bán', items: [] };
+    group.items.push(item);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
+
+/** Vài món mới để giỏ trống không phải ngõ cụt; không tải được thì ẩn. */
+function LatestProducts() {
+  const [items, setItems] = useState<ProductSummary[]>([]);
+  useEffect(() => {
+    let ignore = false;
+    marketplaceApi.getProducts({ sort: 'newest', size: 4 })
+      .then((page) => { if (!ignore) setItems(page.items); })
+      .catch(() => { /* Chỉ là gợi ý thêm. */ });
+    return () => { ignore = true; };
+  }, []);
+  if (items.length === 0) return null;
+  return (
+    <section className="og-cart__latest" aria-labelledby="cart-latest">
+      <h2 id="cart-latest" className="og-title-m">Mới lên chợ</h2>
+      <div className="og-items">{items.map((product) => <ProductCard key={product.productId} product={product} />)}</div>
+    </section>
+  );
+}
+
+export function CartPage() {
   const {
     items,
     totalCount,
@@ -36,7 +66,6 @@ export const CartPage: React.FC = () => {
     retryLastMutation,
     updateQuantity,
     removeFromCart,
-    clearCart,
     refreshCartItems,
     acknowledgePriceChange,
     syncQuantityToStock,
@@ -51,6 +80,8 @@ export const CartPage: React.FC = () => {
     const parsed = Number(raw);
     return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
   }, [searchParams]);
+
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // State: các sản phẩm được chọn (reset ngay khi đổi tài khoản / đăng xuất)
   const [selectedProductIds, setSelectedProductIds] = useState<Set<number>>(
@@ -96,15 +127,13 @@ export const CartPage: React.FC = () => {
 
   const selectedCount = selectedItems.length;
 
-  const getEffectiveUnitPrice = (productId: number, fallbackPrice: number): number => {
-    const snap = liveByProductId[productId];
-    return snap && snap.livePrice !== null ? snap.livePrice : fallbackPrice || 0;
-  };
+  const getListedUnitPrice = (item: CartItem): number => liveByProductId[item.productId]?.livePrice ?? (item.price || 0);
+  const getEffectiveUnitPrice = (item: CartItem): number => appliedOffer(item)?.price ?? getListedUnitPrice(item);
 
   const selectedAmount = useMemo(
     () =>
       selectedItems.reduce(
-        (sum, item) => sum + getEffectiveUnitPrice(item.productId, item.price) * Math.max(1, item.quantity ?? 1),
+        (sum, item) => sum + getEffectiveUnitPrice(item) * Math.max(1, item.quantity ?? 1),
         0
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -120,7 +149,7 @@ export const CartPage: React.FC = () => {
       const qty = Math.max(1, item.quantity ?? 1);
       if (snap.quantityAvailable > 0 && qty > snap.quantityAvailable) {
         insufficient.push(item.productId);
-      } else if ((snap.livePrice !== null && snap.livePrice !== item.price) || snap.returnPolicyChanged) {
+      } else if ((!appliedOffer(item) && snap.livePrice !== null && snap.livePrice !== item.price) || snap.returnPolicyChanged) {
         priceChanged.push(item.productId);
       }
     }
@@ -163,22 +192,26 @@ export const CartPage: React.FC = () => {
     });
   };
 
-  const handleDeleteSelected = () => {
-    if (selectedCount === 0) return;
-    if (window.confirm(`Bạn có chắc muốn xóa ${selectedCount} món đồ đã chọn khỏi giỏ hàng?`)) {
-      void (async () => {
-        for (const i of selectedItems) {
-          await removeFromCart(i.productId);
-        }
-        setSelectedProductIds(new Set());
-      })();
-    }
+  const deleteSelected = async () => {
+    setConfirmDelete(false);
+    for (const item of selectedItems) await removeFromCart(item.productId);
+  };
+
+  const toggleGroup = (group: CartGroup) => {
+    const ids = group.items.map((item) => item.productId).filter((id) => !isItemUnavailable(liveByProductId[id]));
+    const allSelected = ids.every((id) => selectedProductIds.has(id));
+    setSelectedProductIds((previous) => {
+      const next = new Set(previous);
+      ids.forEach((id) => (allSelected ? next.delete(id) : next.add(id)));
+      return next;
+    });
   };
 
   const handleCheckoutSelected = () => {
     if (hasBlockingCheckoutIssue) return;
     if (selectedCount === 1 && Math.max(1, selectedItems[0].quantity ?? 1) === 1) {
-      navigate(`/checkout?productId=${selectedItems[0].productId}`);
+      const offer = appliedOffer(selectedItems[0]);
+      navigate(`/checkout?productId=${selectedItems[0].productId}${offer ? `&offerId=${offer.offerId}` : ''}`);
       return;
     }
     const selectionPayload = selectedItems.map((item) => {
@@ -186,7 +219,8 @@ export const CartPage: React.FC = () => {
       return {
         productId: item.productId,
         quantity: Math.max(1, item.quantity ?? 1),
-        expectedUnitPrice: getEffectiveUnitPrice(item.productId, item.price),
+        expectedUnitPrice: getEffectiveUnitPrice(item),
+        acceptedOfferId: appliedOffer(item)?.offerId ?? null,
         expectedReturnAllowed: snap?.returnAllowed ?? item.returnAllowed ?? null,
         title: snap?.title || item.title,
       };
@@ -202,720 +236,179 @@ export const CartPage: React.FC = () => {
     navigate('/checkout?mode=cart', { state: { cartSelection: selectionPayload } });
   };
 
-  const formatPrice = (price: number) =>
-    new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(price);
+  const changes = [
+    affectedSelectedIssues.priceChanged.length > 0 && `${affectedSelectedIssues.priceChanged.length} món đổi giá hoặc chính sách trả`,
+    affectedSelectedIssues.insufficient.length > 0 && `${affectedSelectedIssues.insufficient.length} món không còn đủ số lượng`,
+    unavailableItems.length > 0 && `${unavailableItems.length} món đã hết hàng hoặc ngừng bán`,
+  ].filter(Boolean).join(', ');
 
-  return (
-    <div className="og-cart-page" style={{ maxWidth: '1140px', margin: '0 auto', padding: '24px 16px 60px' }}>
-      {/* Breadcrumb & Navigation */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.88rem', color: 'var(--og-color-text-muted)', marginBottom: '16px' }}>
-        <Link to="/" style={{ color: 'var(--og-color-text-secondary)', textDecoration: 'none' }}>
-          Trang chủ
-        </Link>
-        <span>/</span>
-        <span style={{ color: 'var(--og-color-text-primary)', fontWeight: 600 }}>Giỏ hàng</span>
-      </div>
+  if (!isCartReady) {
+    return <div className="og-store og-store--center" role="status"><span className="og-spinner" aria-hidden="true" /><p>Đang tải giỏ hàng…</p></div>;
+  }
 
-      {/* Page Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '20px' }}>
-        <div>
-          <h1 style={{ fontSize: '1.75rem', fontWeight: 800, margin: '0 0 6px', color: 'var(--og-color-text-primary)', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span>Giỏ Hàng Của Bạn</span>
-            {totalCount > 0 && (
-              <span style={{ fontSize: '0.9rem', fontWeight: 700, padding: '2px 10px', borderRadius: '12px', background: 'var(--og-color-primary-light)', color: 'var(--og-color-primary)' }}>
-                {totalCount} món
-              </span>
-            )}
-          </h1>
-          <p style={{ margin: 0, color: 'var(--og-color-text-secondary)', fontSize: '0.92rem' }}>
-            Giỏ hàng gắn riêng theo tài khoản của bạn. Thêm vào giỏ chưa giữ hàng hay cố định giá; hệ thống tự kiểm lại giá và tồn kho khi mở giỏ.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          {totalCount > 0 && (
-            <button
-              type="button"
-              className="og-button og-button--outline og-button--sm"
-              onClick={() => void refreshCartItems()}
-              disabled={refreshStatus === 'loading'}
-            >
-              {refreshStatus === 'loading' ? 'Đang kiểm tra giá & tồn…' : 'Kiểm tra lại giá & tồn'}
-            </button>
-          )}
-          <Link
-            to="/orders"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '8px 16px',
-              borderRadius: 'var(--og-radius-md)',
-              border: '1px solid var(--og-color-border)',
-              background: 'var(--og-color-surface)',
-              color: 'var(--og-color-text-primary)',
-              fontSize: '0.88rem',
-              fontWeight: 600,
-              textDecoration: 'none',
-              boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-            }}
-          >
-            <span><Icon name="package" style={{ width: '1em', height: '1em' }} /></span>
-            <span>Xem các đơn đã mua</span>
-          </Link>
-        </div>
-      </div>
-
-      {/* Syncing Status Banner */}
-      {isSyncing && (
-        <div
-          role="status"
-          data-testid="cart-syncing-banner"
-          style={{
-            padding: '10px 16px',
-            marginBottom: '14px',
-            borderRadius: 'var(--og-radius-md)',
-            background: '#eff6ff',
-            border: '1px solid #bfdbfe',
-            color: '#1e40af',
-            fontSize: '0.88rem',
-            fontWeight: 600,
-          }}
-        >
-          Đang đồng bộ thay đổi giỏ hàng với máy chủ…
-        </div>
-      )}
-
-      {/* Mutation Error Banner with Idempotent Retry */}
+  const notices = (
+    <>
+      {isSyncing && <p role="status" data-testid="cart-syncing-banner" className="og-sr-only">Đang lưu thay đổi giỏ hàng…</p>}
       {mutationError && (
-        <div
-          role="alert"
-          data-testid="cart-mutation-error"
-          style={{
-            padding: '14px 18px',
-            marginBottom: '16px',
-            borderRadius: 'var(--og-radius-md)',
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div>
-            <strong>Chưa đồng bộ được thao tác giỏ hàng:</strong> {mutationError}
-          </div>
-          <div style={{ display: 'flex', gap: 8 }}>
-            {canRetryMutation && (
-              <button
-                type="button"
-                className="og-button og-button--primary og-button--sm"
-                data-testid="cart-retry-mutation-btn"
-                onClick={() => void retryLastMutation()}
-                disabled={isSyncing}
-              >
-                Thử lại
-              </button>
-            )}
-            <button
-              type="button"
-              className="og-button og-button--outline og-button--sm"
-              onClick={clearMutationError}
-            >
-              Đóng
-            </button>
-          </div>
+        <div role="alert" data-testid="cart-mutation-error" className="og-notice og-notice--danger">
+          <Icon name="alert" /><p>{mutationError}</p>
+          {canRetryMutation && <Button size="sm" data-testid="cart-retry-mutation-btn" disabled={isSyncing} onClick={() => void retryLastMutation()}>Thử lại</Button>}
+          <Button variant="outline" size="sm" onClick={clearMutationError}>Đóng</Button>
         </div>
       )}
-
-      {/* Local Cart One-Time Import Summary */}
       {importNotice && (
-        <div
-          role="status"
-          data-testid="cart-import-notice"
-          style={{
-            padding: '14px 18px',
-            marginBottom: '16px',
-            borderRadius: 'var(--og-radius-md)',
-            background: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
-            fontSize: '0.88rem',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-            <div>
-              <strong>Đã đồng bộ giỏ hàng lưu cục bộ vào tài khoản:</strong>{' '}
-              {importNotice.importedCount > 0 && `${importNotice.importedCount} món đã nhập. `}
-              {importNotice.adjustedCount > 0 && `${importNotice.adjustedCount} món đã điều chỉnh số lượng theo tồn kho. `}
-              {importNotice.rejectedCount > 0 && `${importNotice.rejectedCount} món bị từ chối do không còn đủ điều kiện mua.`}
-            </div>
-            <button
-              type="button"
-              className="og-button og-button--outline og-button--sm"
-              onClick={dismissImportNotice}
-            >
-              Đã hiểu
-            </button>
-          </div>
-          {importNotice.outcomes.some((o) => o.status !== 'IMPORTED') && (
-            <ul style={{ margin: '8px 0 0 18px', padding: 0 }}>
-              {importNotice.outcomes
-                .filter((o) => o.status !== 'IMPORTED')
-                .map((o) => (
-                  <li key={o.productId}>
-                    Sản phẩm #{o.productId}: {o.message}
-                  </li>
-                ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {/* API Error Banner */}
-      {refreshStatus === 'error' && refreshError && (
-        <div
-          role="alert"
-          data-testid="cart-refresh-error"
-          style={{
-            padding: '14px 18px',
-            marginBottom: '18px',
-            borderRadius: 'var(--og-radius-md)',
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#991b1b',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
-        >
+        <div role="status" data-testid="cart-import-notice" className="og-notice og-notice--success">
+          <Icon name="check" />
           <div>
-            <strong>Chưa kiểm tra được giá và tồn kho hiện tại:</strong> {refreshError}
+            <p>
+              Giỏ hàng trên máy này đã chuyển vào tài khoản.{' '}
+              {importNotice.importedCount > 0 && `${importNotice.importedCount} món đã nhập. `}
+              {importNotice.adjustedCount > 0 && `${importNotice.adjustedCount} món đổi số lượng theo hàng còn lại. `}
+              {importNotice.rejectedCount > 0 && `${importNotice.rejectedCount} món bị từ chối vì không còn mua được.`}
+            </p>
+            {importNotice.outcomes.some((outcome) => outcome.status !== 'IMPORTED') && (
+              <ul>{importNotice.outcomes.filter((outcome) => outcome.status !== 'IMPORTED').map((outcome) => <li key={outcome.productId}>Món #{outcome.productId}: {outcome.message}</li>)}</ul>
+            )}
           </div>
-          <button
-            type="button"
-            className="og-button og-button--outline og-button--sm"
-            onClick={() => void refreshCartItems()}
-          >
-            Thử lại
-          </button>
+          <Button variant="outline" size="sm" onClick={dismissImportNotice}>Đã hiểu</Button>
         </div>
       )}
+      {refreshStatus === 'error' && refreshError && (
+        <div role="alert" data-testid="cart-refresh-error" className="og-notice og-notice--danger">
+          <Icon name="alert" /><p>Chưa kiểm tra được giá và số lượng hiện tại: {refreshError}</p>
+          <Button variant="outline" size="sm" onClick={() => void refreshCartItems()}>Thử lại</Button>
+        </div>
+      )}
+    </>
+  );
 
-      {/* Summary Notice for Changed/Unavailable Items */}
-      {refreshStatus === 'ready' &&
-        (unavailableItems.length > 0 ||
-          affectedSelectedIssues.insufficient.length > 0 ||
-          affectedSelectedIssues.priceChanged.length > 0) && (
-          <div
-            role="status"
-            data-testid="cart-validation-summary"
-            style={{
-              padding: '12px 16px',
-              marginBottom: '18px',
-              borderRadius: 'var(--og-radius-md)',
-              background: '#fffbeb',
-              border: '1px solid #fde68a',
-              color: '#92400e',
-              fontSize: '0.88rem',
-              lineHeight: 1.5,
-            }}
-          >
-            <strong>Một số sản phẩm trong giỏ vừa có thay đổi:</strong>{' '}
-            {affectedSelectedIssues.priceChanged.length > 0 &&
-              `${affectedSelectedIssues.priceChanged.length} món thay đổi giá. `}
-            {affectedSelectedIssues.insufficient.length > 0 &&
-              `${affectedSelectedIssues.insufficient.length} món có tồn kho thấp hơn số lượng bạn chọn. `}
-            {unavailableItems.length > 0 &&
-              `${unavailableItems.length} món đã hết hàng hoặc không còn mở bán (vẫn được giữ trong giỏ để bạn xem và gỡ).`}
+  if (totalCount === 0) {
+    return (
+      <div className="og-store og-cart">
+        <h1 className="og-title-l">Giỏ hàng</h1>
+        {notices}
+        <section className="og-panel og-cart__empty" data-testid="cart-empty-state">
+          <span><Icon name="cart" size={26} /></span>
+          <h2 className="og-title-m">Giỏ hàng đang trống</h2>
+          <p>Thêm món bạn thích để thanh toán cùng lúc.</p>
+          <Link to="/marketplace" className="og-button og-button--primary">Xem món đồ</Link>
+        </section>
+        <LatestProducts />
+      </div>
+    );
+  }
+
+  const renderItem = (item: CartItem) => {
+    const snap = liveByProductId[item.productId];
+    const unavailable = isItemUnavailable(snap);
+    const quantity = Math.max(1, item.quantity ?? 1);
+    const offer = appliedOffer(item);
+    const price = getEffectiveUnitPrice(item);
+    const priceChanged = Boolean(!unavailable && !offer && snap && snap.livePrice !== null && snap.livePrice !== item.price);
+    const policyChanged = Boolean(!unavailable && !priceChanged && snap?.returnPolicyChanged);
+    const insufficient = Boolean(snap && !unavailable && snap.quantityAvailable > 0 && quantity > snap.quantityAvailable);
+    const maxQuantity = snap && snap.quantityAvailable > 0 ? snap.quantityAvailable : item.maxQuantity ?? null;
+    const returnAllowed = snap?.returnAllowed ?? item.returnAllowed;
+    const title = snap?.title || item.title;
+    const meta = [
+      CONDITION_LABELS[item.condition] ?? item.condition,
+      returnAllowed === undefined || returnAllowed === null ? '' : returnAllowed ? 'nhận trả hàng' : 'không nhận trả',
+      snap && !unavailable && snap.quantityAvailable > 1 ? `còn ${formatNumber(snap.quantityAvailable)} món` : '',
+    ].filter(Boolean).join(', ');
+
+    return (
+      <li key={item.productId} className={`og-cart__item${unavailable ? ' is-off' : ''}`} data-testid={`cart-item-${item.productId}`} data-highlighted={highlightedProductId === item.productId || undefined}>
+        <input type="checkbox" className="og-check" aria-label={`Chọn ${title}`} checked={!unavailable && selectedProductIds.has(item.productId)} disabled={unavailable} onChange={() => handleToggleItem(item.productId)} />
+        <Link to={`/products/${item.productId}`} className="og-cart__photo" tabIndex={-1} aria-hidden="true">
+          {item.thumbnailUrl ? <img src={item.thumbnailUrl} alt="" /> : <Icon name="image" />}
+        </Link>
+        <div className="og-cart__name"><Link to={`/products/${item.productId}`}>{title}</Link><small>{meta}</small>
+          {offer && !unavailable && <span className="og-item__chip og-item__chip--agreed">Giá của bạn</span>}
+        </div>
+        <strong className="og-cart__price">
+          {formatVnd(price * quantity)}
+          {offer && !unavailable && <del>{formatVnd(getListedUnitPrice(item))}</del>}
+        </strong>
+        <QuantityStepper itemLabel={title} value={quantity} max={maxQuantity} disabled={unavailable} valueTestId={`cart-qty-${item.productId}`} onChange={(next) => updateQuantity(item.productId, next)} />
+        <button type="button" className="og-icon-button" aria-label={`Bỏ ${title} khỏi giỏ`} title="Bỏ khỏi giỏ" onClick={() => removeFromCart(item.productId)}><Icon name="trash" /></button>
+        {unavailable && (
+          <p className="og-cart__issue og-cart__issue--danger" data-testid={`cart-issue-${item.productId}`}>{snap?.status === 'OUT_OF_STOCK' ? 'Món này đã hết hàng.' : 'Tin này không còn mở bán.'}</p>
+        )}
+        {insufficient && snap && (
+          <div className="og-cart__issue og-cart__issue--danger" data-testid={`cart-issue-${item.productId}`}>
+            <span>Chỉ còn {formatNumber(snap.quantityAvailable)} món.</span>
+            <Button variant="outline" size="sm" onClick={() => syncQuantityToStock(item.productId)}>Giảm về {formatNumber(snap.quantityAvailable)}</Button>
           </div>
         )}
+        {!unavailable && !offer && item.agreedPrice != null && (
+          <div className="og-cart__issue" data-testid={`cart-offer-single-${item.productId}`}>
+            <span>Giá đã chốt {formatVnd(item.agreedPrice)} chỉ áp dụng khi mua 1 món.</span>
+            <Button variant="outline" size="sm" onClick={() => updateQuantity(item.productId, 1)}>Giảm về 1</Button>
+          </div>
+        )}
+        {(priceChanged || policyChanged) && (
+          <div className="og-cart__issue" data-testid={`cart-price-changed-${item.productId}`}>
+            <span>{priceChanged ? `Giá đã thay đổi từ ${formatVnd(item.price)}` : returnAllowed ? 'Người bán đã đổi sang nhận trả hàng.' : 'Người bán đã đổi sang không nhận trả hàng.'}</span>
+            <Button variant="outline" size="sm" onClick={() => acknowledgePriceChange(item.productId)}>{priceChanged ? 'Đồng ý giá mới' : 'Đồng ý'}</Button>
+          </div>
+        )}
+      </li>
+    );
+  };
 
-      {/* Escrow Guarantee Banner */}
-      <div
-        style={{
-          background: 'linear-gradient(135deg, rgba(29, 77, 56, 0.08) 0%, rgba(212, 160, 23, 0.08) 100%)',
-          border: '1px solid rgba(29, 77, 56, 0.2)',
-          borderRadius: 'var(--og-radius-md)',
-          padding: '14px 18px',
-          marginBottom: '24px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '12px',
-        }}
-      >
-        <span style={{ fontSize: '1.5rem' }}><Icon name="shield" style={{ width: '1em', height: '1em' }} /></span>
-        <div style={{ fontSize: '0.88rem', color: 'var(--og-color-text-primary)', lineHeight: 1.45 }}>
-          <strong>Bảo vệ ký quỹ 100% O.G Escrow:</strong> Tiền của bạn chỉ được chuyển cho người bán sau khi bạn đã nhận hàng và xác nhận món đồ đúng mô tả.
+  return (
+    <div className="og-store og-cart">
+      <h1 className="og-title-l">Giỏ hàng</h1>
+      <div className="og-cart__layout">
+        <div className="og-cart__list">
+          {notices}
+          {refreshStatus === 'ready' && changes && (
+            <p role="status" data-testid="cart-validation-summary" className="og-notice og-notice--warning"><Icon name="clock" /><span>{changes}. Xem lại trước khi đặt hàng.</span></p>
+          )}
+          <div className="og-cart__tools">
+            <label><input type="checkbox" className="og-check" checked={isAllSelected} disabled={selectableItems.length === 0} onChange={handleToggleSelectAll} />Chọn tất cả</label>
+            {selectedCount > 0 && <Button variant="ghost" size="sm" onClick={() => setConfirmDelete(true)}>Xóa món đã chọn</Button>}
+          </div>
+          {groupBySeller(items).map((group) => {
+            const available = group.items.filter((item) => !isItemUnavailable(liveByProductId[item.productId]));
+            return (
+              <section key={group.key} className="og-panel" aria-label={`Món của ${group.sellerName}`}>
+                <label className="og-cart__seller">
+                  <input type="checkbox" className="og-check" disabled={available.length === 0} checked={available.length > 0 && available.every((item) => selectedProductIds.has(item.productId))} onChange={() => toggleGroup(group)} />
+                  {group.sellerName}
+                </label>
+                <ul>{group.items.map(renderItem)}</ul>
+              </section>
+            );
+          })}
         </div>
+
+        <aside className="og-panel og-cart__summary" aria-labelledby="cart-summary">
+          <h2 id="cart-summary" className="og-title-s">Tóm tắt</h2>
+          <dl>
+            <div><dt>Đã chọn</dt><dd>{formatNumber(selectedCount)} món</dd></div>
+            <div><dt>Phí giao</dt><dd>Tính khi đặt hàng</dd></div>
+            <div className="og-cart__total"><dt>Tạm tính</dt><dd data-testid="cart-reference-total">{formatVnd(selectedAmount)}</dd></div>
+          </dl>
+          <Button fullWidth data-testid="cart-checkout-btn" disabled={hasBlockingCheckoutIssue} onClick={handleCheckoutSelected}>Đặt hàng</Button>
+          {affectedSelectedIssues.insufficient.length > 0 && <p>Giảm số lượng về mức còn lại trước khi đặt hàng.</p>}
+          {affectedSelectedIssues.priceChanged.length > 0 && <p>Đồng ý thay đổi của từng món trước khi đặt hàng.</p>}
+          {!authContext?.isAuthenticated && <p>Đăng nhập để đặt hàng. Giỏ này sẽ được giữ lại.</p>}
+        </aside>
       </div>
 
-      {!isCartReady ? (
-        <div role="status" style={{ padding: 40, textAlign: 'center', color: 'var(--og-color-text-secondary)' }}>
-          Đang tải giỏ hàng theo phiên đăng nhập…
-        </div>
-      ) : totalCount === 0 ? (
-        /* Empty State */
-        <div
-          data-testid="cart-empty-state"
-          style={{
-            textAlign: 'center',
-            padding: '80px 20px',
-            background: 'var(--og-color-surface)',
-            borderRadius: 'var(--og-radius-lg)',
-            border: '1px dashed var(--og-color-border)',
-          }}
-        >
-          <div style={{ fontSize: '4rem', marginBottom: '16px' }}><Icon name="cart" style={{ width: '1em', height: '1em' }} /></div>
-          <h2 style={{ fontSize: '1.4rem', fontWeight: 700, margin: '0 0 8px', color: 'var(--og-color-text-primary)' }}>
-            Giỏ hàng của bạn đang trống
-          </h2>
-          <p style={{ margin: '0 0 24px', color: 'var(--og-color-text-secondary)', fontSize: '0.95rem', maxWidth: '480px', marginLeft: 'auto', marginRight: 'auto' }}>
-            Bạn chưa thêm món đồ nào vào giỏ. Hãy ghé qua Chợ Đồ Cũ để tìm kiếm những món đồ chất lượng với giá tốt!
-          </p>
-          <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', flexWrap: 'wrap' }}>
-            <Link
-              to="/marketplace"
-              className="og-button og-button--primary"
-              style={{ textDecoration: 'none', padding: '10px 24px' }}
-            >
-              Khám phá Chợ Đồ Cũ
-            </Link>
-            <Link
-              to="/orders"
-              className="og-button og-button--ghost"
-              style={{ textDecoration: 'none', padding: '10px 20px' }}
-            >
-              Xem đơn hàng đã mua
-            </Link>
-          </div>
-        </div>
-      ) : (
-        /* Cart Contents */
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '24px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 340px', gap: '24px', alignItems: 'start' }}>
-            {/* Items Column */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              {/* Select All & Batch Actions Bar */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '12px 16px',
-                  background: 'var(--og-color-surface)',
-                  borderRadius: 'var(--og-radius-md)',
-                  border: '1px solid var(--og-color-border)',
-                }}
-              >
-                <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '0.92rem', fontWeight: 600, color: 'var(--og-color-text-primary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={isAllSelected}
-                    disabled={selectableItems.length === 0}
-                    onChange={handleToggleSelectAll}
-                    style={{ width: '18px', height: '18px', accentColor: 'var(--og-color-primary)', cursor: selectableItems.length === 0 ? 'not-allowed' : 'pointer' }}
-                  />
-                  <span>Chọn tất cả khả dụng ({selectableItems.length} / {totalCount} món)</span>
-                </label>
-
-                {selectedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteSelected}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#ef4444',
-                      fontSize: '0.85rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                    }}
-                  >
-                    <span>Xóa các món đã chọn ({selectedCount})</span>
-                  </button>
-                )}
-              </div>
-
-              {items.map((item) => {
-                const snap = liveByProductId[item.productId];
-                const unavailable = isItemUnavailable(snap);
-                const isHighlighted = highlightedProductId === item.productId;
-                const qty = Math.max(1, item.quantity ?? 1);
-                const livePrice = getEffectiveUnitPrice(item.productId, item.price);
-                const priceChanged = Boolean(snap && snap.livePrice !== null && snap.livePrice !== item.price);
-                const insufficientStock = Boolean(
-                  snap && !unavailable && snap.quantityAvailable > 0 && qty > snap.quantityAvailable
-                );
-                const effectiveMaxQty =
-                  snap && snap.quantityAvailable > 0
-                    ? snap.quantityAvailable
-                    : item.maxQuantity ?? null;
-
-                return (
-                  <div
-                    key={item.productId}
-                    data-testid={`cart-item-${item.productId}`}
-                    data-highlighted={isHighlighted ? 'true' : undefined}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '16px',
-                      padding: '16px',
-                      background: unavailable ? '#f8fafc' : 'var(--og-color-surface)',
-                      opacity: unavailable ? 0.85 : 1,
-                      borderRadius: 'var(--og-radius-md)',
-                      border: isHighlighted
-                        ? '2px solid #d97706'
-                        : unavailable || insufficientStock
-                          ? '1px solid #f87171'
-                          : priceChanged
-                            ? '1px solid #f59e0b'
-                            : selectedProductIds.has(item.productId)
-                              ? '1px solid var(--og-color-primary)'
-                              : '1px solid var(--og-color-border)',
-                      boxShadow: isHighlighted
-                        ? '0 0 0 3px rgba(217, 119, 6, 0.18)'
-                        : '0 2px 8px rgba(0,0,0,0.03)',
-                      transition: 'border-color 0.15s ease',
-                    }}
-                  >
-                    {/* Item Selection Checkbox */}
-                    <label style={{ display: 'flex', alignItems: 'center', cursor: unavailable ? 'not-allowed' : 'pointer', flexShrink: 0 }}>
-                      <input
-                        type="checkbox"
-                        checked={!unavailable && selectedProductIds.has(item.productId)}
-                        disabled={unavailable}
-                        onChange={() => handleToggleItem(item.productId)}
-                        aria-label={`Chọn sản phẩm ${item.title}`}
-                        style={{ width: '18px', height: '18px', accentColor: 'var(--og-color-primary)', cursor: unavailable ? 'not-allowed' : 'pointer' }}
-                      />
-                    </label>
-
-                    {/* Thumbnail */}
-                    <Link
-                      to={`/products/${item.productId}`}
-                      style={{
-                        width: '90px',
-                        height: '90px',
-                        borderRadius: 'var(--og-radius-sm)',
-                        overflow: 'hidden',
-                        flexShrink: 0,
-                        background: 'var(--og-color-bg-subtle)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      {item.thumbnailUrl ? (
-                        <img
-                          src={item.thumbnailUrl}
-                          alt={item.title}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
-                      ) : (
-                        <span style={{ fontSize: '2rem' }}><Icon name="package" style={{ width: '1em', height: '1em' }} /></span>
-                      )}
-                    </Link>
-
-                    {/* Details */}
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', flexWrap: 'wrap' }}>
-                        <span
-                          style={{
-                            fontSize: '0.75rem',
-                            padding: '2px 6px',
-                            borderRadius: '4px',
-                            background: 'var(--og-color-primary-light)',
-                            color: 'var(--og-color-primary)',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {CONDITION_MAP[item.condition] || item.condition}
-                        </span>
-                        {snap && !unavailable && (
-                          <span style={{ fontSize: '0.76rem', color: 'var(--og-color-text-secondary)' }}>
-                            Còn <strong>{snap.quantityAvailable}</strong> sản phẩm
-                          </span>
-                        )}
-                        {item.location && (
-                          <span style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>
-                            {item.location}
-                          </span>
-                        )}
-                      </div>
-
-                      <Link
-                        to={`/products/${item.productId}`}
-                        style={{
-                          fontSize: '1rem',
-                          fontWeight: 700,
-                          color: 'var(--og-color-text-primary)',
-                          textDecoration: 'none',
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
-                          overflow: 'hidden',
-                          marginBottom: '6px',
-                        }}
-                      >
-                        {snap?.title || item.title}
-                      </Link>
-
-                      {item.sellerName && (
-                        <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', marginBottom: '8px' }}>
-                          Người bán: <strong>{item.sellerName}</strong>
-                        </div>
-                      )}
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-                          <div style={{ fontSize: '1.15rem', fontWeight: 800, color: unavailable ? '#64748b' : 'var(--og-color-primary)' }}>
-                            {formatPrice(livePrice * qty)}
-                          </div>
-                          {priceChanged && (
-                            <span style={{ fontSize: '0.84rem', color: '#94a3b8', textDecoration: 'line-through' }}>
-                              {formatPrice(item.price * qty)}
-                            </span>
-                          )}
-                        </div>
-
-                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', border: '1px solid var(--og-color-border)', borderRadius: '8px', padding: '2px 6px' }}>
-                          <button
-                            type="button"
-                            aria-label={`Giảm số lượng ${item.title}`}
-                            disabled={unavailable || qty <= 1}
-                            onClick={() => updateQuantity(item.productId, Math.max(1, qty - 1))}
-                            style={{ border: 'none', background: 'none', cursor: unavailable || qty <= 1 ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: unavailable || qty <= 1 ? 0.4 : 1 }}
-                          >
-                            −
-                          </button>
-                          <span data-testid={`cart-qty-${item.productId}`} style={{ fontSize: '0.88rem', fontWeight: 700, minWidth: '20px', textAlign: 'center' }}>
-                            {qty}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={`Tăng số lượng ${item.title}`}
-                            disabled={unavailable || (effectiveMaxQty !== null && qty >= effectiveMaxQty)}
-                            onClick={() => updateQuantity(item.productId, qty + 1)}
-                            style={{ border: 'none', background: 'none', cursor: unavailable || (effectiveMaxQty !== null && qty >= effectiveMaxQty) ? 'not-allowed' : 'pointer', fontWeight: 700, padding: '0 4px', opacity: unavailable || (effectiveMaxQty !== null && qty >= effectiveMaxQty) ? 0.4 : 1 }}
-                          >
-                            +
-                          </button>
-                        </div>
-
-                        {(snap?.returnAllowed ?? item.returnAllowed) !== undefined && (
-                          <span style={{ fontSize: '0.75rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px', background: (snap?.returnAllowed ?? item.returnAllowed) ? 'rgba(22,163,74,0.12)' : 'rgba(234,88,12,0.12)', color: (snap?.returnAllowed ?? item.returnAllowed) ? '#15803d' : '#c2410c' }}>
-                            {(snap?.returnAllowed ?? item.returnAllowed) ? 'Cho phép trả hàng' : 'Không cho trả hàng'}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Per-item Live Validation Banners */}
-                      {unavailable && (
-                        <div
-                          data-testid={`cart-issue-${item.productId}`}
-                          style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: '#fee2e2', color: '#991b1b', fontSize: '0.82rem', fontWeight: 600 }}
-                        >
-                          {snap?.status === 'OUT_OF_STOCK'
-                            ? 'Sản phẩm đã hết hàng. Bạn có thể gỡ khỏi giỏ.'
-                            : 'Tin đăng không còn mở bán (đã ẩn, đã bán hoặc bị gỡ). Bạn có thể xem và gỡ khỏi giỏ.'}
-                        </div>
-                      )}
-
-                      {insufficientStock && snap && (
-                        <div
-                          data-testid={`cart-issue-${item.productId}`}
-                          style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: '#fee2e2', color: '#991b1b', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
-                        >
-                          <span>
-                            <strong>Tồn kho giảm:</strong> Chỉ còn <strong>{snap.quantityAvailable}</strong> sản phẩm (đang chọn {qty}).
-                          </span>
-                          <button
-                            type="button"
-                            className="og-button og-button--outline og-button--sm"
-                            onClick={() => syncQuantityToStock(item.productId)}
-                          >
-                            Giảm về {snap.quantityAvailable}
-                          </button>
-                        </div>
-                      )}
-
-                      {priceChanged && !unavailable && snap && snap.livePrice !== null && (
-                        <div
-                          data-testid={`cart-price-changed-${item.productId}`}
-                          style={{ marginTop: 8, padding: '6px 10px', borderRadius: 6, background: '#fef3c7', color: '#92400e', fontSize: '0.82rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}
-                        >
-                          <span>
-                            <strong>Giá đã thay đổi:</strong> {formatPrice(item.price)} → <strong>{formatPrice(snap.livePrice)}</strong> / món.
-                          </span>
-                          <button
-                            type="button"
-                            className="og-button og-button--outline og-button--sm"
-                            onClick={() => acknowledgePriceChange(item.productId)}
-                          >
-                            Xác nhận giá mới
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Item Actions */}
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', flexShrink: 0 }}>
-                      <button
-                        type="button"
-                        className="og-button og-button--primary og-button--sm"
-                        disabled={unavailable || insufficientStock || priceChanged || refreshStatus === 'error'}
-                        onClick={() => navigate(`/checkout?productId=${item.productId}`)}
-                        style={{ whiteSpace: 'nowrap', opacity: unavailable || insufficientStock || priceChanged || refreshStatus === 'error' ? 0.5 : 1 }}
-                      >
-                        Mua ngay
-                      </button>
-                      <button
-                        type="button"
-                        className="og-button og-button--ghost og-button--sm"
-                        onClick={() => removeFromCart(item.productId)}
-                        style={{ color: '#ef4444', borderColor: 'transparent' }}
-                        title="Xóa khỏi giỏ hàng"
-                      >
-                        ✕ Bỏ món này
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
-                <Link
-                  to="/marketplace"
-                  style={{ fontSize: '0.88rem', color: 'var(--og-color-primary)', textDecoration: 'none', fontWeight: 600 }}
-                >
-                  ← Tiếp tục tìm kiếm đồ cũ
-                </Link>
-                <button
-                  type="button"
-                  onClick={clearCart}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--og-color-text-muted)',
-                    fontSize: '0.85rem',
-                    cursor: 'pointer',
-                    textDecoration: 'underline',
-                  }}
-                >
-                  Xóa tất cả ({totalCount})
-                </button>
-              </div>
-            </div>
-
-            {/* Cart Summary Card */}
-            <div
-              style={{
-                background: 'var(--og-color-surface)',
-                borderRadius: 'var(--og-radius-lg)',
-                border: '1px solid var(--og-color-border)',
-                padding: '20px',
-                boxShadow: '0 4px 14px rgba(0,0,0,0.04)',
-                position: 'sticky',
-                top: '90px',
-              }}
-            >
-              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, margin: '0 0 16px', color: 'var(--og-color-text-primary)' }}>
-                Tóm tắt giỏ hàng
-              </h2>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '10px', fontSize: '0.9rem', color: 'var(--og-color-text-secondary)' }}>
-                <span>Đã chọn:</span>
-                <span style={{ fontWeight: 700, color: selectedCount > 0 ? 'var(--og-color-primary)' : 'var(--og-color-text-muted)' }}>
-                  {selectedCount} / {totalCount} món đồ
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '16px', fontSize: '0.9rem', color: 'var(--og-color-text-secondary)' }}>
-                <span>Phí vận chuyển:</span>
-                <span style={{ color: 'var(--og-color-text-muted)' }}>Tính khi thanh toán</span>
-              </div>
-
-              <div
-                style={{
-                  borderTop: '1px solid var(--og-color-border)',
-                  paddingTop: '14px',
-                  marginBottom: '20px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'baseline',
-                }}
-              >
-                <span style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--og-color-text-primary)' }}>Tổng tiền tham khảo:</span>
-                <span data-testid="cart-reference-total" style={{ fontSize: '1.35rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
-                  {formatPrice(selectedAmount)}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <button
-                  type="button"
-                  data-testid="cart-checkout-btn"
-                  className="og-button og-button--primary"
-                  disabled={hasBlockingCheckoutIssue}
-                  onClick={handleCheckoutSelected}
-                  style={{
-                    width: '100%',
-                    height: '46px',
-                    fontSize: '1rem',
-                    fontWeight: 700,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px',
-                    boxShadow: !hasBlockingCheckoutIssue ? '0 4px 12px rgba(0,0,0,0.15)' : 'none',
-                    cursor: !hasBlockingCheckoutIssue ? 'pointer' : 'not-allowed',
-                    opacity: !hasBlockingCheckoutIssue ? 1 : 0.6,
-                  }}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                  </svg>
-                  <span>Mua hàng ({selectedCount} món đã chọn)</span>
-                </button>
-
-                {affectedSelectedIssues.insufficient.length > 0 && (
-                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#b91c1c', fontWeight: 600 }}>
-                    Vui lòng giảm số lượng về mức tồn kho còn lại trước khi đặt hàng.
-                  </p>
-                )}
-                {affectedSelectedIssues.priceChanged.length > 0 && (
-                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#92400e', fontWeight: 600 }}>
-                    Vui lòng xác nhận giá mới của sản phẩm trước khi chuyển sang đặt hàng.
-                  </p>
-                )}
-
-                <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--og-color-text-muted)', lineHeight: 1.4 }}>
-                  Hệ thống tự động gom các món cùng người bán &amp; cùng chính sách trả thành một đơn, và gom các đơn đủ điều kiện vào cùng nhóm thanh toán.
-                </p>
-                <Link
-                  to="/marketplace"
-                  className="og-button og-button--outline"
-                  style={{ textDecoration: 'none', textAlign: 'center', width: '100%', boxSizing: 'border-box' }}
-                >
-                  Mua thêm đồ khác
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ConfirmDialog
+        isOpen={confirmDelete}
+        title="Xóa món đã chọn?"
+        message={`${selectedCount} món sẽ được bỏ khỏi giỏ hàng.`}
+        confirmText="Xóa"
+        cancelText="Giữ lại"
+        variant="danger"
+        onConfirm={() => void deleteSelected()}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
   );
-};
+}
 
 export default CartPage;

@@ -44,14 +44,7 @@ export const VerificationStatusCard: React.FC<VerificationStatusCardProps> = ({
         {getStatusBadge()}
       </div>
 
-      <div
-        style={{
-          backgroundColor: 'var(--og-color-surface-subtle)',
-          padding: '16px',
-          borderRadius: 'var(--og-radius-md)',
-          marginBottom: '16px',
-          fontSize: '0.9rem',
-        }}
+      <div style={{ backgroundColor: 'var(--og-color-surface-subtle)', padding: '16px', borderRadius: 'var(--og-radius-md)', marginBottom: '16px' }}
       >
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px' }}>
           <div>
@@ -83,7 +76,7 @@ export const VerificationStatusCard: React.FC<VerificationStatusCardProps> = ({
       </div>
 
       {record.status === 'REJECTED' && record.rejectionReason && (
-        <div style={{ color: 'var(--og-color-danger)', marginBottom: '16px', fontSize: '0.9rem' }}>
+        <div style={{ color: 'var(--og-color-danger)', marginBottom: '16px' }}>
           <strong>Lý do từ chối:</strong> {record.rejectionReason}
         </div>
       )}
@@ -95,7 +88,7 @@ export const VerificationStatusCard: React.FC<VerificationStatusCardProps> = ({
       )}
 
       {record.status === 'VERIFIED' && (
-        <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--og-color-success)' }}>
+        <p style={{ margin: 0, color: 'var(--og-color-success)' }}>
           ✓ Danh tính của bạn đã được đối chiếu an toàn. Bạn có toàn quyền đăng bán và quản lý sản phẩm.
         </p>
       )}

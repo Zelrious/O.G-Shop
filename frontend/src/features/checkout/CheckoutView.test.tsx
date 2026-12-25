@@ -105,11 +105,10 @@ describe('CheckoutView Component - ADDR-03 GHN Blocking & Cascading Select', () 
       expect(screen.getByText('Áo khoác Vintage')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('✓ Chuẩn GHN')).toBeInTheDocument();
+    expect(screen.queryByText('Chưa chuẩn GHN')).not.toBeInTheDocument();
 
-    const confirmButton = screen.getByRole('button', { name: /Xác nhận Mua ngay/i });
+    const confirmButton = screen.getByRole('button', { name: 'Đặt hàng và thanh toán' });
     expect(confirmButton).toBeEnabled();
-    expect(confirmButton).not.toHaveTextContent('Cần chọn địa chỉ chuẩn hóa GHN');
   });
 
   it('Vô hiệu hóa nút đặt hàng và hiển thị cảnh báo khi địa chỉ nhận hàng thiếu mã GHN (Legacy Address)', async () => {
@@ -127,16 +126,13 @@ describe('CheckoutView Component - ADDR-03 GHN Blocking & Cascading Select', () 
       expect(screen.getByText('Áo khoác Vintage')).toBeInTheDocument();
     });
 
-    expect(screen.getByText('⚠️ Chưa chuẩn GHN')).toBeInTheDocument();
+    expect(screen.getByText('Chưa chuẩn GHN')).toBeInTheDocument();
     expect(
-      screen.getByText(/Địa chỉ nhận hàng đang chọn chưa chuẩn hóa theo mã bưu chính GHN/i)
+      screen.getByText(/Địa chỉ này thiếu quận, phường theo GHN nên chưa giao được/i)
     ).toBeInTheDocument();
 
-    const confirmButton = screen.getByRole('button', { name: /Cần chọn địa chỉ chuẩn hóa GHN/i });
+    const confirmButton = screen.getByRole('button', { name: 'Cần địa chỉ giao được' });
     expect(confirmButton).toBeDisabled();
-    expect(
-      screen.getByText(/Địa chỉ nhận hàng chưa chuẩn hóa GHN\. Vui lòng chọn địa chỉ hợp lệ hoặc thêm địa chỉ mới để tiếp tục\./i)
-    ).toBeInTheDocument();
   });
 
   it('Hỗ trợ thêm địa chỉ mới với Cascading Select 3 cấp từ profileApi', async () => {
@@ -151,17 +147,26 @@ describe('CheckoutView Component - ADDR-03 GHN Blocking & Cascading Select', () 
     );
 
     await waitFor(() => {
-      expect(screen.getByText('+ Thêm địa chỉ mới')).toBeInTheDocument();
+      expect(screen.getByText('Thêm địa chỉ mới')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByText('+ Thêm địa chỉ mới'));
+    fireEvent.click(screen.getByText('Thêm địa chỉ mới'));
 
     await waitFor(() => {
       expect(profileApi.getProvinces).toHaveBeenCalled();
     });
 
-    expect(screen.getByText('-- Chọn Tỉnh/Thành --')).toBeInTheDocument();
-    expect(screen.getByText('TP. Hồ Chí Minh')).toBeInTheDocument();
+    const pick = async (label: RegExp, option: string) => {
+      const trigger = screen.getByRole('combobox', { name: label });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole('option', { name: option }));
+    };
+    await pick(/Tỉnh, thành phố/, 'TP. Hồ Chí Minh');
+    expect(profileApi.getDistricts).toHaveBeenCalledWith(202);
+    await pick(/Quận, huyện/, 'Quận 1');
+    expect(profileApi.getWards).toHaveBeenCalledWith(1442);
+    await pick(/Phường, xã/, 'Phường Bến Nghé');
   });
 });
 
@@ -185,7 +190,7 @@ describe('CheckoutView Component - lỗi đặt hàng hiển thị cạnh nút x
       </AuthContext.Provider>
     );
 
-    const confirmButton = await screen.findByRole('button', { name: /Xác nhận Mua ngay/i });
+    const confirmButton = await screen.findByRole('button', { name: 'Đặt hàng và thanh toán' });
     fireEvent.click(confirmButton);
 
     const alert = await screen.findByRole('alert');
@@ -248,7 +253,7 @@ describe('CheckoutView Component - UC08 Quick Face Auth for High Value Checkout'
     });
 
     // Click confirm button should open QuickFaceAuthModal
-    const confirmButton = screen.getByRole('button', { name: /Xác nhận Mua ngay/i });
+    const confirmButton = screen.getByRole('button', { name: 'Đặt hàng và thanh toán' });
     fireEvent.click(confirmButton);
 
     await waitFor(() => {
@@ -294,7 +299,7 @@ describe('CheckoutView Component - UC08 Quick Face Auth for High Value Checkout'
       expect(screen.getByText('Áo khoác Vintage')).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt hàng và thanh toán' }));
 
     // Find QuickFaceAuthModal and call its onSuccess callback
     await waitFor(() => {
@@ -364,15 +369,15 @@ describe('CheckoutView Component - UC22 O.G Xu Redemption (TASK-0132)', () => {
       expect(screen.getByTestId('checkout-coins-card')).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/500\.000 xu/i)).toBeInTheDocument();
-    expect(screen.getByText(/350\.000 xu/i)).toBeInTheDocument();
+    expect(screen.getByText(/500,000 xu/i)).toBeInTheDocument();
+    expect(screen.getByText(/tối đa 350,000 xu/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Dùng tối đa' }));
 
-    expect(screen.getByTestId('checkout-summary-coins-row')).toHaveTextContent('-350.000 đ');
-    expect(screen.getByTestId('checkout-summary-total')).toHaveTextContent('30.000 đ');
+    expect(screen.getByTestId('checkout-summary-coins-row')).toHaveTextContent('-350,000 VNĐ');
+    expect(screen.getByTestId('checkout-summary-total')).toHaveTextContent('30,000 VNĐ');
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt hàng và thanh toán' }));
 
     await waitFor(() => {
       expect(buyNowSpy).toHaveBeenCalledWith(
@@ -425,7 +430,7 @@ describe('CheckoutView Component - UC22 O.G Xu Redemption (TASK-0132)', () => {
     const coinInput = (await screen.findByLabelText('Số xu muốn sử dụng')) as HTMLInputElement;
     fireEvent.change(coinInput, { target: { value: '999999' } });
     expect(coinInput.value).toBe('350000');
-    expect(screen.getByText(/Tối đa có thể dùng 350\.000 xu/i)).toBeInTheDocument();
+    expect(screen.getByText(/tối đa.*350,000 xu/i)).toBeInTheDocument();
 
     // Apply voucher that reduces goods payable from 350k to 300k -> coins auto-clamped to 300k
     const voucherBox = screen.getByPlaceholderText(/Nhập mã/i);
@@ -435,7 +440,7 @@ describe('CheckoutView Component - UC22 O.G Xu Redemption (TASK-0132)', () => {
     await waitFor(() => {
       expect(coinInput.value).toBe('300000');
     });
-    expect(screen.getByText(/tự động điều chỉnh từ 350\.000 xu xuống 300\.000 xu/i)).toBeInTheDocument();
-    expect(screen.getByTestId('checkout-summary-total')).toHaveTextContent('30.000 đ');
+    expect(screen.getByText(/từ 350,000 xu xuống 300,000 xu/i)).toBeInTheDocument();
+    expect(screen.getByTestId('checkout-summary-total')).toHaveTextContent('30,000 VNĐ');
   });
 });

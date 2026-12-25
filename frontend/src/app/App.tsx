@@ -1,7 +1,8 @@
-import { BrowserRouter, Routes, Route, Link, Outlet } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Outlet } from 'react-router-dom';
 import { AuthProvider } from '../features/auth';
 import { NotificationsPage } from '../pages/NotificationsPage';
 import { SystemComplaintsPage } from '../pages/SystemComplaintsPage';
+import { AccountHubPage } from '../pages/AccountHubPage';
 import { AccountStatusPage } from '../pages/AccountStatusPage';
 import { VouchersPage } from '../pages/VouchersPage';
 import { MessagesPage } from '../pages/MessagesPage';
@@ -10,6 +11,7 @@ import { SellerListingReviewPage } from '../pages/SellerListingReviewPage';
 import { ThemeProvider, I18nProvider, DemoProvider, CartProvider } from '../shared/context';
 import { ShowcaseApp } from '../features/showcase/ShowcaseApp';
 import { ProtectedRoute } from './ProtectedRoute';
+import { AccountLayout } from '../shared/layout/AccountLayout';
 import {
   AppLayout,
   GuestLayout,
@@ -61,25 +63,13 @@ import {
 } from '../pages';
 import { SellerDashboardPage } from '../pages/seller/SellerDashboardPage';
 import { SellerSettingsPage } from '../pages/seller/SellerSettingsPage';
+import { NotFoundPage } from '../pages/NotFoundPage';
 import { PublicSellerProfilePage } from '../pages/PublicSellerProfilePage';
 import './styles.css';
 import './ui-theme.css';
+import './user-theme.css';
 import { ChatProvider } from '../features/chat-offer/ChatProvider';
 import { RouteExperience } from './RouteExperience';
-
-function NotFoundPage() {
-  return (
-    <div style={{ textAlign: 'center', padding: '80px 20px' }}>
-      <h1 style={{ fontSize: '3rem', margin: '0 0 12px', color: 'var(--og-color-primary)' }}>404</h1>
-      <p style={{ color: 'var(--og-color-text-secondary)', marginBottom: '24px' }}>
-        Trang bạn tìm kiếm không tồn tại hoặc đã được di chuyển.
-      </p>
-      <Link to="/" className="og-button og-button--primary">
-        Về Trang Chủ
-      </Link>
-    </div>
-  );
-}
 
 export function App() {
   return (
@@ -101,93 +91,35 @@ export function App() {
 
                   {/* 2. Main Public & Buyer Marketplace Layout Shell */}
                   <Route element={<AppLayout />}>
-                    <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
-                    <Route path="/system-complaints" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><SystemComplaintsPage /></ProtectedRoute>} />
-                    <Route path="/account/status" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><AccountStatusPage /></ProtectedRoute>} />
-                    <Route path="/messages" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><MessagesPage /></ProtectedRoute>} />
-                    <Route path="/blocked" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><BlockedBuyersPage /></ProtectedRoute>} />
                     <Route path="/" element={<HomePage />} />
                     <Route path="/marketplace" element={<MarketplacePage />} />
-                    <Route path="/vouchers" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><VouchersPage /></ProtectedRoute>} />
                     <Route path="/products/:productId" element={<ProductDetailPage />} />
                     <Route path="/sellers/:sellerId" element={<PublicSellerProfilePage />} />
                     <Route path="/cart" element={<CartPage />} />
-                  <Route
-                    path="/checkout"
-                    element={
-                      <ProtectedRoute allowedRoles={['BUYER', 'SELLER']}>
-                        <CheckoutPage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/checkout/payment"
-                    element={
-                      <ProtectedRoute allowedRoles={['BUYER', 'SELLER']}>
-                        <PaymentPage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/payment/vnpay-return"
-                    element={
-                      <ProtectedRoute>
-                        <VnPayReturnPage />
-                      </ProtectedRoute>
-                    }
-                  />
+                    <Route path="/messages" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><MessagesPage /></ProtectedRoute>} />
+                    <Route path="/checkout" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><CheckoutPage /></ProtectedRoute>} />
+                    <Route path="/checkout/payment" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><PaymentPage /></ProtectedRoute>} />
+                    <Route path="/payment/vnpay-return" element={<ProtectedRoute><VnPayReturnPage /></ProtectedRoute>} />
+                    <Route path="/ekyc/verification" element={<ProtectedRoute><SellerVerificationPage /></ProtectedRoute>} />
+                    <Route path="/seller-verification" element={<ProtectedRoute><SellerVerificationPage /></ProtectedRoute>} />
 
-                  <Route path="/payment/vnpay-return" element={
-                    <ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><VnPayReturnPage /></ProtectedRoute>
-                  } />
-
-                  {/* Buyer Orders Management */}
-                  <Route
-                    path="/orders"
-                    element={
-                      <ProtectedRoute allowedRoles={['BUYER', 'SELLER']}>
-                        <BuyerOrdersPage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/orders/:orderId"
-                    element={
-                      <ProtectedRoute allowedRoles={['BUYER', 'SELLER']}>
-                        <BuyerOrderDetailPage />
-                      </ProtectedRoute>
-                    }
-                  />
-
-                  {/* Profile & Identity Verification */}
-                  <Route
-                    path="/profile"
-                    element={
-                      <ProtectedRoute>
-                        <ProfilePage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/ekyc/verification"
-                    element={
-                      <ProtectedRoute>
-                        <SellerVerificationPage />
-                      </ProtectedRoute>
-                    }
-                  />
-                  <Route
-                    path="/seller-verification"
-                    element={
-                      <ProtectedRoute>
-                        <SellerVerificationPage />
-                      </ProtectedRoute>
-                    }
-                  />
+                    {/* Khu tài khoản: chung một menu bên */}
+                    <Route element={<AccountLayout />}>
+                      <Route path="/orders" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><BuyerOrdersPage /></ProtectedRoute>} />
+                      <Route path="/orders/:orderId" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><BuyerOrderDetailPage /></ProtectedRoute>} />
+                      <Route path="/vouchers" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><VouchersPage /></ProtectedRoute>} />
+                      <Route path="/notifications" element={<ProtectedRoute><NotificationsPage /></ProtectedRoute>} />
+                      <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
+                      <Route path="/account" element={<ProtectedRoute><AccountHubPage /></ProtectedRoute>} />
+                      <Route path="/account/status" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><AccountStatusPage /></ProtectedRoute>} />
+                      <Route path="/system-complaints" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><SystemComplaintsPage /></ProtectedRoute>} />
+                      <Route path="/blocked" element={<ProtectedRoute allowedRoles={['BUYER', 'SELLER']}><BlockedBuyersPage /></ProtectedRoute>} />
+                    </Route>
 
                   {/* Showcase prototype retains access */}
                   <Route path="/showcase" element={<ShowcaseApp />} />
                   <Route path="/demo" element={<ShowcaseApp />} />
+                  <Route path="*" element={<NotFoundPage />} />
                 </Route>
 
                 {/* 3. Seller Center Layout Shell */}
@@ -264,8 +196,6 @@ export function App() {
                   <Route path="/admin/seller-kpi" element={<SellerKpiRewardsPage />} />
                 </Route>
 
-                {/* 404 Fallback */}
-                <Route path="*" element={<NotFoundPage />} />
               </Routes>
                 </ChatProvider>
               </CartProvider>

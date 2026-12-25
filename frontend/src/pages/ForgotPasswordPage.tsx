@@ -11,7 +11,7 @@ export const ForgotPasswordPage: React.FC = () => {
   return (
     <div className="og-lawful-register" data-screen={screen}>
       <div className="og-lawful-card">
-        <RegisterVisualPanel tag={{ id: screen, icon: step === 2 ? 'mail' : 'lock', title: <>Quên thì<br />làm mới</> }} />
+        <RegisterVisualPanel tag={{ id: screen, icon: step === 2 ? 'mail' : 'lock', title: <>Quên thì <br />làm mới</> }} />
         <div className="og-lawful-panel">
           <header className="og-lawful-nav">
             <button

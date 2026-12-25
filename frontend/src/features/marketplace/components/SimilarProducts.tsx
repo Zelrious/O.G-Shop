@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, LoadingSkeleton } from '../../../shared/components';
+import { Alert } from '../../../shared/components';
 import { marketplaceApi } from '../marketplaceApi';
 import type { ProductSummary } from '../types';
 import { ProductCard } from './ProductCard';
+import { ProductGridSkeleton } from './ProductGridSkeleton';
 
 interface SimilarProductsProps {
   productId: number;
@@ -10,10 +11,10 @@ interface SimilarProductsProps {
 }
 
 /**
- * Khối "Sản phẩm tương tự" ở trang chi tiết (TASK-0142).
+ * Khối "Món tương tự" ở trang chi tiết (TASK-0142).
  * Không có món nào thì ẩn hẳn khối; lỗi thì cho thử lại mà không ảnh hưởng phần chi tiết phía trên.
  */
-export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, limit = 6 }) => {
+export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, limit = 4 }) => {
   const [items, setItems] = useState<ProductSummary[]>([]);
   const [requestId, setRequestId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -38,7 +39,7 @@ export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, lim
         if (controller.signal.aborted) return;
         setItems([]);
         setRequestId(null);
-        setError(err instanceof Error ? err.message : 'Không thể tải sản phẩm tương tự.');
+        setError(err instanceof Error ? err.message : 'Không thể tải món tương tự.');
         setLoading(false);
       });
   }, [productId, limit]);
@@ -61,13 +62,13 @@ export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, lim
   return (
     <section
       className="og-similar-products"
-      aria-label="Sản phẩm tương tự"
+      aria-label="Món tương tự"
       data-testid="similar-products"
     >
-      <h2 className="og-similar-products__title">Sản phẩm tương tự</h2>
+      <h2 className="og-title-m">Món tương tự</h2>
       {loading ? (
         <div data-testid="similar-products-loading" aria-busy="true">
-          <LoadingSkeleton type="product-grid" count={Math.min(limit, 6)} />
+          <ProductGridSkeleton count={Math.min(limit, 4)} />
         </div>
       ) : error ? (
         <div className="og-similar-products__error" data-testid="similar-products-error">
@@ -81,7 +82,7 @@ export const SimilarProducts: React.FC<SimilarProductsProps> = ({ productId, lim
           </button>
         </div>
       ) : (
-        <div className="og-marketplace-grid" role="feed" aria-label="Danh sách sản phẩm tương tự">
+        <div className="og-items">
           {items.map((product) => (
             <ProductCard
               key={product.productId}

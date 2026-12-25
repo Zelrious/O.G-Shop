@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../features/auth';
 import { Category, marketplaceApi } from '../features/marketplace';
+import { SellerUpgradePrompt } from '../features/listing/components/SellerUpgradePrompt';
 import { CreateOrUpdateProductPayload, ListingForm, listingApi } from '../features/listing';
 
 export const CreateListingPage: React.FC = () => {
@@ -34,39 +35,12 @@ export const CreateListingPage: React.FC = () => {
     }
   };
 
-  if (!isSeller) {
-    return (
-      <div className="og-seller-upgrade-prompt">
-        <div className="og-seller-upgrade-prompt__icon"><Icon name="store" style={{ width: '1em', height: '1em' }} /></div>
-        <h1 className="og-seller-upgrade-prompt__title">Kích hoạt quyền Người bán</h1>
-        <p className="og-seller-upgrade-prompt__desc">
-          Bạn cần kích hoạt quyền Người bán trước khi đăng tin sản phẩm.
-        </p>
-        <Link to="/seller-verification" className="og-button og-button--primary">
-           Kích hoạt quyền Người bán ngay
-        </Link>
-      </div>
-    );
-  }
+  if (!isSeller) return <SellerUpgradePrompt />;
 
   return (
-    <div className="og-listing-form-page">
-      <div className="og-listing-form-page__header">
-        <nav aria-label="Breadcrumb" className="og-listing-form-page__breadcrumb">
-          <Link to="/seller/listings" className="og-listing-form-page__breadcrumb-link">
-            <span aria-hidden="true">←</span>
-            <span>Quay lại danh sách tin đăng</span>
-          </Link>
-        </nav>
-        <h1 className="og-listing-form-page__title">Đăng tin bán đồ cũ mới</h1>
-        <p className="og-listing-form-page__subtitle">
-          Điền thông tin và mô tả trung thực về món đồ của bạn để tạo tin đăng. Bạn có thể lưu bản nháp và cập nhật bất cứ lúc nào.
-        </p>
-        <div className="og-listing-form-page__required-note">
-          Trường có dấu <span className="og-form-required">*</span> là bắt buộc.
-        </div>
-      </div>
-
+    <>
+      <Link to="/seller/listings" className="og-back"><Icon name="back" size={18} />Tin đăng</Link>
+      <h1 className="og-title-l og-compose-title">Đăng bán</h1>
       <ListingForm
         categories={categories}
         onSubmit={handleCreate}
@@ -74,6 +48,6 @@ export const CreateListingPage: React.FC = () => {
         submitButtonLabel="Tạo bản nháp"
         errorMessage={errorMessage}
       />
-    </div>
+    </>
   );
 };

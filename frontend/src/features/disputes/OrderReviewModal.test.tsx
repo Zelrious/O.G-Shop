@@ -32,10 +32,9 @@ describe('OrderReviewModal Component', () => {
     );
 
     expect(screen.getByText(/Đánh giá Người bán/)).toBeInTheDocument();
-    expect(screen.getByText('+500 xu')).toBeInTheDocument();
-    expect(screen.getByText(/Thưởng đánh giá:/)).toBeInTheDocument();
-    expect(screen.getByText(/Đánh giá 3-5 sao giúp đối tác cải thiện điểm uy tín/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Gửi đánh giá & Nhận 500 xu' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: /^[1-5] sao$/ })).toHaveLength(5);
+    expect(screen.getByRole('button', { name: '5 sao' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Gửi đánh giá, nhận 500 xu' })).toBeInTheDocument();
   });
 
   it('submits review and displays success celebration', async () => {
@@ -65,12 +64,12 @@ describe('OrderReviewModal Component', () => {
     );
 
     // Select 5 star (default is 5)
-    const commentInput = screen.getByPlaceholderText(/Mô tả sự nhiệt tình/);
+    const commentInput = screen.getByLabelText('Nhận xét');
     fireEvent.change(commentInput, {
       target: { value: 'Sản phẩm đóng gói rất cẩn thận, chuẩn auth!' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đánh giá & Nhận 500 xu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đánh giá, nhận 500 xu' }));
 
     await waitFor(() => {
       expect(reviewApi.createReview).toHaveBeenCalledWith(
@@ -79,7 +78,7 @@ describe('OrderReviewModal Component', () => {
         'Sản phẩm đóng gói rất cẩn thận, chuẩn auth!'
       );
       expect(screen.getByText(/Gửi đánh giá thành công!/)).toBeInTheDocument();
-      expect(screen.getByText(/\+500 xu thưởng/)).toBeInTheDocument();
+      expect(screen.getByText(/nhận được 500 xu/)).toBeInTheDocument();
     });
   });
 

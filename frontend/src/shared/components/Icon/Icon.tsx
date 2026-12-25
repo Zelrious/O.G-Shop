@@ -41,9 +41,17 @@ const paths = {
   phone: 'm4 3 4 1 1 5-3 2a14 14 0 0 0 7 7l2-3 5 1 1 4a2 2 0 0 1-2 2A19 19 0 0 1 2 5a2 2 0 0 1 2-2',
   mail: 'M2 4h20v16H2z m0 0 10 8 10-8',
   pin: 'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0 M15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  pushpin: 'M9 3h6 M10 3v6l-4 4v2h12v-2l-4-4V3 M12 15v6',
   star: 'm12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9z',
   info: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 10v7 M12 7h.01',
   chevron: 'm9 18 6-6-6-6',
+  shuffle: 'M3 7h4l10 10h4 m-3-3 3 3-3 3 M3 17h4l3-3 M14 10l3-3h4 m-3-3 3 3-3 3',
+  share: 'M12 3v12 M7 8l5-5 5 5 M4 14v7h16v-7',
+  video: 'M2 6h13v12H2z M15 10l7-4v12l-7-4z',
+  logout: 'M10 3H4v18h6 M9 12h12 m-5-5 5 5-5 5',
+  tick: 'm4 12 5 6L20 6',
+  flag: 'M5 22V3 M5 4h13l-3 5 3 5H5',
+  ban: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M5.6 5.6l12.8 12.8',
 } as const;
 
 export type IconName = keyof typeof paths;

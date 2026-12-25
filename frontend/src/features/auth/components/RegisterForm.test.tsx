@@ -57,7 +57,7 @@ function fillPickup(detail = '12 Lê Lợi') {
     fireEvent.change(pickup.getByLabelText(new RegExp(label)), { target: { value } });
   }
 }
-const next = () => fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục →' }));
+const next = () => fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
 const finish = () => fireEvent.click(screen.getByRole('button', { name: 'Hoàn tất đăng ký bán hàng' }));
 async function openBankStep(onSuccess = vi.fn()) {
   render(<RegisterForm onSuccess={onSuccess} />);
@@ -86,6 +86,9 @@ beforeEach(() => {
   profileApiMock.updateBankAccount.mockResolvedValue({});
 });
 afterEach(() => vi.useRealTimers());
+// Nút trong bước; nút mũi tên ở đầu thẻ cũng tên "Quay lại".
+const stepBack = () => screen.getAllByRole('button', { name: 'Quay lại' }).at(-1)!;
+
 describe('email registration', () => {
   it('shows the server wait on the confirm form and allows retry only after it expires', async () => {
     vi.useFakeTimers();
@@ -214,7 +217,7 @@ describe('email registration', () => {
     for (const [label, value] of [['Tỉnh / Thành phố', 'TP. Hồ Chí Minh'], ['Quận / Huyện', 'Quận 1'], ['Phường / Xã', 'Phường Bến Nghé'], ['Địa chỉ chi tiết', '12 Lê Lợi']]) {
       fireEvent.change(pickup.getByLabelText(new RegExp(label)), { target: { value } });
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục →' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tiếp tục' }));
 
     expect(screen.getByRole('heading', { name: 'Thiết lập tài khoản ngân hàng' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText(/^Ngân hàng/), { target: { value: 'Vietcombank' } });
@@ -300,7 +303,7 @@ describe('seller onboarding retries', () => {
     const success = await openBankStep();
     finish();
     await screen.findByText('Lỗi ngân hàng');
-    fireEvent.click(screen.getByRole('button', { name: '← Quay lại' }));
+    fireEvent.click(stepBack());
     fillPickup('99 Nguyễn Huệ');
     next();
     finish();
@@ -316,7 +319,7 @@ describe('seller onboarding retries', () => {
     await screen.findByText('Mất kết nối');
     expect(screen.getByText(/Thông tin bán hàng đã được lưu/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Số tài khoản ngân hàng/)).toBeDisabled();
-    expect(screen.getByRole('button', { name: '← Quay lại' })).toBeDisabled();
+    expect(stepBack()).toBeDisabled();
     finish();
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
     expect(profileApiMock.createAddress).toHaveBeenCalledTimes(1);
@@ -330,6 +333,23 @@ describe('seller onboarding retries', () => {
     finish();
     await screen.findByText('Failed to fetch');
     profileApiMock.getProfile.mockResolvedValue({ bankName: 'Vietcombank', bankAccountHolder: 'NGUYEN VAN A', bankAccountNumberMasked: '*****6789' });
+    finish();
+    await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
+    expect(profileApiMock.updateBankAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the account that was already saved when the user edits it after a lost response', async () => {
+    profileApiMock.updateBankAccount.mockRejectedValueOnce(new Error('Failed to fetch'));
+    const success = await openBankStep();
+    finish();
+    await screen.findByText('Failed to fetch');
+    profileApiMock.getProfile.mockResolvedValue({ bankName: 'Vietcombank', bankAccountHolder: 'NGUYEN VAN A', bankAccountNumberMasked: '*****6789' });
+    fireEvent.change(screen.getByLabelText(/Số tài khoản ngân hàng/), { target: { value: '5555000011' } });
+    finish();
+    expect(await screen.findByText(/nhập lần trước đã được lưu/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Số tài khoản ngân hàng/)).toHaveValue('*****6789');
+    expect(screen.getByLabelText(/Số tài khoản ngân hàng/)).toBeDisabled();
+    expect(success).not.toHaveBeenCalled();
     finish();
     await waitFor(() => expect(success).toHaveBeenCalledTimes(1));
     expect(profileApiMock.updateBankAccount).toHaveBeenCalledTimes(1);
@@ -363,9 +383,9 @@ describe('seller onboarding retries', () => {
 
   it('keeps entered data when moving back and forth between seller steps', async () => {
     await openBankStep();
-    fireEvent.click(screen.getByRole('button', { name: '← Quay lại' }));
+    fireEvent.click(stepBack());
     expect(screen.getByLabelText(/Địa chỉ chi tiết/)).toHaveValue('12 Lê Lợi');
-    fireEvent.click(screen.getByRole('button', { name: '← Quay lại' }));
+    fireEvent.click(stepBack());
     fireEvent.click(screen.getByRole('button', { name: 'Đăng ký bán hàng ngay' }));
     expect(screen.getByLabelText(/Địa chỉ chi tiết/)).toHaveValue('12 Lê Lợi');
     next();

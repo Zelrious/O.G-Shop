@@ -213,7 +213,7 @@ describe('Scope C: buildOrderTimelineSteps', () => {
 describe('Scope A & B: ReturnShipmentCard', () => {
   it('displays Vietnamese labels for all 3 stages and real Seller warehouse address', () => {
     const { rerender } = render(<ReturnShipmentCard dispute={baseDispute} />);
-    expect(screen.getByText(/Thông tin vận chuyển hoàn trả \(GHN — Chiều về\)/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Kiện hàng trả' })).toBeInTheDocument();
     expect(screen.getByText('GHN-RET-501-TEST01')).toBeInTheDocument();
     expect(screen.getByTestId('return-shipment-status-badge')).toHaveTextContent('Chờ bàn giao cho GHN');
     expect(screen.getByText(/Kho Cửa hàng Độc Bản/)).toBeInTheDocument();
@@ -298,7 +298,7 @@ describe('Scope E: SellerOrdersView DISPUTED and REFUNDED tabs', () => {
     await waitFor(() => {
       expect(screen.getByText('Máy ảnh Film Pentax')).toBeInTheDocument();
     });
-    expect(screen.getByText(/Khiếu nại \/ Tranh chấp/i)).toBeInTheDocument();
+    expect(screen.getByText('Đang khiếu nại')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Khiếu nại \/ Đang hoàn trả/i }));
     await waitFor(() => {

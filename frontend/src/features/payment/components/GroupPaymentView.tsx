@@ -1,5 +1,13 @@
+import { Badge } from '../../../shared/components/Badge/Badge';
+import { Button } from '../../../shared/components/Button/Button';
+import { Icon } from '../../../shared/components/Icon/Icon';
+import { PriceTag } from '../../../shared/components/PriceTag/PriceTag';
+import { formatNumber, formatVnd } from '../../../shared/utils/currency';
+import { MoneyRow, MoneySteps, shortTime } from '../../orders/components/OrderKit';
+import { orderStatusLabel, orderStatusVariant } from '../../orders/orderStatus';
+import '../../checkout/checkout.css';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { paymentApi } from '../paymentApi';
 import { GroupMockPaymentResult, GroupPaymentInfo } from '../types';
 
@@ -7,11 +15,7 @@ interface GroupPaymentViewProps {
   groupId: string;
 }
 
-const formatVnd = (value: number) =>
-  new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value || 0);
-
 export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) => {
-  const navigate = useNavigate();
   const [info, setInfo] = useState<GroupPaymentInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -63,23 +67,17 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
     }
   };
 
-  if (loading) {
-    return (
-      <div style={{ maxWidth: 720, margin: '48px auto', padding: 32, textAlign: 'center' }}>
-        Đang tải thông tin nhóm thanh toán...
-      </div>
-    );
+  if (loading && !info) {
+    return <section className="og-store og-store--center" role="status"><div className="og-spinner" /><p>Đang mở trang thanh toán…</p></section>;
   }
 
   if (error && !info) {
     return (
-      <div style={{ maxWidth: 720, margin: '48px auto', padding: 32, textAlign: 'center' }}>
-        <h2 style={{ color: '#991b1b' }}>Không thể tải nhóm thanh toán</h2>
-        <p>{error}</p>
-        <Link to="/orders" className="og-button og-button--primary">
-          Về danh sách Đơn mua
-        </Link>
-      </div>
+      <section className="og-store og-store--center">
+        <h1 className="og-title-l">Không mở được trang thanh toán</h1>
+        <p role="alert">{error}</p>
+        <div className="og-store__actions"><Link to="/orders" className="og-button og-button--primary">Về đơn mua</Link></div>
+      </section>
     );
   }
 
@@ -96,167 +94,53 @@ export const GroupPaymentView: React.FC<GroupPaymentViewProps> = ({ groupId }) =
   const viaVnPay = info.paymentMethod === 'VNPAY';
 
   return (
-    <div style={{ maxWidth: 820, margin: '32px auto 64px', padding: '0 16px' }}>
-      <div
-        data-testid="group-payment-card"
-        style={{
-          background: 'var(--og-color-surface)',
-          borderRadius: 16,
-          border: isPaid ? '1px solid #86efac' : isExpired ? '1px solid #fca5a5' : '1px solid var(--og-color-border)',
-          padding: 24,
-          boxShadow: '0 4px 20px rgba(0,0,0,0.06)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12, marginBottom: 16 }}>
-          <div>
-            <h1 style={{ margin: '0 0 4px', fontSize: '1.4rem', fontWeight: 800 }}>
-              {isPaid
-                ? 'Thanh toán nhóm đơn hàng thành công'
-                : isExpired
-                  ? 'Nhóm thanh toán đã hết hạn / hủy'
-                  : 'Thanh toán nhóm đơn hàng'}
-            </h1>
-            <div style={{ fontSize: '0.86rem', color: 'var(--og-color-text-secondary)' }}>
-              Mã nhóm: <code>{info.groupId}</code> · Trạng thái: <strong data-testid="group-payment-state">{info.state}</strong>
-            </div>
-            {!isPaid && (
-              <div style={{ fontSize: '0.86rem', color: 'var(--og-color-text-secondary)' }}>
-                Hạn thanh toán: <strong>{new Date(info.paymentDueAt).toLocaleString('vi-VN')}</strong>
-              </div>
-            )}
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>Số tiền cần thanh toán</div>
-            <div style={{ fontSize: '1.45rem', fontWeight: 800, color: isPaid ? '#15803d' : 'var(--og-color-primary)' }}>
-              {formatVnd(info.expectedTotal)}
-            </div>
-          </div>
-        </div>
+    <div className="og-store og-buy">
+      <section data-testid="group-payment-card" className="og-result">
+        <PriceTag size="lg" tone={isExpired ? 'muted' : 'default'}>{formatVnd(info.expectedTotal)}</PriceTag>
+        <h1 className="og-title-l">{isPaid ? 'Đã trả tiền, O.G Shop đang giữ' : isExpired ? 'Lượt thanh toán đã hết hạn' : `Thanh toán ${info.orders.length} đơn`}</h1>
+        <p>{isPaid ? 'Người bán chỉ nhận được tiền khi bạn nhận hàng và ưng ý.' : `Hạn thanh toán: ${shortTime(info.paymentDueAt)}`}</p>
 
-        {error && (
-          <div role="alert" style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b' }}>
-            {error}
-          </div>
-        )}
-
+        {error && <div className="og-notice og-notice--danger" role="alert"><Icon name="alert" size={18} /><p>{error}</p></div>}
         {mockResult && (
-          <div
-            role="status"
-            data-testid="group-payment-result"
-            style={{
-              padding: '12px 16px',
-              marginBottom: 16,
-              borderRadius: 10,
-              background: mockResult.groupState === 'PAID' ? '#f0fdf4' : '#fffbeb',
-              border: mockResult.groupState === 'PAID' ? '1px solid #86efac' : '1px solid #fcd34d',
-              color: mockResult.groupState === 'PAID' ? '#166534' : '#92400e',
-            }}
-          >
-            <strong>{mockResult.message}</strong>
-            {mockResult.txnRef && (
-              <div style={{ fontSize: '0.82rem', marginTop: 4 }}>Mã giao dịch: <code>{mockResult.txnRef}</code></div>
-            )}
+          <div role="status" data-testid="group-payment-result" className={`og-notice og-notice--${mockResult.groupState === 'PAID' ? 'success' : 'warning'}`}>
+            <Icon name={mockResult.groupState === 'PAID' ? 'check' : 'alert'} size={18} /><p>{mockResult.message}{mockResult.txnRef && ` Mã giao dịch ${mockResult.txnRef}.`}</p>
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 18 }}>
-          <div style={{ padding: 10, borderRadius: 8, background: 'var(--og-color-surface-subtle)' }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>Tiền hàng</div>
-            <strong>{formatVnd(info.groupSubtotal)}</strong>
-          </div>
-          <div style={{ padding: 10, borderRadius: 8, background: 'var(--og-color-surface-subtle)' }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>Phí giao</div>
-            <strong>{formatVnd(info.groupShippingFee)}</strong>
-          </div>
-          <div style={{ padding: 10, borderRadius: 8, background: 'var(--og-color-surface-subtle)' }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>Giảm Voucher</div>
-            <strong>-{formatVnd(info.groupVoucherDiscount + info.groupShippingDiscount)}</strong>
-          </div>
-          <div style={{ padding: 10, borderRadius: 8, background: 'var(--og-color-surface-subtle)' }}>
-            <div style={{ fontSize: '0.78rem', color: 'var(--og-color-text-muted)' }}>Giảm Xu ({info.coinsUsed} xu)</div>
-            <strong>-{formatVnd(info.groupPointsDiscount)}</strong>
-          </div>
+        {isPaid && <div className="og-panel"><MoneySteps status="PAID_HELD" /></div>}
+        <div className="og-panel" data-testid="group-payment-state" data-state={info.state}>
+          <dl className="og-facts">
+            <MoneyRow label="Tiền hàng" amount={info.groupSubtotal} />
+            <MoneyRow label="Phí giao" amount={info.groupShippingFee} />
+            {info.groupVoucherDiscount + info.groupShippingDiscount > 0 && <MoneyRow label="Voucher" amount={info.groupVoucherDiscount + info.groupShippingDiscount} minus />}
+            {info.groupPointsDiscount > 0 && <MoneyRow label={`Xu (${formatNumber(info.coinsUsed)} xu)`} amount={info.groupPointsDiscount} minus />}
+            <div className="is-total"><dt>{isPaid ? 'Đã trả' : 'Cần trả'}</dt><dd className="og-money og-money--l">{formatVnd(info.expectedTotal)}</dd></div>
+          </dl>
         </div>
-
-        <h3 style={{ margin: '0 0 10px', fontSize: '1rem' }}>Danh sách đơn hàng trong nhóm ({info.orders.length} đơn)</h3>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
+        <div className="og-panel og-buy__stack">
           {info.orders.map((order) => (
-            <div
-              key={order.orderId}
-              data-testid={`group-payment-order-${order.orderId}`}
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '10px 14px',
-                borderRadius: 10,
-                border: '1px solid var(--og-color-border)',
-                flexWrap: 'wrap',
-                gap: 8,
-              }}
-            >
-              <div>
-                <strong>Đơn #{order.orderId}</strong> ({order.itemCount} dòng hàng) · Trạng thái: <strong>{order.status}</strong>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <strong>{formatVnd(order.totalAmount)}</strong>
-                <Link to={`/orders/${order.orderId}`} className="og-button og-button--outline og-button--sm">
-                  Chi tiết
-                </Link>
-              </div>
+            <div key={order.orderId} data-testid={`group-payment-order-${order.orderId}`} className="og-order-card__head">
+              <span className="og-order-card__who"><Link to={`/orders/${order.orderId}`}>Đơn #{order.orderId}</Link><Badge variant={orderStatusVariant(order.status)}>{orderStatusLabel(order.status)}</Badge></span>
+              <span className="og-money">{formatVnd(order.totalAmount)}</span>
             </div>
           ))}
         </div>
 
-        {!isPaid && !isExpired && (
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
-            {viaVnPay ? (
-              <button
-                type="button"
-                className="og-button og-button--primary"
-                disabled={processing}
-                onClick={handlePayViaVnPay}
-                data-testid="group-pay-vnpay"
-              >
-                Thanh toán qua cổng VNPay ({formatVnd(info.expectedTotal)})
-              </button>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="og-button og-button--primary"
-                  disabled={processing}
-                  onClick={() => handleMockOutcome('SUCCESS')}
-                  data-testid="group-pay-mock-success"
-                >
-                  {processing ? 'Đang xử lý...' : `Xác nhận thanh toán mô phỏng (${formatVnd(info.expectedTotal)})`}
-                </button>
-                <button
-                  type="button"
-                  className="og-button og-button--ghost"
-                  disabled={processing}
-                  onClick={() => handleMockOutcome('FAILED')}
-                  data-testid="group-pay-mock-failed"
-                >
-                  Mô phỏng lỗi thanh toán
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: 12 }}>
-          <button type="button" className="og-button og-button--outline" onClick={() => navigate('/orders')}>
-            Xem đơn mua
-          </button>
-          <button type="button" className="og-button og-button--ghost" onClick={() => navigate('/cart')}>
-            Về giỏ hàng
-          </button>
+        <div className="og-store__actions">
+          {!isPaid && !isExpired && (viaVnPay ? (
+            <Button type="button" isLoading={processing} onClick={handlePayViaVnPay} data-testid="group-pay-vnpay">Thanh toán qua VNPay</Button>
+          ) : (
+            <>
+              <Button type="button" isLoading={processing} onClick={() => handleMockOutcome('SUCCESS')} data-testid="group-pay-mock-success">Mô phỏng đã trả tiền</Button>
+              <Button type="button" variant="outline" disabled={processing} onClick={() => handleMockOutcome('FAILED')} data-testid="group-pay-mock-failed">Mô phỏng trả lỗi</Button>
+            </>
+          ))}
+          <Link className={`og-button og-button--${isPaid || isExpired ? 'primary' : 'outline'}`} to="/orders">Xem đơn mua</Link>
+          <Link className="og-button og-button--ghost" to="/cart">Về giỏ hàng</Link>
         </div>
-      </div>
+      </section>
     </div>
   );
 };
 
 export default GroupPaymentView;
-

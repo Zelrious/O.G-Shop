@@ -93,7 +93,7 @@ describe('PublicSellerProfilePage', () => {
     // Monogram shown when avatarUrl is null (consent OFF)
     expect(screen.getByTestId('public-seller-avatar-monogram')).toHaveTextContent('T');
     expect(screen.queryByTestId('public-seller-avatar-img')).not.toBeInTheDocument();
-    expect(screen.getByTestId('seller-stat-rating')).toHaveTextContent('★ 4.8');
+    expect(screen.getByTestId('seller-stat-rating')).toHaveTextContent('4.8');
     expect(screen.getByTestId('seller-stat-active-products')).toHaveTextContent('1');
     expect(screen.getByTestId('seller-stat-completed-tx')).toHaveTextContent('5');
 
@@ -103,13 +103,13 @@ describe('PublicSellerProfilePage', () => {
     });
 
     // Switch to Tab 2: Buyer reviews
-    fireEvent.click(screen.getByRole('tab', { name: /Đánh giá từ người mua/i }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Đánh giá' }));
     await waitFor(() => {
       expect(screen.getByText('Người mua đã xác thực')).toBeInTheDocument();
       expect(screen.getByText('Hàng rất đẹp và đúng mô tả.')).toBeInTheDocument();
       expect(screen.getByTestId('review-product-501')).toHaveTextContent('Máy ảnh Film Olympus OM-1');
     });
-    expect(screen.getByRole('link', { name: /Xem sản phẩm/i })).toHaveAttribute('href', '/products/101');
+    expect(screen.getByRole('link', { name: 'Xem món' })).toHaveAttribute('href', '/products/101');
   });
 
   it('renders avatar image when allowPublicAvatar is ON (avatarUrl non-null)', async () => {
@@ -151,7 +151,7 @@ describe('PublicSellerProfilePage', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Hồ sơ người bán không khả dụng')).toBeInTheDocument();
+      expect(screen.getByText('Không tìm thấy cửa hàng')).toBeInTheDocument();
     });
   });
 });

@@ -1,116 +1,51 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { type ProductDetail, ProductDetailView, SimilarProducts, marketplaceApi } from '../features/marketplace';
+import { ErrorState } from '../shared/components';
 import { Icon } from '../shared/components/Icon/Icon';
-import React, { useEffect, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { ProductDetail, ProductDetailView, SimilarProducts, marketplaceApi } from '../features/marketplace';
-import { Alert } from '../shared/components';
+import './storefront.css';
 
-export const ProductDetailPage: React.FC = () => {
+type State = { status: 'loading' } | { status: 'missing' } | { status: 'error'; message: string } | { status: 'ready'; product: ProductDetail };
+
+export function ProductDetailPage() {
   const { productId } = useParams<{ productId: string }>();
-
-  const [product, setProduct] = useState<ProductDetail | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isNotFound, setIsNotFound] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchDetail = () => {
-    if (!productId) return;
-    setIsLoading(true);
-    setIsNotFound(false);
-    setError(null);
-
-    marketplaceApi
-      .getProductDetail(productId)
-      .then((data) => {
-        setProduct(data);
-        setError(null);
-      })
-      .catch((err: unknown) => {
-        if (err instanceof Error && err.message === 'PRODUCT_NOT_FOUND') {
-          setIsNotFound(true);
-        } else {
-          setError(err instanceof Error ? err.message : 'Không thể tải chi tiết sản phẩm.');
-        }
-      })
-      .finally(() => {
-        setIsLoading(false);
-      });
-  };
+  const [state, setState] = useState<State>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!productId) return;
     let ignore = false;
-    marketplaceApi
-      .getProductDetail(productId)
-      .then((data) => {
-        if (!ignore) {
-          setProduct(data);
-          setError(null);
-          setIsLoading(false);
-        }
-      })
-      .catch((err: unknown) => {
-        if (!ignore) {
-          if (err instanceof Error && err.message === 'PRODUCT_NOT_FOUND') {
-            setIsNotFound(true);
-          } else {
-            setError(err instanceof Error ? err.message : 'Không thể tải chi tiết sản phẩm.');
-          }
-          setIsLoading(false);
-        }
+    setState({ status: 'loading' });
+    marketplaceApi.getProductDetail(productId)
+      .then((product) => { if (!ignore) setState({ status: 'ready', product }); })
+      .catch((reason: unknown) => {
+        if (ignore) return;
+        const message = reason instanceof Error ? reason.message : 'Không thể tải món đồ này.';
+        setState(message === 'PRODUCT_NOT_FOUND' ? { status: 'missing' } : { status: 'error', message });
       });
-    return () => {
-      ignore = true;
-    };
-  }, [productId]);
+    return () => { ignore = true; };
+  }, [productId, attempt]);
 
-  if (isLoading) {
+  if (state.status === 'loading') {
+    return <div className="og-store og-store--center" role="status"><span className="og-spinner" aria-hidden="true" /><p>Đang tải món đồ…</p></div>;
+  }
+  if (state.status === 'missing') {
     return (
-      <div className="og-detail-loading" aria-busy="true" aria-label="Đang tải thông tin sản phẩm...">
-        <div className="og-spinner" />
-        <p>Đang tải thông tin sản phẩm...</p>
+      <div className="og-store og-store--center">
+        <Icon name="package" size={40} />
+        <h1 className="og-title-l">Món này không còn trên chợ</h1>
+        <p>Tin đăng có thể đã được gỡ, hoặc đường dẫn bị sai.</p>
+        <div className="og-store__actions"><Link to="/marketplace" className="og-button og-button--primary">Xem món khác</Link></div>
       </div>
     );
   }
-
-  if (isNotFound) {
-    return (
-      <div className="og-detail-not-found">
-        <div className="og-detail-not-found__icon"><Icon name="package" style={{ width: '1em', height: '1em' }} /></div>
-        <h1 className="og-detail-not-found__title">Sản phẩm không tồn tại</h1>
-        <p className="og-detail-not-found__desc">
-          Sản phẩm này có thể đã được gỡ xuống, đã bán hoặc liên kết không chính xác.
-        </p>
-        <Link to="/marketplace" className="og-button og-button--primary">
-          Khám phá sản phẩm khác
-        </Link>
-      </div>
-    );
+  if (state.status === 'error') {
+    return <div className="og-store"><ErrorState title="Chưa tải được món đồ" message={state.message} onRetry={() => setAttempt((value) => value + 1)} /></div>;
   }
-
-  if (error) {
-    return (
-      <div className="og-detail-error" role="alert">
-        <Alert type="danger">{error}</Alert>
-        <button
-          type="button"
-          className="og-button og-button--primary"
-          style={{ marginTop: '16px' }}
-          onClick={fetchDetail}
-        >
-           Thử lại
-        </button>
-      </div>
-    );
-  }
-
-  if (!product) {
-    return null;
-  }
-
   return (
-    <>
-      <ProductDetailView product={product} />
-      <SimilarProducts productId={product.productId} />
-    </>
+    <div className="og-store">
+      <ProductDetailView product={state.product} />
+      <SimilarProducts productId={state.product.productId} />
+    </div>
   );
-};
+}

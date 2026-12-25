@@ -72,15 +72,7 @@ export const SellerAddressStep: React.FC<SellerAddressStepProps> = ({
 
       {/* RETURN ADDRESS SAME AS PICKUP CHECKBOX */}
       <div style={{ marginTop: '12px', marginBottom: '8px' }}>
-        <label
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            fontSize: '0.88rem',
-            cursor: disabled ? 'not-allowed' : 'pointer',
-            userSelect: 'none',
-          }}
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: disabled ? 'not-allowed' : 'pointer', userSelect: 'none' }}
         >
           <input
             type="checkbox"

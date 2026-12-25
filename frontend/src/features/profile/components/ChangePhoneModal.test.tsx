@@ -32,9 +32,9 @@ describe('ChangePhoneModal Component', () => {
       />
     );
 
-    expect(screen.getByText('Xác Thực Đổi Số Điện Thoại')).toBeInTheDocument();
-    expect(screen.getByText('Xác thực khuôn mặt (Face Auth)')).toBeInTheDocument();
-    expect(screen.getByText('Nhận mã xác thực OTP qua Email')).toBeInTheDocument();
+    expect(screen.getByText('Đổi số điện thoại')).toBeInTheDocument();
+    expect(screen.getByText('Quét khuôn mặt')).toBeInTheDocument();
+    expect(screen.getByText('Nhận mã qua email')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Đóng cửa sổ' })).toBeInTheDocument();
   });
 
@@ -56,11 +56,11 @@ describe('ChangePhoneModal Component', () => {
       />
     );
 
-    const otpOption = screen.getByText('Nhận mã xác thực OTP qua Email');
+    const otpOption = screen.getByText('Nhận mã qua email');
     fireEvent.click(otpOption);
 
     await waitFor(() => {
-      expect(screen.getByText(/Mã xác thực 6 chữ số đã được gửi tới email/i)).toBeInTheDocument();
+      expect(screen.getByText('te***@example.com')).toBeInTheDocument();
       expect(screen.getByPlaceholderText('000000')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Xác nhận mã' })).toBeInTheDocument();
     });
@@ -85,7 +85,7 @@ describe('ChangePhoneModal Component', () => {
     );
 
     // Go to OTP
-    fireEvent.click(screen.getByText('Nhận mã xác thực OTP qua Email'));
+    fireEvent.click(screen.getByText('Nhận mã qua email'));
     await waitFor(() => expect(screen.getByPlaceholderText('000000')).toBeInTheDocument());
 
     // Enter valid 6-digit OTP
@@ -94,7 +94,7 @@ describe('ChangePhoneModal Component', () => {
 
     // Should transition to Enter New Phone step
     await waitFor(() => {
-      expect(screen.getByText('Nhập Số Điện Thoại Mới')).toBeInTheDocument();
+      expect(screen.getByLabelText('Số điện thoại mới')).toBeInTheDocument();
       expect(screen.getByPlaceholderText('VD: 0912345678')).toBeInTheDocument();
     });
 
@@ -119,7 +119,7 @@ describe('ChangePhoneModal Component', () => {
 
     // 4. Gõ số hợp lệ (0987654321) -> Lỗi biến mất, nút Lưu được enable
     fireEvent.change(phoneInput, { target: { value: '0987654321' } });
-    expect(screen.queryByText(/⚠️/i)).toBeNull();
+    expect(phoneInput).toHaveAttribute('aria-invalid', 'false');
     expect(saveBtn).not.toBeDisabled();
   });
 
@@ -146,7 +146,7 @@ describe('ChangePhoneModal Component', () => {
       />
     );
 
-    fireEvent.click(screen.getByText('Nhận mã xác thực OTP qua Email'));
+    fireEvent.click(screen.getByText('Nhận mã qua email'));
     await waitFor(() => expect(screen.getByPlaceholderText('000000')).toBeInTheDocument());
 
     fireEvent.change(screen.getByPlaceholderText('000000'), { target: { value: '123456' } });
@@ -186,14 +186,14 @@ describe('ChangePhoneModal Component', () => {
     );
 
     // Should display cooldown badge and button to enter existing OTP
-    expect(screen.getByText(/Đã gửi mã/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nhập mã OTP đã gửi' })).toBeInTheDocument();
+    expect(screen.getByText(/^Đã gửi mã/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Nhập mã đã gửi' })).toBeInTheDocument();
 
     // No duplicate network request fired
     expect(requestSpy).not.toHaveBeenCalled();
 
-    // Clicking "Nhập mã OTP đã gửi" should transition to OTP_INPUT
-    fireEvent.click(screen.getByRole('button', { name: 'Nhập mã OTP đã gửi' }));
+    // Clicking "Nhập mã đã gửi" should transition to OTP_INPUT
+    fireEvent.click(screen.getByRole('button', { name: 'Nhập mã đã gửi' }));
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText('000000')).toBeInTheDocument();

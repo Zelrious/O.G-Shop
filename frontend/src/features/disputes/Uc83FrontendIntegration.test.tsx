@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { calculateAdjustedCoinsAfterVoucher } from '../checkout/checkoutApi';
 import { Uc83BuyerOrderPanel } from './Uc83BuyerOrderPanel';
 import { Uc83SellerReturnPanel } from './Uc83SellerReturnPanel';
@@ -39,7 +39,8 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
     vi.mocked(returnCaseApi.getLatestReturnCase).mockResolvedValue({caseId:501,orderId:101,state:'RETURN_APPROVED'});
     vi.mocked(returnCaseApi.submitShipment).mockResolvedValue({caseId:501,orderId:101,state:'RETURNING',returnShipment:{deliveryMethod:method}});
     render(<Uc83BuyerOrderPanel orderId={101} orderStatus="DISPUTED" onUpdated={vi.fn()} />);
-    fireEvent.change(await screen.findByLabelText('Phương thức trả hàng'),{target:{value:method}});
+    fireEvent.click(await screen.findByRole('combobox',{name:/Phương thức trả hàng/}));
+    fireEvent.click(screen.getByRole('option',{name:method==='CARRIER'?'Qua đơn vị vận chuyển':'Tôi tự mang tới'}));
     if (method === 'CARRIER') fireEvent.change(screen.getByLabelText('Mã vận đơn'),{target:{value:'TRK-001'}});
     fireEvent.click(screen.getByRole('button',{name:'Đăng ký gửi hàng trả'}));
     await waitFor(() => expect(returnCaseApi.submitShipment).toHaveBeenCalledWith(501,method,method==='CARRIER'?'GHN':null,
@@ -99,8 +100,8 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
     const onUpdated = vi.fn();
     render(<Uc83BuyerOrderPanel orderId={101} orderStatus="DELIVERED" onUpdated={onUpdated} />);
 
-    fireEvent.click(screen.getByLabelText(/Bỏ qua cảnh báo/i));
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận đã nhận bưu kiện/i }));
+    fireEvent.click(screen.getByLabelText(/Tôi không quay video/i));
+    fireEvent.click(screen.getByRole('button', { name: 'Đã nhận, còn kiểm tra' }));
     await waitFor(() => {
       expect(ordersApi.confirmReceived).toHaveBeenCalledWith(101, 'SKIPPED_AFTER_WARNING');
     });
@@ -108,11 +109,11 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
     await waitFor(() => {
       expect(screen.getByTestId('uc83-buyer-active-case')).toBeTruthy();
     });
-    fireEvent.click(screen.getByRole('button', { name: /Bổ sung bằng chứng Vòng 1/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Thêm bằng chứng' }));
     vi.mocked(returnCaseApi.uploadEvidence).mockResolvedValue({ mediaType: 'IMAGE', objectKey: 'evidence/extra-photo.jpg', fileSizeBytes: 53, contentDigest: 'd'.repeat(64) });
     fireEvent.change(screen.getByLabelText(/Chọn tệp/), { target: { files: [new File(['photo'], 'photo.jpg', { type: 'image/jpeg' })] } });
     await screen.findByRole('link', { name: /Xem trước/ });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi bằng chứng bổ sung/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi bằng chứng' }));
 
     await waitFor(() => {
       expect(returnCaseApi.supplementBuyerEvidenceRound1).toHaveBeenCalledWith(
@@ -124,6 +125,20 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
         }),
       );
     });
+  });
+
+  it('Đã nhận và ưng ý: hỏi lại rồi mới hoàn tất đơn bằng API của đơn UC83', async () => {
+    vi.mocked(returnCaseApi.getActiveReturnCase).mockResolvedValue(null);
+    vi.mocked(ordersApi.earlyCompleteOrder).mockResolvedValue({ orderId: 101, status: 'COMPLETED', message: 'Đơn đã hoàn tất.' });
+    const onUpdated = vi.fn();
+    render(<Uc83BuyerOrderPanel orderId={101} orderStatus="DELIVERED" onUpdated={onUpdated} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Đã nhận và ưng ý' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(ordersApi.earlyCompleteOrder).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Đã nhận và ưng ý' }));
+    await waitFor(() => expect(ordersApi.earlyCompleteOrder).toHaveBeenCalledWith(101, true));
+    expect(onUpdated).toHaveBeenCalled();
   });
 
   it('UC83 Seller panel: agrees refund in Round 2 (POST_RETURN)', async () => {
@@ -145,6 +160,9 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
       expect(screen.getByTestId('uc83-seller-return-panel')).toBeTruthy();
     });
     fireEvent.click(screen.getByRole('button', { name: /Hàng đúng, đồng ý hoàn tiền/i }));
+    // Hoàn tiền không hoàn tác được nên phải hỏi lại trước khi gửi
+    expect(returnCaseApi.sellerAgreeRefundRound2).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Đồng ý hoàn tiền' }));
 
     await waitFor(() => {
       expect(returnCaseApi.sellerAgreeRefundRound2).toHaveBeenCalledWith(202);
@@ -204,8 +222,8 @@ describe('UC83 Frontend Integration (V58 Coins, UC27, UC62 7a, Seller R2, Admin 
     expect(screen.queryByTestId('uc28-skip-warning')).toBeNull();
 
     // Selecting SKIPPED_AFTER_WARNING displays explicit UC28 risk warning
-    fireEvent.click(screen.getByLabelText(/Bỏ qua cảnh báo/i));
+    fireEvent.click(screen.getByLabelText(/Tôi không quay video/i));
     expect(screen.getByTestId('uc28-skip-warning')).toBeTruthy();
-    expect(screen.getByTestId('uc28-skip-warning')).toHaveTextContent('Cảnh báo rủi ro thiếu bằng chứng');
+    expect(screen.getByTestId('uc28-skip-warning')).toHaveTextContent(/Thiếu video mở kiện.*có thể bị từ chối/);
   });
 });

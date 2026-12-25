@@ -55,39 +55,39 @@ export interface GhnStatusMeta {
 
 export function formatGhnStatus(rawStatus?: string | null): GhnStatusMeta {
   if (!rawStatus) {
-    return { label: 'Đang xử lý', color: '#475569', bg: '#f1f5f9' };
+    return { label: 'Đang xử lý', color: 'var(--og-color-text-secondary)', bg: 'var(--og-color-bg-subtle)' };
   }
   const s = rawStatus.toLowerCase().trim();
   switch (s) {
     case 'ready_to_pick':
-      return { label: 'Chờ lấy hàng', color: '#b45309', bg: '#fef3c7' };
+      return { label: 'Chờ lấy hàng', color: 'var(--og-color-warning)', bg: 'var(--og-color-warning-bg)' };
     case 'picking':
-      return { label: 'Đang lấy hàng', color: '#b45309', bg: '#fef3c7' };
+      return { label: 'Đang lấy hàng', color: 'var(--og-color-warning)', bg: 'var(--og-color-warning-bg)' };
     case 'picked':
-      return { label: 'Đã lấy hàng', color: '#2563eb', bg: '#eff6ff' };
+      return { label: 'Đã lấy hàng', color: 'var(--og-color-info)', bg: 'var(--og-color-info-bg)' };
     case 'storing':
     case 'transporting':
     case 'sorting':
-      return { label: 'Đang luân chuyển / Lưu kho', color: '#4f46e5', bg: '#eef2ff' };
+      return { label: 'Đang luân chuyển / Lưu kho', color: 'var(--og-color-info)', bg: 'var(--og-color-info-bg)' };
     case 'delivering':
-      return { label: 'Đang giao hàng', color: '#0284c7', bg: '#e0f2fe' };
+      return { label: 'Đang giao hàng', color: 'var(--og-color-info)', bg: 'var(--og-color-info-bg)' };
     case 'delivered':
-      return { label: 'Giao hàng thành công', color: '#16a34a', bg: '#f0fdf4' };
+      return { label: 'Giao hàng thành công', color: 'var(--og-color-success)', bg: 'var(--og-color-success-bg)' };
     case 'delivery_fail':
-      return { label: 'Giao không thành công', color: '#dc2626', bg: '#fef2f2' };
+      return { label: 'Giao không thành công', color: 'var(--og-color-danger)', bg: 'var(--og-color-danger-bg)' };
     case 'waiting_to_return':
     case 'return':
-      return { label: 'Đang chuyển hoàn', color: '#ea580c', bg: '#fff7ed' };
+      return { label: 'Đang chuyển hoàn', color: 'var(--og-color-warning)', bg: 'var(--og-color-warning-bg)' };
     case 'returned':
-      return { label: 'Đã chuyển hoàn', color: '#64748b', bg: '#f8fafc' };
+      return { label: 'Đã chuyển hoàn', color: 'var(--og-color-text-secondary)', bg: 'var(--og-color-bg-subtle)' };
     case 'cancel':
-      return { label: 'Đã hủy', color: '#dc2626', bg: '#fef2f2' };
+      return { label: 'Đã hủy', color: 'var(--og-color-danger)', bg: 'var(--og-color-danger-bg)' };
     case 'exception':
     case 'damage':
     case 'lost':
-      return { label: 'Sự cố vận chuyển', color: '#991b1b', bg: '#fee2e2' };
+      return { label: 'Sự cố vận chuyển', color: 'var(--og-color-danger)', bg: 'var(--og-color-danger-bg)' };
     default:
-      return { label: rawStatus, color: '#334155', bg: '#f1f5f9' };
+      return { label: rawStatus, color: 'var(--og-color-text-secondary)', bg: 'var(--og-color-bg-subtle)' };
   }
 }
 
@@ -113,8 +113,8 @@ export function resolveOutboundGhnDisplayStatus(
   if (authoritativeDelivered) {
     return {
       label: 'Đã giao hàng thành công',
-      color: '#16a34a',
-      bg: '#f0fdf4',
+      color: 'var(--og-color-success)',
+      bg: 'var(--og-color-success-bg)',
       isDeliveredConfirmed: true,
       rawDiagnosticStatus: tracking?.rawGhnStatus ?? null,
     };

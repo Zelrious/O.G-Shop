@@ -27,7 +27,7 @@ describe('ForgotPasswordPage Split-Screen', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Quên thì/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Quên thì/).length).toBeGreaterThan(0);
     expect(screen.getByRole('heading', { name: 'Khôi phục mật khẩu' })).toBeInTheDocument();
     expect(screen.getByLabelText(/^Địa chỉ Email/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Gửi mã đặt lại mật khẩu' })).toBeInTheDocument();
