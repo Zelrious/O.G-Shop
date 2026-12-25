@@ -470,6 +470,15 @@ public class ProductEntity {
         Integer available = getQuantityAvailable();
         return !STATUS_ACTIVE.equals(status) || available == null || available <= 0;
     }
+
+    /**
+     * Số món người mua thực sự mua được. Tin cũ (không phải UC83) chỉ bán 1 món dù cột số lượng ghi nhiều hơn
+     * (TASK-0137), nên không được lấy thẳng quantity_available để hiển thị.
+     */
+    public int getSellableQuantity() {
+        if (isSoldOut()) return 0;
+        return isMultiQuantity() ? getQuantityAvailable() : 1;
+    }
     public void setPublicRevisionId(Long publicRevisionId) { this.publicRevisionId = publicRevisionId; }
     public String getWorkflowModel() { return workflowModel; }
     public void setWorkflowModel(String workflowModel) { this.workflowModel = workflowModel; }

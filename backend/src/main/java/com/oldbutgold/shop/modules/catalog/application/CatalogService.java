@@ -12,7 +12,6 @@ import jakarta.persistence.criteria.Predicate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -142,15 +141,10 @@ public class CatalogService {
             throw new IllegalArgumentException("Tùy chọn sắp xếp không hợp lệ: " + sort);
         }
 
-        Sort sortOrder = switch (sortKey) {
-            case "price_asc" -> Sort.by(Sort.Direction.ASC, "listedPrice").and(Sort.by(Sort.Direction.ASC, "id"));
-            case "price_desc" -> Sort.by(Sort.Direction.DESC, "listedPrice").and(Sort.by(Sort.Direction.DESC, "id"));
-            default -> Sort.by(Sort.Direction.DESC, "createdAt").and(Sort.by(Sort.Direction.DESC, "id"));
-        };
-
         int clampedPage = Math.max(page, 0);
         int clampedSize = Math.min(Math.max(size, 1), 48);
-        Pageable pageable = PageRequest.of(clampedPage, clampedSize, sortOrder);
+        // Thứ tự đặt trong spec (cần biểu thức CASE); Sort trong Pageable sẽ ghi đè nên để trống.
+        Pageable pageable = PageRequest.of(clampedPage, clampedSize);
 
         Set<Long> hiddenSellerIds = Set.of();
         if (buyerId != null && negotiatedCheckoutFacade != null) {
@@ -205,6 +199,19 @@ public class CatalogService {
                 predicates.add(cb.lessThanOrEqualTo(root.get("listedPrice"), maxPrice));
             }
 
+            // Câu đếm tổng không cần thứ tự.
+            if (q != null && ProductEntity.class.equals(q.getResultType())) {
+                // Món hết hàng luôn xuống cuối, đúng định nghĩa ProductEntity.isSoldOut(); trong mỗi nhóm giữ thứ tự người dùng chọn.
+                var soldOutLast = cb.<Integer>selectCase()
+                        .when(cb.and(cb.equal(root.get("status"), ProductEntity.STATUS_ACTIVE),
+                                cb.greaterThan(root.<Integer>get("quantityAvailable"), 0)), 0)
+                        .otherwise(1);
+                q.orderBy(switch (sortKey) {
+                    case "price_asc" -> List.of(cb.asc(soldOutLast), cb.asc(root.get("listedPrice")), cb.asc(root.get("id")));
+                    case "price_desc" -> List.of(cb.asc(soldOutLast), cb.desc(root.get("listedPrice")), cb.desc(root.get("id")));
+                    default -> List.of(cb.asc(soldOutLast), cb.desc(root.get("createdAt")), cb.desc(root.get("id")));
+                });
+            }
             return cb.and(predicates.toArray(new Predicate[0]));
         };
 

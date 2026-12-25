@@ -144,6 +144,15 @@ class MultipleCategoriesPostgresTest {
         assertThat(legacy.quantityAvailable()).isZero();
         assertThat(catalog.getProductDetail(soldOutUc83).soldOut()).isTrue();
         assertThatThrownBy(() -> catalog.getProductDetail(hidden)).isInstanceOf(ProductNotFoundException.class);
+        // TASK-0160: món còn hàng luôn đứng trước dù đăng sớm nhất, với mọi cách sắp xếp và đúng cả khi sang trang.
+        String title = "Category test " + sellerId;
+        for (String sort : List.of("newest", "price_asc", "price_desc")) {
+            var first = catalog.searchProducts(title, books, null, null, null, 0, 1, sort);
+            assertThat(first.totalElements()).as(sort).isEqualTo(3);
+            assertThat(first.items()).as(sort).extracting(CatalogDtos.ProductSummaryResponse::productId).containsExactly(available);
+        }
+        assertThat(catalog.searchProducts(title, books, null, null, null, 0, 10, "newest").items())
+                .extracting(CatalogDtos.ProductSummaryResponse::productId).containsExactly(available, soldLegacy, soldOutUc83);
     }
 
     @Test
