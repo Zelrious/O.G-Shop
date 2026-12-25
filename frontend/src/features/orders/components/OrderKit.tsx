@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Badge } from '../../../shared/components/Badge/Badge';
 import { Button } from '../../../shared/components/Button/Button';
 import { ConfirmDialog } from '../../../shared/components/Dialog/ConfirmDialog';
@@ -9,40 +9,12 @@ import { Select } from '../../../shared/components/Select/Select';
 import { formatVnd } from '../../../shared/utils/currency';
 import type { OrderReview } from '../../disputes/types';
 import { orderStatusLabel, orderStatusVariant } from '../orderStatus';
+import { shortTime } from '../orderTime';
 import type { OrderTimelineStep } from '../orderTimeline';
 import type { OrderSummary } from '../types';
 import '../../../pages/storefront.css';
 import '../../../shared/layout/side-shell.css';
 import './orders.css';
-
-/** "24/12, 10:20" – kèm năm khi khác năm nay. */
-export function shortTime(iso?: string | null): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  const two = (value: number) => String(value).padStart(2, '0');
-  const year = date.getFullYear() === new Date().getFullYear() ? '' : `/${date.getFullYear()}`;
-  return `${two(date.getDate())}/${two(date.getMonth() + 1)}${year}, ${two(date.getHours())}:${two(date.getMinutes())}`;
-}
-
-/** Thời gian còn lại tới hạn, ví dụ "2 ngày 21 giờ"; null khi đã qua hạn. */
-export function timeLeft(iso: string | null | undefined, now: number): string | null {
-  const minutes = iso ? Math.floor((new Date(iso).getTime() - now) / 60000) : -1;
-  if (minutes < 0) return null;
-  const days = Math.floor(minutes / 1440), hours = Math.floor((minutes % 1440) / 60);
-  if (days) return hours ? `${days} ngày ${hours} giờ` : `${days} ngày`;
-  if (hours) return minutes % 60 ? `${hours} giờ ${minutes % 60} phút` : `${hours} giờ`;
-  return `${Math.max(1, minutes)} phút`;
-}
-
-/** Đồng hồ cập nhật mỗi nửa phút cho các dòng đếm ngược. */
-export function useNow(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return now;
-}
 
 export function OrderTabs({ label, tabs, value, onChange }: { label: string; tabs: { id: string; label: string }[]; value: string; onChange: (id: string) => void }) {
   return (

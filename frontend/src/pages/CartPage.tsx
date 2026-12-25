@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useContext } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useCart, type CartItem, type CartItemLiveSnapshot } from '../shared/context';
-import { appliedOffer } from '../shared/context/CartContext';
+import { appliedOffer } from '../features/cart/appliedOffer';
 import { AuthContext } from '../features/auth/context';
 import { CONDITION_LABELS, ProductCard, type ProductSummary, marketplaceApi } from '../features/marketplace';
 import { Button, ConfirmDialog, QuantityStepper } from '../shared/components';

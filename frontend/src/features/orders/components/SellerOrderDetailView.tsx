@@ -20,7 +20,8 @@ import { Button } from '../../../shared/components/Button/Button';
 import { Modal } from '../../../shared/components/Dialog/Modal';
 import { Icon } from '../../../shared/components/Icon/Icon';
 import { PriceTag } from '../../../shared/components/PriceTag/PriceTag';
-import { MoneyRow, MoneySteps, OrderHistory, OrderItem, OrderReviews, shortTime, timeLeft, useNow } from './OrderKit';
+import { MoneyRow, MoneySteps, OrderHistory, OrderItem, OrderReviews } from './OrderKit';
+import { shortTime, timeLeft, useNow } from '../orderTime';
 import type { DisputeDetail, OrderReviewsResponse } from '../../disputes/types';
 
 const TITLES: Record<string, string> = {

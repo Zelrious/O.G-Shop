@@ -19,7 +19,8 @@ import { Alert } from '../../../shared/components/Alert/Alert';
 import { Button } from '../../../shared/components/Button/Button';
 import { ConfirmDialog } from '../../../shared/components/Dialog/ConfirmDialog';
 import { PriceTag } from '../../../shared/components/PriceTag/PriceTag';
-import { CancelOrderDialog, MoneyRow, MoneySteps, OrderHistory, OrderItem, OrderReviews, shortTime, timeLeft, useNow } from './OrderKit';
+import { CancelOrderDialog, MoneyRow, MoneySteps, OrderHistory, OrderItem, OrderReviews } from './OrderKit';
+import { shortTime, timeLeft, useNow } from '../orderTime';
 import type { DisputeDetail, OrderReviewsResponse } from '../../disputes/types';
 
 const TITLES: Record<string, string> = {

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Icon, type IconName } from '../components/Icon/Icon';
+import { initials } from '../utils/initials';
 import './side-shell.css';
 import '../../pages/storefront.css';
 
@@ -48,9 +49,4 @@ export function SideShell({ label, name, note, avatarUrl, items, footer, mobileT
       </div>
     </div>
   );
-}
-
-export function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  return (words.length > 1 ? words[words.length - 2][0] + words[words.length - 1][0] : (words[0] ?? '?').slice(0, 1)).toUpperCase();
 }

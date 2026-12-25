@@ -5,7 +5,7 @@ import { Button } from '../shared/components';
 import { Icon } from '../shared/components/Icon/Icon';
 import { ThemeContext } from '../shared/context/themeContext';
 import { ACCOUNT_ITEMS } from '../shared/layout/accountNav';
-import { initials } from '../shared/layout/SideShell';
+import { initials } from '../shared/utils/initials';
 
 /** Trang mục lục khu tài khoản trên điện thoại, nơi không có menu bên. */
 export function AccountHubPage() {

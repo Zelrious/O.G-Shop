@@ -7,6 +7,7 @@ import {
   type ImportItemOutcome,
   type ServerCartResponse,
 } from '../../features/cart/cartApi';
+import { appliedOffer } from '../../features/cart/appliedOffer';
 import { marketplaceApi } from '../../features/marketplace/marketplaceApi';
 
 export interface CartItem {
@@ -26,13 +27,6 @@ export interface CartItem {
   location?: string | null;
   addedAt: string;
   itemVersion?: number;
-}
-
-/** Giá đã chốt đang áp cho dòng này; chỉ áp khi mua đúng 1 món. */
-export function appliedOffer(item: CartItem): { price: number; offerId: number } | null {
-  return item.agreedPrice != null && item.acceptedOfferId != null && Math.max(1, item.quantity ?? 1) === 1
-    ? { price: item.agreedPrice, offerId: item.acceptedOfferId }
-    : null;
 }
 
 export type CartItemLiveStatus =

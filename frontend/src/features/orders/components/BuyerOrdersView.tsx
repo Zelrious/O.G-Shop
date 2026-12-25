@@ -5,7 +5,8 @@ import { Button } from '../../../shared/components/Button/Button';
 import { Icon } from '../../../shared/components/Icon/Icon';
 import { ordersApi } from '../ordersApi';
 import { OrderSummary } from '../types';
-import { CancelOrderDialog, OrderCard, OrderPager, OrderTabs, timeLeft, useNow } from './OrderKit';
+import { CancelOrderDialog, OrderCard, OrderPager, OrderTabs } from './OrderKit';
+import { timeLeft, useNow } from '../orderTime';
 
 const PAGE_SIZE = 10;
 
