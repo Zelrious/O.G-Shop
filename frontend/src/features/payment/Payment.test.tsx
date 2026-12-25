@@ -39,17 +39,17 @@ describe('PaymentView Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Đang tải cổng thanh toán Ký quỹ/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(screen.getByText(/Cổng Thanh toán Ký quỹ Escrow/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Thanh toán' })).toBeInTheDocument();
     });
 
     expect(screen.getByText('Máy ảnh cơ Canon QL17 GIII')).toBeInTheDocument();
     expect(screen.getByText(/0388654321/i)).toBeInTheDocument();
     expect(screen.getByText(/OGSHOP 101/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Xác nhận đã thanh toán.*Mock/i })).toBeInTheDocument();
-    expect(screen.getByRole('radio', { name: /Cổng VNPAY/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mô phỏng đã trả tiền' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /VNPay/ })).toBeInTheDocument();
   });
 
   it('lists the coin discount and the shop name on the bill (TASK-0137)', async () => {
@@ -86,10 +86,10 @@ describe('PaymentView Component', () => {
       </MemoryRouter>
     );
 
-    const coinLabel = await screen.findByText('Giảm từ O.G Xu:');
-    expect(coinLabel.parentElement).toHaveTextContent(/-\s*250\.000/);
+    const coinLabel = await screen.findByText('Xu');
+    expect(coinLabel.parentElement).toHaveTextContent('-250,000 VNĐ');
     expect(screen.getByText('Cửa hàng Đồ Xưa')).toBeInTheDocument();
     expect(screen.queryByText(/Người bán #455/)).not.toBeInTheDocument();
-    expect(screen.queryByText('Giảm phí vận chuyển:')).not.toBeInTheDocument();
+    expect(screen.queryByText('Giảm phí giao')).not.toBeInTheDocument();
   });
 });

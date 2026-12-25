@@ -1,6 +1,7 @@
+import { formatVnd } from '../../shared/utils/currency';
 import { authApi } from '../auth/authApi';
 export interface ChatProduct { id: number; sellerId: number; title: string; price: number; thumbnail: string | null; status: string; version: number; revisionId: number | null; available: number; returnAllowed: boolean; requiresEkyc: boolean; deleted: boolean; contentRevision?: number }
-export interface Conversation { id: number; buyerId: number; sellerId: number; productId: number; title: string; thumbnail: string | null; partnerName: string; partnerAvatarUrl?: string | null; role: 'BUYER' | 'SELLER'; lastActivity: string; preview: string; unread: number; blocked: boolean; blockedByMe?: boolean; myBlockScope?: BlockScope | null; blockedByPeer?: boolean }
+export interface Conversation { id: number; buyerId: number; sellerId: number; productId: number; title: string; thumbnail: string | null; partnerName: string; partnerAvatarUrl?: string | null; role: 'BUYER' | 'SELLER'; lastActivity: string; preview: string; unread: number; blocked: boolean; blockedByMe?: boolean; myBlockScope?: BlockScope | null; blockedByPeer?: boolean; /** Ghim riêng của người xem. */ pinned?: boolean }
 export interface ConversationPage { items: Conversation[]; page: number; size: number; total: number; unread: number }
 export interface ChatMedia { mime: string; bytes: number; duration: number | null; available: boolean }
 export type ChatImageScanStatus = 'PENDING' | 'BLOCKED';
@@ -37,6 +38,9 @@ export const chatApi = {
   reportMessage(conversationId: number, messageId: number, reason?: string) { return post<ReportMessageResult>('/conversations/' + conversationId + '/messages/' + messageId + '/report', { reason: reason ?? '' }); },
   /** {@code fromMessageId}: id nhỏ nhất của lần tải đã hiển thị; chỉ ảnh giao muộn trong khoảng đó được tính đã xem (review PR #54). */
   read(id: number, messageId: number, readMark?: string | null, fromMessageId?: number) { return post<void>('/conversations/' + id + '/read', readMark ? (fromMessageId ? { messageId, readMark, fromMessageId } : { messageId, readMark }) : { messageId }); },
+  pin(id: number, pinned: boolean) { return post<void>('/conversations/' + id + '/pin', { pinned }); },
+  /** Xóa ở phía mình; hội thoại hiện lại khi có tin mới, không kèm tin cũ. */
+  async clear(id: number) { return result<void>(await request('/chat/conversations/' + id, { method: 'DELETE' })); },
   propose(id: number, input: ProposalInput) { return post<ChatOffer>('/conversations/' + id + '/offers', input); },
   decide(id: number, input: DecisionInput) { return post<ChatOffer>('/offers/' + id + '/decision', input); },
   async media(id: number, clientId: string, file: File, caption = '') { const body = new FormData(); body.append('clientId', clientId); body.append('file', file); body.append('caption', caption); return result<ChatMessage>(await request('/chat/conversations/' + id + '/media', { method: 'POST', body })); },
@@ -54,4 +58,4 @@ export const offerClosedReasons: Record<OfferClosedReason, string> = {
   LISTING_REMOVED: 'Tin đăng đã bị gỡ nên giá này không còn hiệu lực.',
   LISTING_CHANGED: 'Người bán đã thay đổi nội dung tin nên giá này không còn hiệu lực. Bạn có thể gửi đề nghị mới.',
 };
-export const money = (value: number) => new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);
+export const money = (value: number) => formatVnd(value);

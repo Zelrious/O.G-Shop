@@ -1,11 +1,12 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ProductCard } from './components/ProductCard';
-import { MarketplaceFilters } from './components/MarketplaceFilters';
+import { ActiveFilters, MarketplaceFilters } from './components/MarketplaceFilters';
 import { MarketplacePage, ProductDetailPage } from '../../pages';
 import { marketplaceApi } from './marketplaceApi';
-import { Category, ProductDetail, ProductSummary } from './types';
+import { SORT_OPTIONS } from './sortOptions';
+import { Category, ProductDetail, ProductFilterParams, ProductSummary } from './types';
 
 vi.mock('./marketplaceApi', () => ({
   marketplaceApi: {
@@ -60,11 +61,9 @@ describe('ProductCard Component', () => {
     );
 
     expect(screen.getByText('iPhone 13 Pro Max 128GB')).toBeInTheDocument();
-    expect(screen.getByText(/15\.500\.000/)).toBeInTheDocument();
-    expect(screen.getByText('Điện tử')).toBeInTheDocument();
-    expect(screen.getByText(/Như mới/)).toBeInTheDocument();
-    expect(screen.getByText(/Thanh Seller/)).toBeInTheDocument();
-    expect(screen.getByText(/Người bán MVP/)).toBeInTheDocument();
+    expect(screen.getByText('15,500,000 VNĐ')).toBeInTheDocument();
+    expect(screen.getByText('Như mới')).toBeInTheDocument();
+    expect(screen.getByText('TP.HCM')).toBeInTheDocument();
     expect(screen.getByText(/Chưa có ảnh/)).toBeInTheDocument();
   });
 
@@ -97,254 +96,85 @@ describe('ProductCard Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/14\.000\.000/)).toBeInTheDocument();
+    expect(screen.getByText('14,000,000 VNĐ')).toBeInTheDocument();
     expect(screen.getByText('Giá của bạn')).toBeInTheDocument();
-    expect(screen.getByText('Đã thỏa thuận')).toBeInTheDocument();
-    expect(screen.getByText(/15\.500\.000/)).toBeInTheDocument();
-  });
-
-  it('renders "Đã eKYC" badge for verified seller and "Cần eKYC" badge when requiresBuyerEkyc is true', () => {
-    const ekycProduct: ProductSummary = {
-      ...mockProductSummary,
-      seller: {
-        sellerId: 7,
-        displayName: 'Minh Shop',
-        trustLabel: 'Đã xác minh eKYC',
-      },
-      requiresBuyerEkyc: true,
-    };
-
-    render(
-      <MemoryRouter>
-        <ProductCard product={ekycProduct} />
-      </MemoryRouter>
-    );
-
-    expect(screen.getByText('Đã eKYC')).toBeInTheDocument();
-    expect(screen.getByText('Cần eKYC')).toBeInTheDocument();
+    expect(screen.getByText('15,500,000 VNĐ')).toBeInTheDocument();
   });
 });
 
-describe('MarketplaceFilters Component', () => {
-  it('triggers onApplyFilters with entered values when submitted', () => {
-    const handleApply = vi.fn();
-    const handleReset = vi.fn();
+// Mỗi nút lọc tình trạng phải gửi đúng một giá trị mà backend chấp nhận.
+const BACKEND_CONDITIONS = ['LIKE_NEW', 'GOOD', 'FAIR', 'POOR', 'FOR_PARTS'];
 
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{}}
-        onApplyFilters={handleApply}
-        onResetFilters={handleReset}
-      />
-    );
+describe('MarketplaceFilters', () => {
+  const show = (filters: ProductFilterParams = {}) => {
+    const onApplyFilters = vi.fn();
+    const onResetFilters = vi.fn();
+    const props = { categories: mockCategories, filters, onApplyFilters, onResetFilters };
+    render(<><MarketplaceFilters {...props} /><ActiveFilters {...props} /></>);
+    return { onApplyFilters, onResetFilters };
+  };
+  const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Áp dụng' }));
 
-    const searchInput = screen.getByPlaceholderText(/Nhập tên sản phẩm cần tìm/i);
-    fireEvent.change(searchInput, { target: { value: 'MacBook' } });
-
-    const applyButton = screen.getByRole('button', { name: /Áp dụng/i });
-    fireEvent.click(applyButton);
-
-    expect(handleApply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        query: 'MacBook',
-        page: 0,
-      })
-    );
+  it('lọc theo nhiều danh mục và giữ từ khóa đang tìm', () => {
+    const { onApplyFilters } = show({ query: 'MacBook' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Điện tử' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Thời trang' }));
+    expect(onApplyFilters).not.toHaveBeenCalled();
+    apply();
+    expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({ query: 'MacBook', categoryIds: [1, 2] }));
   });
 
-  it('triggers onResetFilters when reset button is clicked', () => {
-    const handleApply = vi.fn();
-    const handleReset = vi.fn();
-
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{ query: 'iPad' }}
-        onApplyFilters={handleApply}
-        onResetFilters={handleReset}
-      />
-    );
-
-    const resetButton = screen.getByRole('button', { name: /Đặt lại/i });
-    fireEvent.click(resetButton);
-
-    expect(handleReset).toHaveBeenCalled();
+  it('chỉ gửi các tình trạng backend hỗ trợ, có cả Có hao mòn và Lấy linh kiện', () => {
+    const { onApplyFilters } = show();
+    expect(screen.queryByRole('button', { name: 'Đồ cổ' })).not.toBeInTheDocument();
+    for (const label of ['Như mới', 'Khá tốt', 'Chấp nhận được', 'Có hao mòn', 'Lấy linh kiện']) {
+      const chip = screen.getByRole('button', { name: label });
+      fireEvent.click(chip);
+      expect(chip).toHaveAttribute('aria-pressed', 'true');
+    }
+    apply();
+    expect([...onApplyFilters.mock.calls[0][0].conditions].sort()).toEqual([...BACKEND_CONDITIONS].sort());
   });
 
-  it('toggles filter drawer and supports multi-category selection', () => {
-    const handleApply = vi.fn();
-    const handleReset = vi.fn();
+  it('lọc theo khoảng giá nhập tay hoặc mức có sẵn, chặn khoảng giá ngược', () => {
+    const { onApplyFilters } = show();
+    const min = screen.getByLabelText('Giá từ (VNĐ)');
+    const max = screen.getByLabelText('Đến (VNĐ)');
+    fireEvent.change(min, { target: { value: '9000000' } });
+    fireEvent.change(max, { target: { value: '2000000' } });
+    apply();
+    expect(screen.getByText('Giá này phải lớn hơn giá từ.')).toBeInTheDocument();
+    expect(onApplyFilters).not.toHaveBeenCalled();
 
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{}}
-        onApplyFilters={handleApply}
-        onResetFilters={handleReset}
-      />
-    );
+    const preset = screen.getByRole('button', { name: '1 đến 5 triệu' });
+    fireEvent.click(preset);
+    apply();
+    expect(onApplyFilters).toHaveBeenLastCalledWith(expect.objectContaining({ minPrice: 1000000, maxPrice: 5000000 }));
 
-    // Filter drawer is initially collapsed
-    expect(screen.queryByText(/Tùy chọn lọc chi tiết/i)).not.toBeInTheDocument();
-
-    // Click "Bộ lọc" toggle
-    const toggleButton = screen.getByRole('button', { name: /Bộ lọc/i });
-    fireEvent.click(toggleButton);
-
-    // Filter drawer is now open
-    expect(screen.getByText(/Tùy chọn lọc chi tiết/i)).toBeInTheDocument();
-
-    // Click multiple categories: "Điện tử" and "Thời trang"
-    const cat1 = screen.getByRole('button', { name: /Điện tử/i });
-    const cat2 = screen.getByRole('button', { name: /Thời trang/i });
-    fireEvent.click(cat1);
-    fireEvent.click(cat2);
-
-    // Click "Áp dụng bộ lọc" inside the drawer
-    const applyDrawerBtn = screen.getByRole('button', { name: /Áp dụng bộ lọc/i });
-    fireEvent.click(applyDrawerBtn);
-
-    expect(handleApply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        categoryIds: [1, 2],
-        page: 0,
-      })
-    );
+    fireEvent.click(preset);
+    apply();
+    expect(onApplyFilters).toHaveBeenLastCalledWith(expect.objectContaining({ minPrice: undefined, maxPrice: undefined }));
   });
 
-  it('renders active filter tags with x button and removes criteria on click', () => {
-    const handleApply = vi.fn();
-    const handleReset = vi.fn();
-
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{
-          categoryIds: [1, 2],
-          conditions: ['LIKE_NEW'],
-        }}
-        onApplyFilters={handleApply}
-        onResetFilters={handleReset}
-      />
-    );
-
-    // Active tags list should display each criteria
-    expect(screen.getByText('Danh mục: Điện tử')).toBeInTheDocument();
-    expect(screen.getByText('Danh mục: Thời trang')).toBeInTheDocument();
-    expect(screen.getByText(/Tình trạng: Như mới/i)).toBeInTheDocument();
-
-    // Click 'x' button on "Danh mục: Điện tử" tag
-    const removeCat1Btn = screen.getByRole('button', { name: /Xóa tiêu chí Danh mục: Điện tử/i });
-    fireEvent.click(removeCat1Btn);
-
-    expect(handleApply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        categoryIds: [2],
-        conditions: ['LIKE_NEW'],
-      })
-    );
+  it('bỏ từng điều kiện đang lọc hoặc xóa hết', () => {
+    const { onApplyFilters, onResetFilters } = show({ categoryIds: [1, 2], conditions: ['LIKE_NEW'] });
+    expect(screen.getByRole('button', { name: 'Bỏ lọc Như mới' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Bỏ lọc Điện tử' }));
+    expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({ categoryIds: [2], conditions: ['LIKE_NEW'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa hết' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt lại' }));
+    expect(onResetFilters).toHaveBeenCalledTimes(2);
   });
 
-  it('clears all filters when Xóa tất cả button is clicked in active tags', () => {
-    const handleApply = vi.fn();
-    const handleReset = vi.fn();
-
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{
-          query: 'ThinkPad',
-          categoryIds: [1],
-        }}
-        onApplyFilters={handleApply}
-        onResetFilters={handleReset}
-      />
-    );
-
-    const clearAllBtn = screen.getByRole('button', { name: /Xóa tất cả/i });
-    fireEvent.click(clearAllBtn);
-
-    expect(handleReset).toHaveBeenCalled();
-  });
-
-  it('renders filter chips without checkmark icon ✓ and in scrollable containers', () => {
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{ categoryIds: [1] }}
-        onApplyFilters={vi.fn()}
-        onResetFilters={vi.fn()}
-      />
-    );
-
-    // Open drawer
-    fireEvent.click(screen.getByRole('button', { name: /^Bộ lọc/i }));
-
-    // Verify category chip is selected and does NOT have a checkmark icon '✓'
-    const cat1Btn = screen.getByRole('button', { name: /^Điện tử$/i });
-    expect(cat1Btn).toHaveClass('og-filter-chip--active');
-    expect(cat1Btn.textContent).toBe('Điện tử');
-    expect(screen.queryByText('✓')).not.toBeInTheDocument();
-
-    // Verify horizontal scroll container exists
-    const scrollContainers = document.querySelectorAll('.og-filter-chips-scroll');
-    expect(scrollContainers.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it('supports dual range slider and manual price inputs with quick presets', () => {
-    const handleApply = vi.fn();
-
-    render(
-      <MarketplaceFilters
-        categories={mockCategories}
-        filters={{}}
-        onApplyFilters={handleApply}
-        onResetFilters={vi.fn()}
-      />
-    );
-
-    // Open drawer
-    fireEvent.click(screen.getByRole('button', { name: /Bộ lọc/i }));
-
-    // Verify min and max price inputs
-    const minInput = screen.getByLabelText(/Giá từ/i) as HTMLInputElement;
-    const maxInput = screen.getByLabelText(/Đến giá/i) as HTMLInputElement;
-    expect(minInput).toBeInTheDocument();
-    expect(maxInput).toBeInTheDocument();
-
-    // Drag dual slider min thumb
-    const minSlider = screen.getByLabelText(/Thanh kéo giá tối thiểu/i);
-    fireEvent.change(minSlider, { target: { value: '2000000' } });
-    expect(minInput.value).toBe('2000000');
-
-    // Drag dual slider max thumb
-    const maxSlider = screen.getByLabelText(/Thanh kéo giá tối đa/i);
-    fireEvent.change(maxSlider, { target: { value: '10000000' } });
-    expect(maxInput.value).toBe('10000000');
-
-    // Click quick preset "1 - 5 triệu"
-    const presetBtn = screen.getByRole('button', { name: /1 - 5 triệu/i });
-    fireEvent.click(presetBtn);
-    expect(minInput.value).toBe('1000000');
-    expect(maxInput.value).toBe('5000000');
-
-    // Apply filters
-    const applyDrawerBtn = screen.getByRole('button', { name: /Áp dụng bộ lọc/i });
-    fireEvent.click(applyDrawerBtn);
-
-    expect(handleApply).toHaveBeenCalledWith(
-      expect.objectContaining({
-        minPrice: 1000000,
-        maxPrice: 5000000,
-      })
-    );
-
-    // Click "Xóa giá"
-    const clearPriceBtn = screen.getByRole('button', { name: /Xóa giá/i });
-    fireEvent.click(clearPriceBtn);
-    expect(minInput.value).toBe('');
-    expect(maxInput.value).toBe('');
+  it('trên điện thoại, bảng lọc có thêm sắp xếp và đóng lại sau khi áp dụng', () => {
+    const { onApplyFilters } = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Lọc và sắp xếp' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'Lọc và sắp xếp' }));
+    const sorts = sheet.getAllByRole('radio');
+    fireEvent.click(sorts[1]);
+    fireEvent.click(sheet.getByRole('button', { name: 'Áp dụng' }));
+    expect(onApplyFilters).toHaveBeenCalledWith(expect.objectContaining({ sort: SORT_OPTIONS[1].value }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
 
@@ -370,13 +200,13 @@ describe('MarketplacePage Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByLabelText(/Đang tải sản phẩm/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Đang tải/i)).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('iPhone 13 Pro Max 128GB')).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/Tìm thấy/i)).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('1 món phù hợp');
   });
 
   it('renders zero search results empty state', async () => {
@@ -397,7 +227,7 @@ describe('MarketplacePage Component', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Không tìm thấy sản phẩm phù hợp/i)).toBeInTheDocument();
+      expect(screen.getByText('Không tìm thấy món phù hợp')).toBeInTheDocument();
     });
   });
 
@@ -466,7 +296,21 @@ describe('ProductDetailPage Component', () => {
     expect(screen.getByText(/Máy dùng lướt, pin 98%/i)).toBeInTheDocument();
     expect(screen.getByText('Xước nhẹ viền')).toBeInTheDocument();
     expect(screen.getByText('Hộp, cáp zin')).toBeInTheDocument();
-    expect(screen.getByText(/Giá niêm yết do Người bán đưa ra/i)).toBeInTheDocument();
+  });
+
+  it('báo trước trên trang chi tiết khi món đòi người mua xác minh danh tính', async () => {
+    vi.mocked(marketplaceApi.getProductDetail).mockResolvedValue({
+      ...mockProductSummary, description: 'Máy đẹp', usageDuration: null, defects: null, repairHistory: null,
+      includedAccessories: null, media: [], requiresBuyerEkyc: true,
+      seller: { sellerId: 7, displayName: 'Minh Shop', trustLabel: 'Đã xác minh eKYC' },
+    } as ProductDetail);
+    render(
+      <MemoryRouter initialEntries={['/products/101']}>
+        <Routes><Route path="/products/:productId" element={<ProductDetailPage />} /></Routes>
+      </MemoryRouter>
+    );
+    expect(await screen.findByText('Cần xác minh danh tính để mua')).toBeInTheDocument();
+    expect(screen.getByText('Đã xác minh danh tính')).toBeInTheDocument();
   });
 
   it('renders 404 state when product does not exist or is not active', async () => {
@@ -481,10 +325,10 @@ describe('ProductDetailPage Component', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Sản phẩm không tồn tại/i)).toBeInTheDocument();
+      expect(screen.getByText('Món này không còn trên chợ')).toBeInTheDocument();
     });
 
-    expect(screen.getByRole('link', { name: /Khám phá sản phẩm khác/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Xem món khác' })).toBeInTheDocument();
   });
 
   it('renders agreed price and offer info when agreedPrice exists on product detail', async () => {
@@ -514,8 +358,9 @@ describe('ProductDetailPage Component', () => {
       expect(screen.getByText('Giá đã thỏa thuận')).toBeInTheDocument();
     });
 
-    expect(screen.getAllByText(/14\.000\.000/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Đề xuất trả giá #88/)).toBeInTheDocument();
-    expect(screen.getAllByText(/15\.500\.000/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('14,000,000 VNĐ').length).toBeGreaterThanOrEqual(1);
+    // Mức đã chốt thì không mời trả giá nữa
+    expect(screen.queryByRole('button', { name: 'Gửi đề nghị' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('15,500,000 VNĐ').length).toBeGreaterThanOrEqual(1);
   });
 });

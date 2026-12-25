@@ -1,3 +1,12 @@
+import { Badge } from '../../../shared/components/Badge/Badge';
+import { Button } from '../../../shared/components/Button/Button';
+import { Icon } from '../../../shared/components/Icon/Icon';
+import { PriceTag } from '../../../shared/components/PriceTag/PriceTag';
+import { Select } from '../../../shared/components/Select/Select';
+import { formatNumber, formatVnd } from '../../../shared/utils/currency';
+import { MoneyRow } from '../../orders/components/OrderKit';
+import { orderStatusLabel } from '../../orders/orderStatus';
+import '../checkout.css';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useCart } from '../../../shared/context';
@@ -20,18 +29,28 @@ export interface CartSelectionItem {
   productId: number;
   quantity: number;
   expectedUnitPrice?: number | null;
+  acceptedOfferId?: number | null;
   expectedReturnAllowed?: boolean | null;
   title?: string;
 }
 
 const DELIVERY_LABELS: Record<string, string> = {
-  CARRIER: 'Giao hàng qua ĐVVC (GHN)',
-  SELF_PICKUP: 'Người mua tự đến lấy',
+  CARRIER: 'Giao tận nơi qua GHN',
+  SELF_PICKUP: 'Tự đến lấy',
   SELF_DELIVERY: 'Người bán tự giao',
 };
 
-const formatVnd = (value: number) =>
-  new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(value || 0);
+const DELIVERY_NOTES: Record<string, string> = {
+  CARRIER: 'Kiểm tra hàng khi nhận',
+  SELF_PICKUP: 'Không mất phí giao',
+  SELF_DELIVERY: 'Không mất phí giao',
+};
+
+const PAYMENT_LABELS: Record<string, string> = {
+  VNPAY: 'VNPay',
+  E_WALLET_MOCK: 'Ví điện tử (thử nghiệm)',
+  BANK_TRANSFER_MOCK: 'Chuyển khoản (thử nghiệm)',
+};
 
 const COMMAND_KEYS_STORAGE_KEY = 'og_cart_checkout_command_keys';
 const PENDING_RECOVERY_STORAGE_KEY = 'og_cart_checkout_pending_recovery';
@@ -43,6 +62,7 @@ interface PendingCheckoutItem {
   quantity: number;
   expectedReturnAllowed: boolean;
   expectedUnitPrice: number;
+  acceptedOfferId?: number;
 }
 
 interface PendingCheckoutRecovery {
@@ -565,6 +585,7 @@ export const GroupCheckoutView: React.FC = () => {
         productId: i.productId,
         quantity: Math.max(1, i.quantity),
         expectedUnitPrice: i.expectedUnitPrice ?? null,
+        ...(i.acceptedOfferId != null && { acceptedOfferId: i.acceptedOfferId }),
         expectedReturnAllowed: i.expectedReturnAllowed ?? null,
       }));
       const res = await checkoutApi.previewGroupCheckout({
@@ -615,6 +636,16 @@ export const GroupCheckoutView: React.FC = () => {
     });
   };
 
+  const handleUseListedPrice = (issue: GroupCheckoutItemIssue) => {
+    setSelectedItems((prev) => {
+      const next = prev.map((item) => item.productId === issue.productId
+        ? { ...item, acceptedOfferId: null, expectedUnitPrice: issue.currentUnitPrice ?? null }
+        : item);
+      saveCartSelection(accountId, next);
+      return next;
+    });
+  };
+
   const handleAcceptIssueChange = (issue: GroupCheckoutItemIssue) => {
     setSelectedItems((prev) => {
       const next = prev.map((item) => {
@@ -653,12 +684,18 @@ export const GroupCheckoutView: React.FC = () => {
     }
 
     const groupItems = group.orders.flatMap((o) =>
-      o.items.map((item) => ({
-        productId: item.productId,
-        quantity: item.quantity,
-        expectedReturnAllowed: item.returnAllowed,
-        expectedUnitPrice: item.agreedPrice,
-      }))
+      o.items.map((item) => {
+        const acceptedOfferId = item.priceSource === 'OFFER'
+          ? selectedItems.find((s) => s.productId === item.productId)?.acceptedOfferId
+          : null;
+        return {
+          productId: item.productId,
+          quantity: item.quantity,
+          expectedReturnAllowed: item.returnAllowed,
+          expectedUnitPrice: item.agreedPrice,
+          ...(acceptedOfferId != null && { acceptedOfferId }),
+        };
+      })
     );
     if (groupItems.length === 0) return;
 
@@ -848,92 +885,47 @@ export const GroupCheckoutView: React.FC = () => {
   };
 
   const completedCards = completedGroups.map((grp) => (
-          <div
-            key={grp.groupId}
-            data-testid="zero-amount-group-success"
-            style={{
-              background: 'var(--og-color-surface)',
-              borderRadius: 16,
-              border: '1px solid #86efac',
-              padding: 28,
-              marginBottom: 20,
-              boxShadow: '0 6px 24px rgba(22,163,74,0.08)',
-            }}
-          >
-            <h1 style={{ margin: '0 0 8px', fontSize: '1.45rem', color: '#15803d' }}>
-              Đặt hàng 0 đồng thành công — Đã bỏ qua cổng thanh toán
-            </h1>
-            <p style={{ margin: '0 0 16px', color: 'var(--og-color-text-secondary)' }}>
-              Nhóm thanh toán <strong>{grp.groupId}</strong> đã được xác nhận thanh toán bằng ưu đãi/xu và chuyển sang trạng thái chờ người bán tiếp nhận.
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10, marginBottom: 16 }}>
-              <div style={{ padding: 12, borderRadius: 10, background: 'var(--og-color-surface-subtle)' }}>
-                <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>Tiền hàng</div>
-                <strong>{formatVnd(grp.groupSubtotal)}</strong>
-              </div>
-              <div style={{ padding: 12, borderRadius: 10, background: 'var(--og-color-surface-subtle)' }}>
-                <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>Phí giao</div>
-                <strong>{formatVnd(grp.groupShippingFee)}</strong>
-              </div>
-              <div style={{ padding: 12, borderRadius: 10, background: 'var(--og-color-surface-subtle)' }}>
-                <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>Giảm Voucher</div>
-                <strong>-{formatVnd(grp.groupVoucherDiscount)}</strong>
-              </div>
-              <div style={{ padding: 12, borderRadius: 10, background: 'var(--og-color-surface-subtle)' }}>
-                <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>Giảm Xu ({grp.coinsUsed} xu)</div>
-                <strong>-{formatVnd(grp.groupPointsDiscount)}</strong>
-              </div>
-              <div style={{ padding: 12, borderRadius: 10, background: 'rgba(22,163,74,0.1)' }}>
-                <div style={{ fontSize: '0.8rem', color: '#15803d' }}>Phải trả</div>
-                <strong style={{ color: '#15803d' }}>{formatVnd(grp.expectedTotal)}</strong>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-              {grp.orders.map((order) => (
-                <div
-                  key={order.orderId}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    padding: '10px 14px',
-                    borderRadius: 10,
-                    border: '1px solid var(--og-color-border)',
-                  }}
-                >
-                  <div>
-                    <strong>Đơn #{order.orderId}</strong> · Trạng thái: <strong>{order.status}</strong>
-                  </div>
-                  <Link to={`/orders/${order.orderId}`} className="og-button og-button--outline og-button--sm">
-                    Xem đơn hàng
-                  </Link>
-                </div>
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', gap: 12 }}>
-              <Link to="/orders" className="og-button og-button--primary">
-                Xem danh sách đơn mua
-              </Link>
-              <Link to="/cart" className="og-button og-button--outline">
-                Quay lại giỏ hàng
-              </Link>
-            </div>
-          </div>
+    <section key={grp.groupId} data-testid="zero-amount-group-success" className="og-result">
+      <PriceTag size="lg">Đã đặt</PriceTag>
+      <h1 className="og-title-l">Đặt hàng xong, không cần trả thêm</h1>
+      <p>Voucher và xu đã trả đủ. Người bán sẽ xác nhận đơn.</p>
+      <div className="og-panel">
+        <dl className="og-facts">
+          <MoneyRow label="Tiền hàng" amount={grp.groupSubtotal} />
+          <MoneyRow label="Phí giao" amount={grp.groupShippingFee} />
+          <MoneyRow label="Voucher" amount={grp.groupVoucherDiscount} minus />
+          <MoneyRow label={`Xu (${formatNumber(grp.coinsUsed)} xu)`} amount={grp.groupPointsDiscount} minus />
+          <div className="is-total"><dt>Cần trả</dt><dd className="og-money og-money--l">{formatVnd(grp.expectedTotal)}</dd></div>
+          <div><dt>Mã lượt mua</dt><dd>{grp.groupId}</dd></div>
+          {grp.orders.map((order) => <div key={order.orderId}><dt>{orderStatusLabel(order.status)}</dt><dd><Link to={`/orders/${order.orderId}`}>Đơn #{order.orderId}</Link></dd></div>)}
+        </dl>
+      </div>
+      <div className="og-store__actions">
+        <Link to="/orders" className="og-button og-button--primary">Xem đơn mua</Link>
+        <Link to="/cart" className="og-button og-button--outline">Về giỏ hàng</Link>
+      </div>
+    </section>
   ));
+
+  const addressFields = (
+    <div className="og-form__row og-form__row--2">
+      <label>Tên người nhận<input className="og-input" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder="Tên người nhận" /></label>
+      <label>Số điện thoại<input className="og-input" type="tel" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="Số điện thoại" /></label>
+      <label>Tỉnh, thành phố<input className="og-input" value={province} onChange={(e) => setProvince(e.target.value)} placeholder="Tỉnh/Thành phố" /></label>
+      <label>Quận, huyện<input className="og-input" value={district} onChange={(e) => setDistrict(e.target.value)} placeholder="Quận/Huyện" /></label>
+      <label>Phường, xã<input className="og-input" value={ward} onChange={(e) => setWard(e.target.value)} placeholder="Phường/Xã" /></label>
+      <label>Số nhà, tên đường<input className="og-input" value={detailAddress} onChange={(e) => setDetailAddress(e.target.value)} placeholder="Địa chỉ chi tiết" /></label>
+    </div>
+  );
+  const errorNotice = error && <div className="og-notice og-notice--danger" role="alert"><Icon name="alert" size={18} /><p>{error}</p></div>;
 
   if (recoveryState.status === 'CHECKING') {
     return (
-      <div
-        data-testid="checkout-recovery-checking"
-        style={{ maxWidth: 640, margin: '60px auto', padding: 32, textAlign: 'center', background: 'var(--og-color-surface)', borderRadius: 16 }}
-      >
-        <h2>Đang xác minh kết quả lượt đặt hàng trước...</h2>
-        <p style={{ color: 'var(--og-color-text-secondary)' }}>
-          Hệ thống đang tra cứu trạng thái đơn hàng theo mã thao tác đã xác nhận để tránh tạo trùng đơn.
-        </p>
-      </div>
+      <section data-testid="checkout-recovery-checking" className="og-store og-store--center" role="status">
+        <div className="og-spinner" />
+        <h1 className="og-title-s">Đang kiểm tra lượt đặt hàng trước</h1>
+        <p>Việc này giúp bạn không bị tạo trùng đơn.</p>
+      </section>
     );
   }
 
@@ -941,465 +933,194 @@ export const GroupCheckoutView: React.FC = () => {
     const p = recoveryState.pending;
     const addressComplete = [recipientName, phoneNumber, province, district, ward, detailAddress].every((v) => v.trim().length > 0);
     return (
-      <div
-        data-testid="checkout-recovery-not-found"
-        style={{
-          maxWidth: 720,
-          margin: '48px auto',
-          padding: 28,
-          background: 'var(--og-color-surface)',
-          borderRadius: 16,
-          border: '1px solid #93c5fd',
-        }}
-      >
-        <h2 style={{ margin: '0 0 10px', color: '#1d4ed8' }}>Chưa thấy kết quả lượt đặt hàng trước — Đang giữ mã thao tác cũ</h2>
-        <p style={{ margin: '0 0 16px', color: 'var(--og-color-text-secondary)' }}>{recoveryState.message}</p>
-
-        <div
-          style={{
-            padding: 14,
-            borderRadius: 10,
-            background: 'var(--og-color-surface-subtle)',
-            marginBottom: 16,
-            fontSize: '0.9rem',
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: 8,
-          }}
-        >
-          <div>
-            <span style={{ color: 'var(--og-color-text-muted)' }}>Giao hàng: </span>
-            <strong>{DELIVERY_LABELS[p.deliveryMethod] || p.deliveryMethod}</strong>
+      <div className="og-store og-buy">
+        <section data-testid="checkout-recovery-not-found" className="og-result">
+          <PriceTag size="lg">Chưa rõ kết quả</PriceTag>
+          <h1 className="og-title-l">Chưa thấy lượt đặt hàng trước</h1>
+          <p>{recoveryState.message}</p>
+          <div className="og-panel og-form">
+            <dl className="og-facts">
+              <div><dt>Cách nhận hàng</dt><dd>{DELIVERY_LABELS[p.deliveryMethod] || p.deliveryMethod}</dd></div>
+              <div><dt>Thanh toán</dt><dd>{PAYMENT_LABELS[p.paymentMethod] || p.paymentMethod}</dd></div>
+              {p.voucherCode && <div><dt>Voucher</dt><dd>{p.voucherCode}</dd></div>}
+              {p.coinsRequested > 0 && <div><dt>Xu</dt><dd>{formatNumber(p.coinsRequested)} xu</dd></div>}
+              <div className="is-total"><dt>Tổng đã xác nhận</dt><dd className="og-money og-money--l">{formatVnd(p.expectedTotal)}</dd></div>
+            </dl>
+            {!addressComplete && addressFields}
           </div>
-          <div>
-            <span style={{ color: 'var(--og-color-text-muted)' }}>Thanh toán: </span>
-            <strong>{p.paymentMethod}</strong>
+          {errorNotice}
+          <div className="og-store__actions">
+            <Button type="button" data-testid="retry-recovery-lookup-btn" disabled={retryingPending} onClick={() => void verifyPendingRecovery(p, accountId, activeSessionRef.current.epoch)}>Kiểm tra lại</Button>
+            <Button type="button" variant="outline" data-testid="continue-pending-checkout-btn" isLoading={retryingPending} disabled={p.items.length === 0} onClick={() => void handleContinuePendingAttempt(p)}>Gửi lại lượt đặt cũ</Button>
+            <Link to="/orders" className="og-button og-button--ghost">Xem đơn mua</Link>
           </div>
-          <div>
-            <span style={{ color: 'var(--og-color-text-muted)' }}>Tổng xác nhận: </span>
-            <strong>{formatVnd(p.expectedTotal)}</strong>
-          </div>
-          {p.voucherCode && (
-            <div>
-              <span style={{ color: 'var(--og-color-text-muted)' }}>Voucher: </span>
-              <strong>{p.voucherCode}</strong>
-            </div>
-          )}
-          {p.coinsRequested > 0 && (
-            <div>
-              <span style={{ color: 'var(--og-color-text-muted)' }}>Xu dùng: </span>
-              <strong>{p.coinsRequested} xu</strong>
-            </div>
-          )}
-        </div>
-
-        {!addressComplete && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 8, marginBottom: 16 }}>
-            <input aria-label="Tên người nhận" placeholder="Tên người nhận" value={recipientName} onChange={(e) => setRecipientName(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-            <input aria-label="Số điện thoại" placeholder="Số điện thoại" value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-            <input aria-label="Tỉnh/Thành phố" placeholder="Tỉnh/Thành phố" value={province} onChange={(e) => setProvince(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-            <input aria-label="Quận/Huyện" placeholder="Quận/Huyện" value={district} onChange={(e) => setDistrict(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-            <input aria-label="Phường/Xã" placeholder="Phường/Xã" value={ward} onChange={(e) => setWard(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-            <input aria-label="Địa chỉ chi tiết" placeholder="Địa chỉ chi tiết" value={detailAddress} onChange={(e) => setDetailAddress(e.target.value)} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-          </div>
-        )}
-
-        {error && (
-          <div role="alert" style={{ padding: '10px 14px', marginBottom: 14, borderRadius: 8, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b' }}>
-            {error}
-          </div>
-        )}
-
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            data-testid="retry-recovery-lookup-btn"
-            className="og-button og-button--primary"
-            disabled={retryingPending}
-            onClick={() => void verifyPendingRecovery(p, accountId, activeSessionRef.current.epoch)}
-          >
-            Kiểm tra lại kết quả lượt mua trước
-          </button>
-          <button
-            type="button"
-            data-testid="continue-pending-checkout-btn"
-            className="og-button og-button--outline"
-            disabled={retryingPending || p.items.length === 0}
-            onClick={() => void handleContinuePendingAttempt(p)}
-          >
-            {retryingPending ? 'Đang gửi lại với mã cũ...' : 'Tiếp tục thử lại lượt cũ với cùng mã thao tác'}
-          </button>
-          <Link to="/orders" className="og-button og-button--outline">
-            Xem danh sách đơn mua
-          </Link>
-        </div>
+        </section>
       </div>
     );
   }
 
   if (recoveryState.status === 'UNCONFIRMED') {
     return (
-      <div
-        data-testid="checkout-recovery-unconfirmed"
-        style={{
-          maxWidth: 680,
-          margin: '48px auto',
-          padding: 28,
-          background: 'var(--og-color-surface)',
-          borderRadius: 16,
-          border: '1px solid #fcd34d',
-        }}
-      >
-        <h2 style={{ margin: '0 0 10px', color: '#92400e' }}>Đang chờ xác minh lượt đặt hàng trước</h2>
-        <p style={{ margin: '0 0 16px', color: 'var(--og-color-text-secondary)' }}>{recoveryState.message}</p>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            data-testid="retry-recovery-lookup-btn"
-            className="og-button og-button--primary"
-            onClick={() => void verifyPendingRecovery(recoveryState.pending, accountId, activeSessionRef.current.epoch)}
-          >
-            Kiểm tra lại kết quả lượt mua trước
-          </button>
-          <Link to="/orders" className="og-button og-button--outline">
-            Xem danh sách đơn mua
-          </Link>
-        </div>
+      <div className="og-store og-buy">
+        <section data-testid="checkout-recovery-unconfirmed" className="og-result">
+          <PriceTag size="lg">Đang chờ</PriceTag>
+          <h1 className="og-title-l">Chưa rõ lượt đặt hàng trước</h1>
+          <p>{recoveryState.message}</p>
+          <div className="og-store__actions">
+            <Button type="button" data-testid="retry-recovery-lookup-btn" onClick={() => void verifyPendingRecovery(recoveryState.pending, accountId, activeSessionRef.current.epoch)}>Kiểm tra lại</Button>
+            <Link to="/orders" className="og-button og-button--outline">Xem đơn mua</Link>
+          </div>
+        </section>
       </div>
     );
   }
 
   if (completedGroups.length > 0 && selectedItems.length === 0) {
-    return <div style={{ maxWidth: 820, margin: '36px auto', padding: '0 16px 60px' }}>{completedCards}</div>;
+    return <div className="og-store og-buy">{completedCards}</div>;
   }
 
   if (selectedItems.length === 0) {
     return (
-      <div style={{ maxWidth: 640, margin: '60px auto', padding: 32, textAlign: 'center', background: 'var(--og-color-surface)', borderRadius: 16 }}>
-        <h2>Chưa có sản phẩm nào được chọn từ giỏ hàng</h2>
-        <p style={{ color: 'var(--og-color-text-secondary)', marginBottom: 20 }}>
-          Vui lòng quay lại giỏ hàng để chọn các món cần thanh toán.
-        </p>
-        <Link to="/cart" className="og-button og-button--primary">
-          Quay lại Giỏ hàng
-        </Link>
-      </div>
+      <section className="og-store og-store--center">
+        <h1 className="og-title-l">Chưa chọn món nào</h1>
+        <p>Chọn món cần mua trong giỏ hàng trước.</p>
+        <div className="og-store__actions"><Link to="/cart" className="og-button og-button--primary">Về giỏ hàng</Link></div>
+      </section>
     );
   }
 
+  const groups = preview?.paymentGroups ?? [];
+
   return (
-    <div style={{ maxWidth: 1120, margin: '24px auto 64px', padding: '0 16px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ margin: '0 0 4px', fontSize: '1.6rem', fontWeight: 800 }}>Thanh toán nhiều món từ giỏ hàng</h1>
-          <p style={{ margin: 0, color: 'var(--og-color-text-secondary)', fontSize: '0.92rem' }}>
-            Kiểm tra cách chia đơn, nhóm thanh toán, ưu đãi voucher/xu trước khi xác nhận đặt hàng.
-          </p>
-        </div>
-        <Link to="/cart" className="og-button og-button--outline og-button--sm">
-          ← Quay lại giỏ hàng
-        </Link>
+    <section className="og-store og-buy">
+      <div>
+        <Link to="/cart" className="og-back"><Icon name="back" size={18} />Giỏ hàng</Link>
+        <h1 className="og-title-l">Đặt hàng</h1>
       </div>
 
       {completedCards}
 
-      {recoveryNotice && (
-        <div
-          data-testid="checkout-recovery-notice"
-          role="status"
-          style={{
-            padding: '12px 16px',
-            marginBottom: 16,
-            borderRadius: 10,
-            background: '#eff6ff',
-            border: '1px solid #bfdbfe',
-            color: '#1e40af',
-          }}
-        >
-          {recoveryNotice}
-        </div>
-      )}
+      {recoveryNotice && <div data-testid="checkout-recovery-notice" role="status" className="og-notice"><Icon name="info" size={18} /><p>{recoveryNotice}</p></div>}
+      {errorNotice}
 
-      {error && (
-        <div role="alert" style={{ padding: '12px 16px', marginBottom: 16, borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b' }}>
-          {error}
-        </div>
-      )}
-
-      {/* Blocking or Reconfirmation Issues */}
       {(blockingIssues.length > 0 || reconfirmIssues.length > 0 || infoIssues.length > 0) && (
-        <div data-testid="checkout-issues-panel" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 20 }}>
+        <div data-testid="checkout-issues-panel" className="og-buy__stack">
           {blockingIssues.map((issue, idx) => (
-            <div key={`block-${issue.productId}-${idx}`} style={{ padding: '12px 16px', borderRadius: 10, background: '#fef2f2', border: '1px solid #fca5a5', color: '#991b1b', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <div>
-                <strong>[{issue.productTitle}]</strong> {issue.message}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {issue.code === 'EKYC_REQUIRED' && (
-                  <Link to="/verification/ekyc" className="og-button og-button--primary og-button--sm">
-                    Xác thực eKYC ngay
-                  </Link>
-                )}
-                <button type="button" className="og-button og-button--outline og-button--sm" onClick={() => handleRemoveItemFromSelection(issue.productId)}>
-                  Bỏ món này
-                </button>
-              </div>
+            <div key={`block-${issue.productId}-${idx}`} className="og-notice og-notice--danger">
+              <Icon name="alert" size={18} />
+              <p><strong>{issue.productTitle}:</strong> {issue.message}</p>
+              {issue.code === 'EKYC_REQUIRED' && <Link to="/ekyc/verification" className="og-button og-button--primary og-button--sm">Xác minh ngay</Link>}
+              {(issue.code === 'OFFER_NO_LONGER_VALID' || issue.code === 'OFFER_SINGLE_ITEM') && <Button type="button" size="sm" onClick={() => handleUseListedPrice(issue)}>Mua theo giá niêm yết</Button>}
+              <Button type="button" variant="outline" size="sm" onClick={() => handleRemoveItemFromSelection(issue.productId)}>Bỏ món này</Button>
             </div>
           ))}
-
           {reconfirmIssues.map((issue, idx) => (
-            <div key={`reconf-${issue.productId}-${idx}`} style={{ padding: '12px 16px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-              <div>
-                <strong>[{issue.productTitle}]</strong> {issue.message}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button type="button" className="og-button og-button--primary og-button--sm" onClick={() => handleAcceptIssueChange(issue)}>
-                  Cập nhật theo thông tin mới
-                </button>
-                <button type="button" className="og-button og-button--outline og-button--sm" onClick={() => handleRemoveItemFromSelection(issue.productId)}>
-                  Bỏ món này
-                </button>
-              </div>
+            <div key={`reconf-${issue.productId}-${idx}`} className="og-notice og-notice--warning">
+              <Icon name="alert" size={18} />
+              <p><strong>{issue.productTitle}:</strong> {issue.message}</p>
+              <Button type="button" size="sm" onClick={() => handleAcceptIssueChange(issue)}>Dùng thông tin mới</Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => handleRemoveItemFromSelection(issue.productId)}>Bỏ món này</Button>
             </div>
           ))}
-
           {infoIssues.map((issue, idx) => (
-            <div key={`info-${issue.productId}-${idx}`} style={{ padding: '10px 14px', borderRadius: 10, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '0.9rem' }}>
-              <strong>[{issue.productTitle}]</strong> {issue.message}
-            </div>
+            <div key={`info-${issue.productId}-${idx}`} className="og-notice"><Icon name="info" size={18} /><p><strong>{issue.productTitle}:</strong> {issue.message}</p></div>
           ))}
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.45fr) minmax(300px, 1fr)', gap: 24, alignItems: 'start' }}>
-        {/* Left: Shipping Address + Delivery/Payment + Payment Groups */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <div style={{ background: 'var(--og-color-surface)', borderRadius: 14, border: '1px solid var(--og-color-border)', padding: 18 }}>
-            <h2 style={{ margin: '0 0 12px', fontSize: '1.08rem' }}>1. Địa chỉ nhận hàng &amp; Phương thức chung</h2>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
-              <input value={recipientName} onChange={(e) => setRecipientName(e.target.value)} placeholder="Tên người nhận" aria-label="Tên người nhận" style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-              <input value={phoneNumber} onChange={(e) => setPhoneNumber(e.target.value)} placeholder="Số điện thoại" aria-label="Số điện thoại" style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-              <input value={province} onChange={(e) => setProvince(e.target.value)} placeholder="Tỉnh/Thành phố" aria-label="Tỉnh/Thành phố" style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-              <input value={district} onChange={(e) => setDistrict(e.target.value)} placeholder="Quận/Huyện" aria-label="Quận/Huyện" style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-              <input value={ward} onChange={(e) => setWard(e.target.value)} placeholder="Phường/Xã" aria-label="Phường/Xã" style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-              <input value={detailAddress} onChange={(e) => setDetailAddress(e.target.value)} placeholder="Địa chỉ chi tiết" aria-label="Địa chỉ chi tiết" style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }} />
-            </div>
+      <div className="og-buy__cols">
+        <div className="og-buy__main">
+          <section className="og-panel og-form">
+            <h2 className="og-title-s">Nhận tại</h2>
+            {addressFields}
+          </section>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.88rem' }}>
-                <span>Phương thức giao hàng</span>
-                <select value={deliveryMethod} onChange={(e) => setDeliveryMethod(e.target.value as 'CARRIER' | 'SELF_PICKUP' | 'SELF_DELIVERY')} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }}>
-                  <option value="CARRIER">Giao hàng qua ĐVVC (GHN)</option>
-                  <option value="SELF_PICKUP">Tự đến lấy (0đ phí giao)</option>
-                  <option value="SELF_DELIVERY">Người bán tự giao (0đ phí giao)</option>
-                </select>
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.88rem' }}>
-                <span>Phương thức thanh toán</span>
-                <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value as 'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK')} style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }}>
-                  <option value="VNPAY">VNPay (Sandbox / Mô phỏng)</option>
-                  <option value="E_WALLET_MOCK">Ví điện tử (Mô phỏng)</option>
-                  <option value="BANK_TRANSFER_MOCK">Chuyển khoản ngân hàng (Mô phỏng)</option>
-                </select>
-              </label>
+          <section className="og-panel og-form">
+            <h2 className="og-title-s">Cách nhận hàng</h2>
+            <div className="og-form__row" role="radiogroup" aria-label="Cách nhận hàng">
+              {(['CARRIER', 'SELF_PICKUP', 'SELF_DELIVERY'] as const).map((method) => (
+                <label key={method} className="og-choice">
+                  <input type="radio" name="deliveryMethod" value={method} checked={deliveryMethod === method} onChange={() => setDeliveryMethod(method)} />
+                  <span><strong>{DELIVERY_LABELS[method]}</strong>{DELIVERY_NOTES[method]}</span>
+                </label>
+              ))}
             </div>
-          </div>
+            <Select label="Phương thức thanh toán" value={paymentMethod} options={Object.entries(PAYMENT_LABELS).map(([value, label]) => ({ value, label }))} onChange={(value) => setPaymentMethod(value as 'VNPAY' | 'E_WALLET_MOCK' | 'BANK_TRANSFER_MOCK')} />
+          </section>
 
           {loading ? (
-            <div style={{ padding: 32, textAlign: 'center', background: 'var(--og-color-surface)', borderRadius: 14, border: '1px solid var(--og-color-border)' }}>
-              Đang kiểm tra tồn kho, giá và chia nhóm thanh toán...
-            </div>
-          ) : (
-            (preview?.paymentGroups ?? []).map((group) => (
-              <div
-                key={group.groupIndex}
-                data-testid={`payment-group-${group.groupIndex}`}
-                style={{
-                  background: 'var(--og-color-surface)',
-                  borderRadius: 14,
-                  border: group.compatibleWithSelectedDelivery ? '1px solid var(--og-color-border)' : '2px dashed #f59e0b',
-                  padding: 18,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: '1.05rem' }}>
-                      Nhóm thanh toán #{group.groupIndex} — {DELIVERY_LABELS[group.deliveryMethod] || group.deliveryMethod}
-                    </h3>
-                    <span style={{ fontSize: '0.82rem', color: 'var(--og-color-text-secondary)' }}>
-                      {group.orders.length} đơn hàng độc lập trong nhóm này
-                    </span>
-                  </div>
-                  <div style={{ fontWeight: 800, fontSize: '1.1rem', color: group.zeroAmount ? '#15803d' : 'var(--og-color-primary)' }}>
-                    {group.zeroAmount ? '0 ₫ (Bỏ qua cổng thanh toán)' : formatVnd(group.expectedTotal)}
-                  </div>
-                </div>
+            <div className="og-loading" role="status"><div className="og-spinner" /><p>Đang kiểm tra giá và hàng còn…</p></div>
+          ) : groups.map((group) => (
+            <section key={group.groupIndex} data-testid={`payment-group-${group.groupIndex}`} className="og-panel og-buy__stack">
+              <div className="og-panel__head">
+                <h2 className="og-title-s">{groups.length > 1 ? `Lượt trả ${group.groupIndex}` : 'Các món'}</h2>
+                <span>{DELIVERY_LABELS[group.deliveryMethod] || group.deliveryMethod}</span>
+              </div>
+              {!group.compatibleWithSelectedDelivery && <div className="og-notice og-notice--warning"><Icon name="alert" size={18} /><p>Nhóm này không nhận được theo cách bạn chọn.</p></div>}
 
-                {group.orders.map((order, oIdx) => (
-                  <div
-                    key={`${order.sellerId}-${order.returnAllowed}-${oIdx}`}
-                    data-testid={`preview-order-${group.groupIndex}-${oIdx}`}
-                    style={{
-                      padding: 12,
-                      borderRadius: 10,
-                      background: 'var(--og-color-surface-subtle)',
-                      border: '1px solid var(--og-color-border)',
-                      marginBottom: 10,
-                    }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
-                      <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
-                        Đơn #{oIdx + 1} · {order.sellerName} ({order.items.length} dòng hàng)
-                      </div>
-                      <span style={{ fontSize: '0.78rem', fontWeight: 600, padding: '2px 8px', borderRadius: 999, background: order.returnAllowed ? 'rgba(22,163,74,0.12)' : 'rgba(234,88,12,0.12)', color: order.returnAllowed ? '#15803d' : '#c2410c' }}>
-                        {order.returnAllowed ? 'Cho phép trả hàng (72h)' : 'Không cho trả hàng'}
-                      </span>
-                    </div>
-
+              {group.orders.map((order, oIdx) => (
+                <div key={`${order.sellerId}-${order.returnAllowed}-${oIdx}`} data-testid={`preview-order-${group.groupIndex}-${oIdx}`} className="og-buy__order">
+                  <div className="og-panel__head">
+                    <h3 className="og-title-item">{order.sellerName}</h3>
+                    <Badge variant={order.returnAllowed ? 'success' : 'neutral'}>{order.returnAllowed ? 'Được trả hàng trong 3 ngày' : 'Không nhận trả hàng'}</Badge>
+                  </div>
+                  <dl className="og-facts">
                     {order.items.map((item) => (
-                      <div key={item.productId} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderTop: '1px dashed var(--og-color-border)', fontSize: '0.88rem' }}>
-                        <div>
-                          <div style={{ fontWeight: 600 }}>{item.productTitle}</div>
-                          <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>
-                            SL: {item.quantity} × {formatVnd(item.agreedPrice)}
-                            {item.requiresBuyerEkyc ? ' · Yêu cầu eKYC' : ''}
-                          </div>
-                        </div>
-                        <div style={{ textAlign: 'right' }}>
-                          <div style={{ fontWeight: 700 }}>{formatVnd(item.buyerLineTotal)}</div>
-                          {(item.voucherAllocation > 0 || item.pointsAllocation > 0) && (
-                            <div style={{ fontSize: '0.75rem', color: '#15803d' }}>
-                              Voucher -{formatVnd(item.voucherAllocation)} · Xu -{formatVnd(item.pointsAllocation)}
-                            </div>
-                          )}
-                        </div>
+                      <div key={item.productId}>
+                        <dt>{item.productTitle}{item.quantity > 1 && ` (${item.quantity} × ${formatVnd(item.agreedPrice)})`}{item.priceSource === 'OFFER' && ', giá đã chốt'}{item.requiresBuyerEkyc && ', cần xác minh danh tính'}</dt>
+                        <dd>{formatVnd(item.agreedPrice * item.quantity)}</dd>
                       </div>
                     ))}
-
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 8, paddingTop: 8, borderTop: '1px solid var(--og-color-border)', fontSize: '0.84rem', color: 'var(--og-color-text-secondary)', flexWrap: 'wrap', gap: 8 }}>
-                      <span>Tiền hàng: {formatVnd(order.subtotal)}</span>
-                      <span>Phí giao: {formatVnd(order.shippingFee)}</span>
-                      <span>Voucher: -{formatVnd(order.voucherDiscountAmount + order.shippingDiscountAmount)}</span>
-                      <span>Xu: -{formatVnd(order.pointsDiscountAmount + order.pointsShippingDiscountAmount)}</span>
-                      <strong style={{ color: 'var(--og-color-text-primary)' }}>Tổng đơn: {formatVnd(order.totalAmount)}</strong>
-                    </div>
-                  </div>
-                ))}
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
-                  <button
-                    type="button"
-                    className="og-button og-button--primary"
-                    disabled={
-                      submittingGroupIndex !== null ||
-                      blockingIssues.length > 0 ||
-                      (preview?.requiresReconfirmation && !reconfirmed)
-                    }
-                    onClick={() => handleSubmitGroup(group)}
-                    data-testid={`submit-group-${group.groupIndex}`}
-                  >
-                    {submittingGroupIndex === group.groupIndex
-                      ? 'Đang tạo đơn...'
-                      : group.zeroAmount
-                        ? `Xác nhận đặt nhóm #${group.groupIndex} (0 ₫)`
-                        : `Xác nhận & Thanh toán nhóm #${group.groupIndex} (${formatVnd(group.expectedTotal)})`}
-                  </button>
+                    <MoneyRow label="Phí giao" amount={order.shippingFee} />
+                    {order.voucherDiscountAmount + order.shippingDiscountAmount > 0 && <MoneyRow label="Voucher" amount={order.voucherDiscountAmount + order.shippingDiscountAmount} minus />}
+                    {order.pointsDiscountAmount + order.pointsShippingDiscountAmount > 0 && <MoneyRow label="Xu" amount={order.pointsDiscountAmount + order.pointsShippingDiscountAmount} minus />}
+                    <div className="is-total"><dt>Tổng đơn</dt><dd className="og-money">{formatVnd(order.totalAmount)}</dd></div>
+                  </dl>
                 </div>
-              </div>
-            ))
-          )}
+              ))}
+
+              <Button
+                type="button"
+                fullWidth
+                isLoading={submittingGroupIndex === group.groupIndex}
+                disabled={submittingGroupIndex !== null || blockingIssues.length > 0 || (preview?.requiresReconfirmation && !reconfirmed)}
+                onClick={() => handleSubmitGroup(group)}
+                data-testid={`submit-group-${group.groupIndex}`}
+              >
+                {group.zeroAmount ? 'Đặt hàng, không cần trả thêm' : `Đặt hàng và thanh toán ${formatVnd(group.expectedTotal)}`}
+              </Button>
+            </section>
+          ))}
         </div>
 
-        {/* Right: Voucher + Coins + Grand Summary */}
-        <div style={{ background: 'var(--og-color-surface)', borderRadius: 14, border: '1px solid var(--og-color-border)', padding: 18, position: 'sticky', top: 90 }}>
-          <h2 style={{ margin: '0 0 14px', fontSize: '1.08rem' }}>2. Ưu đãi (Voucher trước, Xu sau)</h2>
-
-          <div style={{ marginBottom: 14 }}>
-            <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: 6, fontWeight: 600 }}>Mã Voucher (áp dụng trước)</label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                value={voucherInput}
-                onChange={(e) => setVoucherInput(e.target.value)}
-                placeholder="Nhập mã voucher..."
-                aria-label="Mã voucher"
-                style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }}
-              />
-              <button
-                type="button"
-                className="og-button og-button--outline og-button--sm"
-                onClick={() => setAppliedVoucherCode(voucherInput.trim())}
-              >
-                Áp dụng
-              </button>
-            </div>
-            {preview?.voucherError && (
-              <div style={{ color: '#dc2626', fontSize: '0.82rem', marginTop: 6 }}>{preview.voucherError}</div>
-            )}
+        <aside className="og-panel og-buy__total">
+          <h2 className="og-title-s">Giảm giá</h2>
+          <div className="og-buy__code">
+            <input className="og-input" value={voucherInput} onChange={(e) => setVoucherInput(e.target.value)} placeholder="Nhập mã voucher" aria-label="Mã voucher" />
+            <Button type="button" variant="outline" onClick={() => setAppliedVoucherCode(voucherInput.trim())}>Áp dụng</Button>
           </div>
+          {preview?.voucherError && <p className="og-buy__error" role="alert">{preview.voucherError}</p>}
 
-          <div style={{ marginBottom: 16 }}>
-            <label style={{ display: 'block', fontSize: '0.85rem', marginBottom: 4, fontWeight: 600 }}>
-              Dùng Xu O.G (trừ sau voucher)
-            </label>
-            <div style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', marginBottom: 6 }}>
-              Số dư: <strong>{(preview?.buyerCoinBalance ?? 0).toLocaleString('vi-VN')} xu</strong>
-              {preview?.coinRedemptionEnabled
-                ? ` · Tối đa dùng được: ${preview.maxRedeemableCoins.toLocaleString('vi-VN')} xu`
-                : ' · Chính sách trừ xu đang đóng'}
+          <div className="og-field">
+            <span>Dùng xu ({formatNumber(preview?.buyerCoinBalance ?? 0)} xu đang có)</span>
+            <div className="og-buy__code">
+              <input className="og-input" type="number" min={0} max={preview?.maxRedeemableCoins ?? 0} disabled={!preview?.coinRedemptionEnabled} value={coinsRequested} onChange={(e) => setCoinsRequested(Math.max(0, Number(e.target.value) || 0))} aria-label="Số xu muốn dùng" />
+              {preview?.coinRedemptionEnabled && preview.maxRedeemableCoins > 0 && <Button type="button" variant="outline" onClick={() => setCoinsRequested(preview.maxRedeemableCoins)}>Dùng tối đa</Button>}
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="number"
-                min={0}
-                max={preview?.maxRedeemableCoins ?? 0}
-                disabled={!preview?.coinRedemptionEnabled}
-                value={coinsRequested}
-                onChange={(e) => setCoinsRequested(Math.max(0, Number(e.target.value) || 0))}
-                aria-label="Số xu muốn dùng"
-                style={{ flex: 1, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--og-color-border)' }}
-              />
-              {preview?.coinRedemptionEnabled && preview.maxRedeemableCoins > 0 && (
-                <button
-                  type="button"
-                  className="og-button og-button--outline og-button--sm"
-                  onClick={() => setCoinsRequested(preview.maxRedeemableCoins)}
-                >
-                  Dùng tối đa
-                </button>
-              )}
-            </div>
-            {preview?.coinsAdjusted && (
-              <div style={{ color: '#b45309', fontSize: '0.8rem', marginTop: 6 }}>
-                Số xu đã được tự động điều chỉnh sau khi áp dụng voucher để không trừ dư xu.
-              </div>
-            )}
           </div>
+          {preview && <p>{preview.coinRedemptionEnabled ? `Đơn này dùng được tối đa ${formatNumber(preview.maxRedeemableCoins)} xu.` : 'Hiện chưa dùng xu được.'}{preview.coinsAdjusted && ' Số xu đã giảm lại sau khi áp voucher.'}</p>}
 
           {preview?.requiresReconfirmation && (
-            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: 10, borderRadius: 8, background: '#fffbeb', border: '1px solid #fcd34d', marginBottom: 14, fontSize: '0.84rem', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                checked={reconfirmed}
-                onChange={(e) => setReconfirmed(e.target.checked)}
-                style={{ marginTop: 2 }}
-              />
-              <span>Tôi đã xem và đồng ý với giá/tồn kho/chính sách mới trước khi đặt hàng.</span>
-            </label>
+            <label className="og-check"><input type="checkbox" checked={reconfirmed} onChange={(e) => setReconfirmed(e.target.checked)} /><span>Tôi đồng ý với giá, số lượng và chính sách mới.</span></label>
           )}
 
           {preview && (
-            <div style={{ borderTop: '1px solid var(--og-color-border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8, fontSize: '0.9rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span>Số nhóm thanh toán:</span>
-                <strong>{preview.paymentGroups.length}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.08rem', fontWeight: 800, color: 'var(--og-color-primary)' }}>
-                <span>Tổng cần thanh toán:</span>
-                <span data-testid="grand-total-payable">{formatVnd(preview.grandTotalPayable)}</span>
-              </div>
-            </div>
+            <dl className="og-facts">
+              <div className="is-total"><dt>Cần trả</dt><dd className="og-money og-money--l" data-testid="grand-total-payable">{formatVnd(preview.grandTotalPayable)}</dd></div>
+            </dl>
           )}
-        </div>
+          {groups.length > 1 && <p>Các món có cách giao khác nhau nên bạn trả {groups.length} lượt.</p>}
+        </aside>
       </div>
 
       {quickAuthModalOpen && (
@@ -1412,7 +1133,7 @@ export const GroupCheckoutView: React.FC = () => {
           }}
         />
       )}
-    </div>
+    </section>
   );
 };
 

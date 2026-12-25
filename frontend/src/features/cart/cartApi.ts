@@ -11,6 +11,9 @@ export interface ServerCartItem {
   productId: number;
   title: string;
   listedPrice: number;
+  /** Giá Người bán đã chấp nhận cho Người mua này, chỉ áp cho 1 món. */
+  agreedPrice?: number | null;
+  acceptedOfferId?: number | null;
   quantity: number;
   quantityAvailable: number;
   returnAllowed: boolean | null;

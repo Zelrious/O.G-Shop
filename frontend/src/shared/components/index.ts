@@ -20,3 +20,8 @@ export * from './PageHeader/PageHeader';
 export * from './InfoTooltip/InfoTooltip';
 export * from './MediaLightboxModal';
 export * from './Console/Console';
+export * from './PriceTag/PriceTag';
+export * from './BrandLogo/BrandLogo';
+export * from './PriceSlider/PriceSlider';
+export * from './QuantityStepper/QuantityStepper';
+export * from './Rating/Rating';

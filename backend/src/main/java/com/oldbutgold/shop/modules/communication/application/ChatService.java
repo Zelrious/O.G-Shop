@@ -109,7 +109,7 @@ public class ChatService {
         Optional<String> peerScope=repository.ownBlockScope(peer,actor);
         boolean blockedByMe=myScope.isPresent();
         boolean blockedByPeer=peerScope.isPresent();
-        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id(),actor),repository.unread(actor,c.id(),mark),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer);
+        return new Conversation(c.id(),c.buyer(),c.seller(),c.product(),c.title(),c.thumbnail(),name,avatar,actor==c.seller()?"SELLER":"BUYER",c.activity(),repository.preview(c.id(),actor),repository.unread(actor,c.id(),mark),blockedByMe||blockedByPeer,blockedByMe,myScope.orElse(null),blockedByPeer,repository.pinned(actor,c.id()));
     }
     @Transactional(noRollbackFor = CommunicationException.class)
     public Message send(long actor,long id,Send request){
@@ -304,6 +304,20 @@ public class ChatService {
     @Transactional public void read(long actor,long id,long message,Instant readMark,Long from){
         if(from!=null&&from>message)throw problem(400,"READ_RANGE_INVALID","Phạm vi xác nhận đọc không hợp lệ.");
         owned(actor,id,true);repository.read(id,actor,message,readMark,from);}
+    /** Số hội thoại tối đa một người được ghim. */
+    public static final int MAX_PINNED=5;
+    @Transactional public void pin(long actor,long id,boolean pinned){
+        // Khóa hội thoại khi ghim để không chen với lệnh xóa đang chạy.
+        owned(actor,id,pinned);
+        if(!pinned){repository.unpin(actor,id);return;}
+        if(!repository.listed(actor,id))throw problem(409,"CHAT_CONVERSATION_CLEARED","Bạn đã xóa hội thoại này. Hội thoại sẽ hiện lại khi có tin nhắn mới.");
+        repository.lockPins(actor);
+        if(repository.pinned(actor,id))return;
+        if(repository.pinnedCount(actor)>=MAX_PINNED)throw problem(409,"CHAT_PIN_LIMIT","Bạn chỉ ghim được tối đa "+MAX_PINNED+" hội thoại. Hãy bỏ ghim một hội thoại khác.");
+        repository.pin(actor,id);
+    }
+    /** Xóa hội thoại ở phía {@code actor}: ẩn mọi tin hiện có và bỏ ghim. Người còn lại và KTV vẫn thấy đủ; có tin mới thì hội thoại hiện lại. */
+    @Transactional public void clear(long actor,long id){owned(actor,id,true);repository.clear(actor,id);}
     @Transactional(readOnly=true) public List<Block> blocks(long actor){identity.customer(actor);return repository.blocks(actor);}
     @Transactional(readOnly=true) public List<Map<String,Object>> searchBuyers(long actor,String query){identity.customer(actor);String q=query==null?"":query.strip();if(q.length()<2)return List.of();if(q.length()>100)throw problem(400,"CHAT_QUERY_INVALID","Từ khóa quá dài.");return repository.searchBuyers(actor,q);}
     @Transactional public List<Block> block(long actor,BlockInput request){

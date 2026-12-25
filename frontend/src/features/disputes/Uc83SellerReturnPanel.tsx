@@ -1,6 +1,21 @@
 import React, { useEffect, useState } from 'react';
+import { Button } from '../../shared/components/Button/Button';
+import { ConfirmDialog } from '../../shared/components/Dialog/ConfirmDialog';
+import { Modal } from '../../shared/components/Dialog/Modal';
+import { Icon } from '../../shared/components/Icon/Icon';
+import { EvidencePicker } from './EvidencePicker';
 import { PrivateEvidenceLink } from './PrivateEvidenceMedia';
 import { returnCaseApi, type ReturnEvidenceItemInput, ReturnCaseDetail } from './returnCaseApi';
+
+const CASE_STATE_LABELS: Record<string, string> = {
+  OPEN: 'Người mua muốn trả hàng, bạn trả lời trước nhé',
+  REVIEWING: 'Kỹ thuật viên đang xem xét',
+  RETURN_APPROVED: 'Chờ người mua gửi hàng trả',
+  RETURNING: 'Hàng trả đang về với bạn',
+  POST_RETURN: 'Kiểm tra hàng trả trong 2 ngày',
+  CLOSED: 'Đã xong',
+  REJECTED: 'Yêu cầu không được chấp nhận',
+};
 
 interface Uc83SellerReturnPanelProps {
   orderId: number;
@@ -16,6 +31,7 @@ export const Uc83SellerReturnPanel: React.FC<Uc83SellerReturnPanelProps> = ({
   const [returnCase, setReturnCase] = useState<ReturnCaseDetail | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [ask, setAsk] = useState<'approve' | 'decline' | 'refund' | null>(null);
   const [showExemptForm, setShowExemptForm] = useState(false);
   const [exemptReason, setExemptReason] = useState('');
   const [exemptEvidence, setExemptEvidence] = useState<ReturnEvidenceItemInput | null>(null);
@@ -61,14 +77,15 @@ export const Uc83SellerReturnPanel: React.FC<Uc83SellerReturnPanelProps> = ({
       setFeedback({
         type: 'success',
         text: outcome === 'APPROVE_RETURN'
-          ? 'Đã chấp thuận cho Người mua trả hàng.'
-          : 'Đã ghi nhận không đồng ý và chuyển hồ sơ lên KTV phân xử.',
+          ? 'Bạn đã đồng ý cho trả hàng.'
+          : 'Đã chuyển cho kỹ thuật viên xem xét.',
       });
       onUpdated();
     } catch (err) {
-      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Không thể gửi phản hồi Vòng 1.' });
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Không thể gửi câu trả lời.' });
     } finally {
       setBusy(false);
+      setAsk(null);
     }
   };
 
@@ -78,12 +95,13 @@ export const Uc83SellerReturnPanel: React.FC<Uc83SellerReturnPanelProps> = ({
     try {
       const updated = await returnCaseApi.sellerAgreeRefundRound2(orderId);
       setReturnCase(updated);
-      setFeedback({ type: 'success', text: 'Đã xác nhận đồng ý hoàn tiền cho Người mua.' });
+      setFeedback({ type: 'success', text: 'Bạn đã đồng ý hoàn tiền cho người mua.' });
       onUpdated();
     } catch (err) {
       setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Không thể xác nhận hoàn tiền.' });
     } finally {
       setBusy(false);
+      setAsk(null);
     }
   };
 
@@ -115,7 +133,7 @@ export const Uc83SellerReturnPanel: React.FC<Uc83SellerReturnPanelProps> = ({
       setShowExemptForm(false);
       setExemptReason('');
       setExemptEvidence(null);
-      setFeedback({ type: 'success', text: 'Đã gửi đề nghị KTV miễn hoàn tiền kèm bằng chứng.' });
+      setFeedback({ type: 'success', text: 'Đã gửi bằng chứng cho kỹ thuật viên.' });
       onUpdated();
     } catch (err) {
       setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Không thể gửi đề nghị miễn hoàn.' });
@@ -124,136 +142,56 @@ export const Uc83SellerReturnPanel: React.FC<Uc83SellerReturnPanelProps> = ({
     }
   };
 
-  return (
-    <div
-      data-testid="uc83-seller-return-panel"
-      style={{
-        marginTop: 12,
-        padding: 12,
-        borderRadius: 10,
-        border: '1px solid #f59e0b',
-        background: '#fffbeb',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-        fontSize: '0.85rem',
-      }}
-    >
-      <div style={{ fontWeight: 700, color: '#92400e' }}>
-        Hồ sơ Trả hàng UC83 #{returnCase.caseId} — Trạng thái: {returnCase.state}
-      </div>
+  const sentDamage = Boolean(returnCase.currentRound?.validDamageRequestAt);
+  const needsEvidence = Boolean(returnCase.pendingEvidenceRequest);
 
-      {returnCase.pendingEvidenceRequest && <p>Yêu cầu bổ sung từ KTV · {returnCase.pendingEvidenceRequest.reason}</p>}
-      {feedback && (
-        <div
-          role="status"
-          style={{
-            padding: '8px 10px',
-            borderRadius: 6,
-            background: feedback.type === 'success' ? '#dcfce7' : '#fee2e2',
-            color: feedback.type === 'success' ? '#166534' : '#991b1b',
-            fontWeight: 500,
-          }}
-        >
-          {feedback.text}
-        </div>
-      )}
+  return (
+    <section data-testid="uc83-seller-return-panel" className="og-panel og-return">
+      <div className="og-panel__head"><h2 className="og-title-s">Trả hàng</h2><span>Hồ sơ #{returnCase.caseId}</span></div>
+      <div className="og-notice"><Icon name="refresh" size={18} /><p>{CASE_STATE_LABELS[returnCase.state] || 'Đang xử lý'}</p></div>
+      {returnCase.pendingEvidenceRequest && <div className="og-notice og-notice--warning"><Icon name="alert" size={18} /><p>Kỹ thuật viên cần thêm bằng chứng: {returnCase.pendingEvidenceRequest.reason}</p></div>}
+      {feedback && <div className={`og-notice og-notice--${feedback.type === 'success' ? 'success' : 'danger'}`} role="status"><Icon name={feedback.type === 'success' ? 'check' : 'alert'} size={18} /><p>{feedback.text}</p></div>}
 
       {returnCase.state === 'OPEN' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleRound1('APPROVE_RETURN')}
-            className="og-button og-button--primary"
-            style={{ width: '100%', padding: '8px 12px', fontWeight: 600 }}
-          >
-            Chấp thuận trả hàng (Vòng 1)
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => handleRound1('SELLER_DECLINED')}
-            className="og-button og-button--secondary"
-            style={{ width: '100%', padding: '8px 12px', fontWeight: 600 }}
-          >
-            Không đồng ý, chuyển KTV phân xử
-          </button>
+        <div className="og-flow__actions">
+          <Button type="button" disabled={busy} onClick={() => setAsk('approve')}>Đồng ý cho trả hàng</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => setAsk('decline')}>Không đồng ý</Button>
         </div>
       )}
 
       {returnCase.state === 'POST_RETURN' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          <button
-            type="button"
-            disabled={busy || !!returnCase.currentRound?.validDamageRequestAt}
-            onClick={handleAgreeRefund}
-            className="og-button og-button--primary"
-            style={{ width: '100%', padding: '8px 12px', fontWeight: 600, background: '#16a34a', borderColor: '#16a34a' }}
-          >
-            Hàng đúng, đồng ý hoàn tiền (Vòng 2)
-          </button>
-          <button
-            type="button"
-            disabled={busy || (!!returnCase.currentRound?.validDamageRequestAt && !returnCase.pendingEvidenceRequest)}
-            onClick={() => setShowExemptForm((v) => !v)}
-            className="og-button og-button--secondary"
-            style={{ width: '100%', padding: '8px 12px', fontWeight: 600 }}
-          >
-            {returnCase.pendingEvidenceRequest ? 'Bổ sung bằng chứng theo yêu cầu KTV' : 'Hàng hỏng / tráo hàng — Đề nghị KTV miễn hoàn'}
-          </button>
-
-          {showExemptForm && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 8, background: '#fff', borderRadius: 6, border: '1px solid #cbd5e1' }}>
-              <textarea
-                rows={2}
-                placeholder="Mô tả thiệt hại / sai hàng / tráo hàng (tối thiểu 10 ký tự)..."
-                value={exemptReason}
-                onChange={(e) => setExemptReason(e.target.value)}
-                style={{ padding: '6px 8px', borderRadius: 6, border: '1px solid #cbd5e1' }}
-              />
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <label
-                  style={{
-                    padding: '6px 10px',
-                    borderRadius: 6,
-                    background: '#e0f2fe',
-                    color: '#0369a1',
-                    fontWeight: 600,
-                    fontSize: '0.78rem',
-                    cursor: busy ? 'not-allowed' : 'pointer',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  + Chọn tệp
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,video/mp4,video/webm"
-                    disabled={busy}
-                    onChange={(e) => {
-                      void handleUploadExemptionFile(e.target.files?.[0]);
-                      e.target.value = '';
-                    }}
-                    style={{ display: 'none' }}
-                  />
-                </label>
-              </div>
-              {exemptEvidence?.objectKey && (
-                <PrivateEvidenceLink objectKey={exemptEvidence.objectKey} label="Xem trước bằng chứng miễn hoàn" />
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleSubmitExemption}
-                className="og-button og-button--primary"
-                style={{ padding: '6px 12px', fontWeight: 600 }}
-              >
-                {returnCase.pendingEvidenceRequest ? 'Gửi bằng chứng bổ sung' : 'Gửi đề nghị xét lại lên KTV'}
-              </button>
-            </div>
-          )}
+        <div className="og-flow__actions">
+          <Button type="button" disabled={busy || sentDamage} onClick={() => setAsk('refund')}>Hàng đúng, đồng ý hoàn tiền</Button>
+          <Button type="button" variant="outline" disabled={busy || (sentDamage && !needsEvidence)} onClick={() => setShowExemptForm(true)}>{needsEvidence ? 'Gửi thêm bằng chứng' : 'Hàng hỏng hoặc bị tráo'}</Button>
         </div>
       )}
-    </div>
+
+      <ConfirmDialog
+        isOpen={ask !== null}
+        title={ask === 'refund' ? 'Hoàn tiền cho người mua?' : ask === 'approve' ? 'Đồng ý cho trả hàng?' : 'Không đồng ý trả hàng?'}
+        message={ask === 'refund' ? 'Bạn đã kiểm tra hàng trả và nhận lại món. Tiền đang giữ được hoàn cho người mua, không hoàn tác được.' : ask === 'approve' ? 'Người mua có 3 ngày để gửi hàng về. Bạn kiểm tra rồi mới hoàn tiền.' : 'Kỹ thuật viên sẽ xem bằng chứng của hai bên và quyết định.'}
+        confirmText={ask === 'refund' ? 'Đồng ý hoàn tiền' : ask === 'approve' ? 'Đồng ý' : 'Chuyển kỹ thuật viên'}
+        cancelText="Quay lại"
+        isLoading={busy}
+        onConfirm={() => void (ask === 'refund' ? handleAgreeRefund() : handleRound1(ask === 'approve' ? 'APPROVE_RETURN' : 'SELLER_DECLINED'))}
+        onCancel={() => setAsk(null)}
+      />
+
+      {showExemptForm && (
+        <Modal title={needsEvidence ? 'Gửi thêm bằng chứng' : 'Hàng trả có vấn đề'} busy={busy} onClose={() => setShowExemptForm(false)} footer={<><Button type="button" variant="ghost" disabled={busy} onClick={() => setShowExemptForm(false)}>Hủy</Button><Button type="button" isLoading={busy} onClick={handleSubmitExemption}>Gửi kỹ thuật viên</Button></>}>
+          <div className="og-form">
+            {feedback && <div className={`og-notice og-notice--${feedback.type === 'success' ? 'success' : 'danger'}`} role="status"><Icon name={feedback.type === 'success' ? 'check' : 'alert'} size={18} /><p>{feedback.text}</p></div>}
+            <label>Món đồ hỏng hoặc khác ở đâu?<textarea className="og-input" rows={4} placeholder="Ít nhất 10 ký tự" value={exemptReason} onChange={(e) => setExemptReason(e.target.value)} /></label>
+            <div className="og-field">
+              <span>Ảnh hoặc video</span>
+              <div className="og-evidence">
+                <EvidencePicker label="Chọn tệp" busy={busy} onFiles={(files) => void handleUploadExemptionFile(files[0])} />
+                {exemptEvidence?.objectKey && <PrivateEvidenceLink objectKey={exemptEvidence.objectKey} label="Xem trước bằng chứng" />}
+              </div>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </section>
   );
 };

@@ -87,9 +87,9 @@ describe('CheckoutView - mua nhiều món theo giá niêm yết', () => {
     await screen.findByText('Áo khoác Vintage');
     expect(previewSpy).toHaveBeenCalledWith(1, undefined, undefined, 3);
     expect(screen.getByText('Tiền hàng (3 món)')).toBeInTheDocument();
-    expect(screen.getByText('Giá mỗi món · Mua 3 món')).toBeInTheDocument();
+    expect(screen.getByText('Giá mỗi món, mua 3 món')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt hàng và thanh toán' }));
     await waitFor(() => expect(buyNowSpy).toHaveBeenCalledTimes(1));
     expect(buyNowSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ productId: 1, quantity: 3 }));
   });
@@ -113,7 +113,7 @@ describe('CheckoutView - mua nhiều món theo giá niêm yết', () => {
 
     await screen.findByText('Áo khoác Vintage');
     expect(previewSpy).toHaveBeenCalledWith(1, undefined, 77, undefined);
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đặt hàng và thanh toán' }));
     await waitFor(() => expect(buyNowSpy).toHaveBeenCalledTimes(1));
     expect(buyNowSpy.mock.calls[0][0]).toEqual(expect.objectContaining({ offerId: 77, quantity: undefined }));
   });

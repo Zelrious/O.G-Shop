@@ -31,9 +31,9 @@ describe('ChangeBankModal Component', () => {
       />
     );
 
-    expect(screen.getByText('Xác thực thay đổi tài khoản')).toBeInTheDocument();
-    expect(screen.getByText('Quét khuôn mặt Quick Face Auth')).toBeInTheDocument();
-    expect(screen.getByText('Nhận mã xác thực OTP qua Email')).toBeInTheDocument();
+    expect(screen.getByText('Đổi tài khoản ngân hàng')).toBeInTheDocument();
+    expect(screen.getByText('Quét khuôn mặt')).toBeInTheDocument();
+    expect(screen.getByText('Nhận mã qua email')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Đóng cửa sổ' })).toBeInTheDocument();
   });
 
@@ -57,7 +57,7 @@ describe('ChangeBankModal Component', () => {
 
     await waitFor(() => {
       expect(profileApi.requestBankChangeOtp).toHaveBeenCalledTimes(1);
-      expect(screen.getByText(/Mã xác thực 6 chữ số đã được gửi tới email/i)).toBeInTheDocument();
+      expect(screen.getByText('te***@ogshop.vn')).toBeInTheDocument();
       expect(screen.getByPlaceholderText('000000')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Xác nhận mã' })).toBeInTheDocument();
     });
@@ -105,13 +105,13 @@ describe('ChangeBankModal Component', () => {
 
     // Should transition to step 3
     await waitFor(() => {
-      expect(screen.getByText('Nhập Tài Khoản Ngân Hàng Mới')).toBeInTheDocument();
+      expect(screen.getByLabelText('Số tài khoản')).toBeInTheDocument();
       expect(screen.getByPlaceholderText(/MB Bank, Vietcombank/i)).toBeInTheDocument();
     });
 
     // Fill new bank form
     fireEvent.change(screen.getByPlaceholderText(/MB Bank, Vietcombank/i), { target: { value: 'Techcombank' } });
-    fireEvent.change(screen.getByPlaceholderText(/chỉ gồm số/i), { target: { value: '19031234567890' } });
+    fireEvent.change(screen.getByLabelText('Số tài khoản'), { target: { value: '19031234567890' } });
     fireEvent.change(screen.getByPlaceholderText(/NGUYEN VAN A/i), { target: { value: 'Nguyen Van Test' } });
 
     // Submit
@@ -152,7 +152,7 @@ describe('ChangeBankModal Component', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Xác nhận mã' }));
 
     await waitFor(() => {
-      expect(screen.getByText('Nhập Tài Khoản Ngân Hàng Mới')).toBeInTheDocument();
+      expect(screen.getByLabelText('Số tài khoản')).toBeInTheDocument();
     });
 
     // Focus on bank combobox input to open dropdown
@@ -195,14 +195,14 @@ describe('ChangeBankModal Component', () => {
     );
 
     // Should display cooldown badge and message
-    expect(screen.getByText(/Đã gửi mã/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Nhập mã OTP đã gửi' })).toBeInTheDocument();
+    expect(screen.getByText(/^Đã gửi mã/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Nhập mã đã gửi' })).toBeInTheDocument();
 
     // No duplicate network request fired
     expect(requestSpy).not.toHaveBeenCalled();
 
-    // Clicking "Nhập mã OTP đã gửi" should transition to OTP_INPUT
-    fireEvent.click(screen.getByRole('button', { name: 'Nhập mã OTP đã gửi' }));
+    // Clicking "Nhập mã đã gửi" should transition to OTP_INPUT
+    fireEvent.click(screen.getByRole('button', { name: 'Nhập mã đã gửi' }));
 
     await waitFor(() => {
       expect(screen.getByPlaceholderText('000000')).toBeInTheDocument();

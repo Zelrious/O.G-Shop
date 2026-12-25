@@ -135,7 +135,6 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             <button
               type="button"
               className="og-button og-button--ghost"
-              style={{ padding: '0', minHeight: '24px', fontSize: '13px', fontWeight: 600, color: 'var(--og-color-primary)' }}
               onClick={onNavigateToForgot}
             >
               Quên mật khẩu?

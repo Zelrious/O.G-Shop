@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { PriceTag } from '../../../shared/components/PriceTag/PriceTag';
 import './RegisterVisualPanel.css';
 
 type TagIcon = 'check' | 'shield' | 'lock' | 'mail';
@@ -48,7 +49,19 @@ function Tag({ tag }: { tag: AuthTag }) {
   );
 }
 
-/** Nửa trái của split panel. Không truyền `tag` thì hiện ảnh đồ cũ + "Mừng bạn quay lại". */
+const WELCOME = <>Mừng bạn <br />quay lại</>;
+
+function PanelLogo() {
+  return (
+    <div className="og-tagpanel-logo">
+      <svg viewBox="0 0 17 34" fill="currentColor"><path fillRule="evenodd" d={TIP_PATH} /></svg>
+      <b>O.G</b>
+      <span>Shop</span>
+    </div>
+  );
+}
+
+/** Nửa trái của split panel; màn hẹp hơn 820px thu lại thành dải logo và thẻ ở trên cùng. Không truyền `tag` thì hiện ảnh đồ cũ + "Mừng bạn quay lại". */
 export function RegisterVisualPanel({ tag }: { tag?: AuthTag }) {
   return (
     <aside className="og-tagpanel" data-kind={tag ? 'tag' : 'photo'} aria-hidden="true">
@@ -61,14 +74,14 @@ export function RegisterVisualPanel({ tag }: { tag?: AuthTag }) {
         ) : (
           <>
             <img className="og-tagpanel-photo" src="/auth/buyer-visual.jpg" alt="" />
-            <Tag tag={{ id: 'welcome', title: <>Mừng bạn<br />quay lại</> }} />
+            <Tag tag={{ id: 'welcome', title: WELCOME }} />
           </>
         )}
-        <div className="og-tagpanel-logo">
-          <svg viewBox="0 0 17 34" fill="currentColor"><path fillRule="evenodd" d={TIP_PATH} /></svg>
-          <b>O.G</b>
-          <span>Shop</span>
-        </div>
+        <PanelLogo />
+      </div>
+      <div className="og-tagpanel-strip">
+        <PanelLogo />
+        <PriceTag className="og-tagpanel-strip-tag">{tag ? tag.title : WELCOME}</PriceTag>
       </div>
     </aside>
   );

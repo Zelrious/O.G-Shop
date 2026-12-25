@@ -71,6 +71,68 @@ class ChatOfferPostgresTest {
         assertThat(chat.list(buyer,"_",0,20).total()).isZero();
         assertThat(chat.list(buyer,"%",0,20).items()).isEmpty();
     }
+    /** Hội thoại mới của {@code buyer} với một Người bán khác, dùng cho thứ tự và giới hạn ghim. */
+    long anotherConversation(){
+        long owner=user("SELLER");
+        long item=new TransactionTemplate(manager).execute(s->{long p=id("INSERT INTO og_compat.products(seller_id,category_id,title,description,listed_price,condition,status,workflow_model) VALUES(?,(SELECT min(category_id) FROM og_compat.categories),'Chat camera','QA fixture',100000,'GOOD','ACTIVE','LEGACY_V14') RETURNING product_id",owner);j.update("INSERT INTO og_compat.product_categories(product_id,category_id) SELECT ?,min(category_id) FROM og_compat.categories",p);
+            com.oldbutgold.shop.shared.testsupport.PublicRevisionTestFixture.publish(j,p);return p;});
+        return chat.start(buyer,new Start(item,null)).conversation().id();
+    }
+    List<Long> listed(long actor){return chat.list(actor,"",0,50).items().stream().map(Conversation::id).toList();}
+    @Test void clearingHidesHistoryForOneSideOnlyAndNewMessageBringsItBack(){
+        chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Tin cu cua Buyer",null));
+        chat.send(seller,conversation,new Send(UUID.randomUUID(),"Tin cu cua Seller",null));
+        chat.pin(buyer,conversation,true);
+        assertThat(chat.detail(buyer,conversation,null,50).conversation().unread()).isEqualTo(1);
+        chat.clear(buyer,conversation);
+        assertThat(listed(buyer)).doesNotContain(conversation);assertThat(chat.list(buyer,"",0,50).total()).isZero();assertThat(chat.list(buyer,"",0,50).unread()).isZero();
+        var empty=chat.detail(buyer,conversation,null,50);assertThat(empty.messages().items()).isEmpty();assertThat(empty.conversation().preview()).isEmpty();assertThat(empty.conversation().pinned()).isFalse();
+        assertThat(listed(seller)).contains(conversation);assertThat(chat.detail(seller,conversation,null,50).messages().items()).extracting(Message::content).contains("Tin cu cua Buyer","Tin cu cua Seller");
+        assertThat(id("SELECT count(*) FROM og_compat.messages WHERE conversation_id=? AND deleted_at IS NULL",conversation)).isGreaterThanOrEqualTo(2);
+        chat.send(seller,conversation,new Send(UUID.randomUUID(),"Tin moi",null));
+        assertThat(listed(buyer)).contains(conversation);var back=chat.detail(buyer,conversation,null,50);
+        assertThat(back.messages().items()).extracting(Message::content).containsExactly("Tin moi");assertThat(back.messages().nextBefore()).isNull();assertThat(back.conversation().unread()).isEqualTo(1);
+    }
+    @Test void clearingAnEmptyConversationHidesItUntilTheFirstMessage(){
+        chat.clear(buyer,conversation);assertThat(listed(buyer)).isEmpty();
+        chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Hello",null));assertThat(listed(buyer)).containsExactly(conversation);
+    }
+    @Test void clearedConversationCannotTakeAPinSlotUntilANewMessage(){
+        chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Tin cu",null));
+        chat.clear(buyer,conversation);
+        assertThatThrownBy(()->chat.pin(buyer,conversation,true)).isInstanceOfSatisfying(CommunicationException.class,e->assertThat(e.code()).isEqualTo("CHAT_CONVERSATION_CLEARED"));
+        assertThat(id("SELECT count(*) FROM public.conversation_user_preferences WHERE user_id=? AND pinned_at IS NOT NULL",buyer)).isZero();
+        chat.pin(buyer,conversation,false);chat.pin(seller,conversation,true);
+        chat.send(seller,conversation,new Send(UUID.randomUUID(),"Tin moi",null));
+        chat.pin(buyer,conversation,true);assertThat(chat.detail(buyer,conversation,null,50).conversation().pinned()).isTrue();
+    }
+    @Test void pinnedConversationsComeFirstForTheirOwnerAndAreLimited()throws Exception{
+        var others=new ArrayList<Long>();for(int i=0;i<5;i++)others.add(anotherConversation());
+        for(long c:others)chat.send(buyer,c,new Send(UUID.randomUUID(),"Hello",null));
+        assertThat(listed(buyer).getLast()).isEqualTo(conversation);
+        chat.pin(buyer,conversation,true);chat.pin(buyer,conversation,true);
+        assertThat(listed(buyer).getFirst()).isEqualTo(conversation);assertThat(chat.detail(seller,conversation,null,50).conversation().pinned()).isFalse();
+        for(int i=0;i<3;i++)chat.pin(buyer,others.get(i),true);
+        // Hai lệnh đồng thời tranh chỗ thứ năm: chỉ một lệnh thành công.
+        try(var pool=Executors.newFixedThreadPool(2)){
+            var jobs=List.of(others.get(3),others.get(4)).stream().map(c->pool.submit(()->{try{chat.pin(buyer,c,true);return "OK";}catch(CommunicationException e){return e.code();}})).toList();
+            var results=new ArrayList<String>();for(var job:jobs)results.add(job.get(20,TimeUnit.SECONDS));
+            assertThat(results).containsExactlyInAnyOrder("OK","CHAT_PIN_LIMIT");
+        }
+        chat.pin(buyer,conversation,false);assertThat(listed(buyer).getLast()).isEqualTo(conversation);
+    }
+    @Test void onlyParticipantsCanPinOrClear()throws Exception{
+        for(long actor:new long[]{other,ktv}){
+            var token=jwt().jwt(t->t.subject(String.valueOf(actor))).authorities(new SimpleGrantedAuthority(actor==ktv?"ROLE_KTV":"ROLE_BUYER"));
+            mvc.perform(post("/api/v1/chat/conversations/"+conversation+"/pin").with(token).contentType("application/json").content("{\"pinned\":true}")).andExpect(status().is4xxClientError());
+            mvc.perform(delete("/api/v1/chat/conversations/"+conversation).with(token)).andExpect(status().is4xxClientError());
+        }
+        var owner=jwt().jwt(t->t.subject(String.valueOf(buyer))).authorities(new SimpleGrantedAuthority("ROLE_BUYER"));
+        mvc.perform(post("/api/v1/chat/conversations/"+conversation+"/pin").with(owner).contentType("application/json").content("{}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/v1/chat/conversations/"+conversation+"/pin").with(owner).contentType("application/json").content("{\"pinned\":true}")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/v1/chat/conversations/"+conversation).with(owner)).andExpect(status().isNoContent());
+        assertThat(id("SELECT count(*) FROM public.conversation_user_preferences WHERE conversation_id=?",conversation)).isEqualTo(1);
+    }
     @Test void rejectsForeignReplyAndRead(){long c=chat.start(other,new Start(product,null)).conversation().id();long m=chat.send(other,c,new Send(UUID.randomUUID(),"Private",null)).id();assertThatThrownBy(()->chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Reply",m))).isInstanceOf(CommunicationException.class);assertThatThrownBy(()->chat.read(buyer,conversation,m)).isInstanceOf(CommunicationException.class);}
     @Test void nativeTextAndQuotaGuards(){assertThatThrownBy(()->j.update("INSERT INTO og_compat.messages(conversation_id,sender_id,client_message_id,message_type,content) VALUES(?,?,?,'TEXT','')",conversation,buyer,UUID.randomUUID())).isInstanceOf(org.springframework.dao.DataAccessException.class);assertThatThrownBy(()->j.update("UPDATE public.conversations SET media_quota_usage=jsonb_build_array(jsonb_build_object('sender_id',?::bigint,'images_sent',6,'videos_sent',0,'total_bytes_sent',1)) WHERE conversation_id=?",buyer,conversation)).isInstanceOf(org.springframework.dao.DataAccessException.class);}
     @Test void chatBanPreservesReadButRejectsSendingAndOffers(){restrict(Scope.CHAT);assertThat(chat.detail(buyer,conversation,null,50).canSend()).isFalse();assertThatThrownBy(()->chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Blocked",null))).isInstanceOf(com.oldbutgold.shop.modules.identity.application.RegistrationException.class);assertThatThrownBy(this::propose).isInstanceOf(com.oldbutgold.shop.modules.identity.application.RegistrationException.class);}

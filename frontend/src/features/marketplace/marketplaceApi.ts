@@ -74,6 +74,7 @@ export const marketplaceApi = {
   async getProducts(params: ProductFilterParams = {}): Promise<PageResponse<ProductSummary>> {
     try {
       const queryParams = new URLSearchParams();
+      if (params.query?.trim()) queryParams.set('query', params.query.trim());
       if (params.categoryIds && params.categoryIds.length > 0) {
         params.categoryIds.forEach((id) => queryParams.append('categoryIds', String(id)));
       } else if (params.categoryId) {

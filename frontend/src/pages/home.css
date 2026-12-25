@@ -1,0 +1,99 @@
+.og-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 48px; background: var(--og-state-warning-bg); color: var(--og-text-primary); }
+.og-pending > svg { color: var(--og-state-warning); }
+.og-pending p { flex: 1 1 260px; margin: 0; }
+
+.og-hero { overflow: hidden; background: var(--og-bg-ink); color: var(--og-text-on-fill); }
+.og-hero__inner { position: relative; max-width: 1440px; height: 600px; margin: 0 auto; }
+.og-hero__text { position: absolute; top: 130px; left: 48px; z-index: 3; display: grid; gap: 24px; width: 540px; }
+.og-hero h1 { margin: 0; color: inherit; font-family: var(--og-font-display); font-size: 92px; font-weight: 800; line-height: 90px; letter-spacing: 0; }
+.og-hero__text p { max-width: 440px; margin: 0; color: var(--og-text-on-ink-muted); font-size: 16px; line-height: 26px; }
+.og-hero__actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.og-hero .og-hero__sell { border: 1px solid var(--og-text-on-ink-muted); background: transparent; color: var(--og-text-on-fill); }
+.og-hero .og-hero__sell:hover { background: var(--og-bg-ink-raised); color: var(--og-text-on-fill); }
+.og-hero :focus-visible { outline-color: var(--og-tag-fill); }
+.og-hero__item { position: absolute; border-radius: 4px; }
+.og-hero__photo { position: absolute; inset: 0; overflow: hidden; border-radius: 4px; background: var(--og-bg-ink-raised); }
+.og-hero__photo img, .og-hero__cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.og-hero__item .og-price-tag { position: absolute; z-index: 1; max-width: none; transform: rotate(var(--tilt)); transform-origin: 20px 50%; animation: og-tag-swing .45s ease-out; }
+.og-hero__item--1 { top: 36px; left: 44.44%; z-index: 1; width: 27.78%; height: 270px; --tilt: -4deg; }
+.og-hero__item--1 .og-price-tag { top: 183px; left: -30px; }
+.og-hero__item--2 { top: -24px; left: 73.89%; width: 17.36%; height: 330px; --tilt: 5deg; }
+.og-hero__item--2 .og-price-tag { top: 276px; left: 90px; }
+.og-hero__item--3 { top: 330px; left: 54.86%; z-index: 1; width: 17.36%; height: 210px; --tilt: 4deg; }
+.og-hero__item--3 .og-price-tag { top: 174px; left: -29px; }
+.og-hero__item--4 { top: 330px; left: 73.89%; width: 23.61%; height: 230px; --tilt: -3deg; }
+.og-hero__item--4 .og-price-tag { top: 150px; left: 30px; }
+.og-hero__cover { position: absolute; inset: 0 0 0 50%; }
+.og-hero__shuffle { position: absolute; top: 404px; left: 42.5%; z-index: 2; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--og-text-on-fill); color: var(--og-tag-on); font-size: 14px; font-weight: 600; cursor: pointer; }
+.og-hero__shuffle:hover { background: var(--og-tag-fill); }
+@keyframes og-tag-swing { 0% { transform: rotate(calc(var(--tilt) * -2)); } 60% { transform: rotate(calc(var(--tilt) * 1.8)); } 100% { transform: rotate(var(--tilt)); } }
+
+.og-home { display: grid; gap: 88px; max-width: 1440px; margin: 0 auto; padding: 48px 48px 96px; }
+.og-home > * { min-width: 0; }
+.og-home__section { display: grid; gap: 28px; }
+.og-home__section > * { min-width: 0; }
+.og-home__head { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.og-home__head p, .og-budget p { margin: 4px 0 0; color: var(--og-text-secondary); }
+.og-home__head .og-button { flex: none; }
+.og-home__error, .og-home__empty { display: grid; justify-items: start; gap: 12px; }
+.og-home__empty p { margin: 0; color: var(--og-text-secondary); }
+
+.og-cat-tags { display: flex; justify-content: space-between; gap: 10px; overflow-x: auto; scrollbar-width: none; }
+.og-cat-tags::-webkit-scrollbar { display: none; }
+.og-cat-tags a { position: relative; display: inline-flex; flex: none; align-items: center; height: 48px; padding: 0 16px 0 40px; background: var(--og-bg-surface); clip-path: polygon(20px 0, 100% 0, 100% 100%, 20px 100%, 0 68%, 0 32%); color: var(--og-text-primary); font-weight: 600; }
+.og-cat-tags a::before { position: absolute; left: 15px; width: 10px; height: 10px; border-radius: 50%; background: var(--og-bg-page); content: ''; }
+.og-cat-tags a:hover, .og-cat-tags a:focus-visible { background: var(--og-tag-fill); color: var(--og-tag-on); }
+
+.og-budget { display: grid; grid-template-columns: 480px minmax(0, 1fr); align-items: end; gap: 24px 64px; }
+
+.og-moneyflow { padding: 48px; border-radius: 14px; background: var(--og-bg-surface); }
+.og-moneyflow__line { position: relative; height: 42px; margin: 28px 0 24px; }
+.og-moneyflow__line::before, .og-moneyflow__line::after { position: absolute; top: 18px; left: 0; height: 6px; border-radius: 999px; content: ''; }
+.og-moneyflow__line::before { width: 100%; background: var(--og-border-default); }
+.og-moneyflow__line::after { width: 32%; background: var(--og-brand-fill); }
+.og-moneyflow__line .og-price-tag { position: absolute; left: 25.5%; z-index: 1; }
+.og-moneyflow ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 24px; margin: 0; padding: 0; list-style: none; }
+.og-moneyflow li > span { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--og-brand-soft); color: var(--og-brand-text); }
+.og-moneyflow li.is-here > span { background: var(--og-tag-fill); color: var(--og-tag-on); }
+.og-moneyflow h3 { margin: 12px 0 4px; font-size: 17px; font-weight: 600; line-height: 24px; }
+.og-moneyflow li p { margin: 0; color: var(--og-text-secondary); }
+
+.og-sell-tag { display: flex; align-items: center; min-height: 260px; color: var(--og-tag-on); }
+.og-sell-tag > svg { flex: none; align-self: stretch; width: 130px; height: auto; margin-right: -1px; fill: var(--og-tag-fill); }
+.og-sell-tag > div { display: grid; flex: 1; align-content: center; gap: 12px; align-self: stretch; padding: 24px 32px; background: var(--og-tag-fill); }
+.og-sell-tag h2 { color: inherit; }
+.og-sell-tag p { max-width: 540px; margin: 0; font-size: 16px; line-height: 26px; }
+.og-sell-tag { position: relative; }
+.og-sell-tag > div { padding-right: 240px; border-radius: 0 14px 14px 0; }
+.og-sell-tag > .og-button { position: absolute; right: 64px; gap: 8px; }
+
+@media (max-width: 1280px) { .og-hero h1 { font-size: 72px; line-height: 72px; } .og-hero__text { width: 40%; } .og-budget { grid-template-columns: 1fr; } .og-cat-tags { justify-content: flex-start; } }
+@media (max-width: 1080px) { .og-home { gap: 64px; padding-inline: 24px; } .og-hero__text { left: 24px; } .og-pending { padding-inline: 24px; } }
+@media (max-width: 900px) {
+  .og-hero__inner { display: grid; grid-template-columns: 2fr 1fr; gap: 24px 12px; height: auto; padding: 24px 16px 28px; }
+  .og-hero__text { display: contents; }
+  .og-hero h1 { grid-column: 1 / -1; font-size: 56px; line-height: 56px; }
+  .og-hero__text p { grid-column: 1 / -1; margin-top: -12px; font-size: 14px; line-height: 22px; }
+  .og-hero__actions { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; order: 4; }
+  .og-hero__item, .og-hero__cover { position: relative; inset: auto; width: auto; height: 180px; }
+  .og-hero__item--3, .og-hero__item--4 { display: none; }
+  .og-hero__cover { grid-column: 1 / -1; }
+  .og-hero__item--1 .og-price-tag { top: auto; bottom: -14px; left: 8px; height: 42px; font-size: 22px; line-height: 26px; }
+  .og-hero__item--2 .og-price-tag { top: 10px; right: -6px; left: auto; height: 32px; font-size: 15px; line-height: 20px; }
+  .og-hero__shuffle { position: static; grid-column: 1 / -1; order: 3; justify-self: start; min-height: 40px; }
+  .og-moneyflow { padding: 24px; }
+  .og-moneyflow__line { display: none; }
+  .og-moneyflow ol { grid-template-columns: 1fr; margin-top: 20px; }
+  .og-moneyflow li { display: grid; grid-template-columns: 44px 1fr; column-gap: 14px; }
+  .og-moneyflow li > span { grid-row: span 2; }
+  .og-moneyflow h3 { margin: 0; }
+}
+@media (max-width: 768px) {
+  .og-home { gap: 48px; padding: 24px 16px 48px; }
+  .og-home__section { gap: 20px; }
+  .og-pending { padding-inline: 16px; }
+  .og-sell-tag { display: grid; gap: 16px; min-height: 0; padding: 24px; border-radius: 14px; background: var(--og-tag-fill); }
+  .og-sell-tag > svg { display: none; }
+  .og-sell-tag > div { padding: 0; background: none; }
+  .og-sell-tag > .og-button { position: static; }
+}

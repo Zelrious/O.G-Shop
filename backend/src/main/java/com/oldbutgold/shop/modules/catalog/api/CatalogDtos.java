@@ -228,8 +228,7 @@ public final class CatalogDtos {
                     agreedPrice,
                     acceptedOfferId,
                     product.getReturnAllowed(),
-                    // Tin LEGACY đang giữ có thể chưa ghi quantity_held: khi hết hàng luôn báo 0 khả dụng.
-                    product.isSoldOut() ? Integer.valueOf(0) : product.getQuantityAvailable(),
+                    product.getSellableQuantity(),
                     product.isSoldOut(),
                     false
             );

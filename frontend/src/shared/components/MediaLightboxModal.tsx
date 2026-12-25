@@ -154,20 +154,7 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Xem tệp đa phương tiện"
-      className="og-media-lightbox-overlay"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 99999,
-        backgroundColor: 'rgba(0, 0, 0, 0.88)',
-        backdropFilter: 'blur(6px)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-        userSelect: 'none',
-      }}
+      className="og-media-lightbox-overlay og-modal-backdrop"
       onClick={(e) => {
         // Close on clicking backdrop
         if (e.target === e.currentTarget) {
@@ -177,42 +164,15 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
     >
       {/* Top Floating Control Bar */}
       <div
-        className="og-media-lightbox-toolbar"
-        style={{
-          position: 'absolute',
-          top: 16,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 100000,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 12,
-          padding: '6px 16px',
-          backgroundColor: 'rgba(20, 20, 20, 0.85)',
-          borderRadius: 24,
-          border: '1px solid rgba(255, 255, 255, 0.15)',
-          boxShadow: '0 4px 20px rgba(0, 0, 0, 0.4)',
-          color: '#ffffff',
-          fontSize: '0.85rem',
-        }}
+        className="og-media-lightbox-toolbar og-modal-dialog og-modal-form"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Zoom Controls (Available for both image & video) */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <button
+          <button className="og-link-button"
             type="button"
             onClick={handleZoomOut}
             disabled={zoom <= 0.5}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: zoom <= 0.5 ? 'rgba(255, 255, 255, 0.3)' : '#ffffff',
-              cursor: zoom <= 0.5 ? 'not-allowed' : 'pointer',
-              padding: '4px 8px',
-              borderRadius: 4,
-              display: 'flex',
-              alignItems: 'center',
-            }}
             title="Thu nhỏ (-)"
             aria-label="Thu nhỏ"
           >
@@ -221,41 +181,19 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
             </svg>
           </button>
 
-          <button
+          <button className="og-button og-button--outline og-button--sm"
             type="button"
             onClick={handleResetZoom}
-            style={{
-              background: 'rgba(255, 255, 255, 0.12)',
-              border: '1px solid rgba(255, 255, 255, 0.2)',
-              color: '#ffffff',
-              cursor: 'pointer',
-              padding: '2px 10px',
-              borderRadius: 12,
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              minWidth: 54,
-              textAlign: 'center',
-            }}
             title="Đặt lại tỉ lệ 100% (Phím 0)"
             aria-label="Đặt lại kích thước"
           >
             {Math.round(zoom * 100)}%
           </button>
 
-          <button
+          <button className="og-link-button"
             type="button"
             onClick={handleZoomIn}
             disabled={zoom >= 4}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              color: zoom >= 4 ? 'rgba(255, 255, 255, 0.3)' : '#ffffff',
-              cursor: zoom >= 4 ? 'not-allowed' : 'pointer',
-              padding: '4px 8px',
-              borderRadius: 4,
-              display: 'flex',
-              alignItems: 'center',
-            }}
             title="Phóng to (+)"
             aria-label="Phóng to"
           >
@@ -269,21 +207,9 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
         <div style={{ width: 1, height: 16, backgroundColor: 'rgba(255, 255, 255, 0.2)' }} />
 
         {/* Close Button in toolbar */}
-        <button
+        <button className="og-link-button"
           type="button"
           onClick={onClose}
-          style={{
-            background: 'transparent',
-            border: 'none',
-            color: '#ffffff',
-            cursor: 'pointer',
-            padding: '4px 8px',
-            borderRadius: 4,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-            fontSize: '0.82rem',
-          }}
           title="Đóng cửa sổ xem (Esc)"
           aria-label="Đóng cửa sổ xem"
         >
@@ -296,27 +222,9 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
       </div>
 
       {/* Top Right Quick Close Button */}
-      <button
+      <button className="og-button og-button--outline og-button--sm"
         type="button"
-        onClick={onClose}
-        style={{
-          position: 'absolute',
-          top: 16,
-          right: 20,
-          zIndex: 100000,
-          width: 38,
-          height: 38,
-          borderRadius: '50%',
-          backgroundColor: 'rgba(30, 30, 30, 0.8)',
-          border: '1px solid rgba(255, 255, 255, 0.2)',
-          color: '#ffffff',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-          boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)',
-          transition: 'background-color 0.15s ease',
-        }}
+        onClick={onClose} style={{ position: 'absolute', top: 16, right: 20, zIndex: 100000, width: 38, height: 38, borderRadius: '50%', backgroundColor: 'rgba(30, 30, 30, 0.8)', border: '1px solid rgba(255, 255, 255, 0.2)', color: 'var(--og-color-text-inverse)', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', boxShadow: '0 4px 12px rgba(0, 0, 0, 0.3)', transition: 'background-color 0.15s ease' }}
         title="Đóng (Esc)"
         aria-label="Đóng"
       >
@@ -328,16 +236,7 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
 
       {/* Media Canvas Area */}
       <div
-        className="og-media-lightbox-canvas"
-        style={{
-          position: 'relative',
-          width: '100vw',
-          height: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: isVideo ? 'default' : zoom > 1 ? (isDragging ? 'grabbing' : 'grab') : 'zoom-in',
-        }}
+        className="og-media-lightbox-canvas" style={{ position: 'relative', width: '100vw', height: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: isVideo ? 'default' : zoom > 1 ? (isDragging ? 'grabbing' : 'grab') : 'zoom-in' }}
         onWheel={handleWheel}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
@@ -349,20 +248,11 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
         }}
       >
         {privateLoadError || !resolvedSrc ? (
-          <div style={{ color: '#e2e8f0', fontSize: '0.95rem', padding: 24 }}>
+          <div style={{ color: 'var(--og-color-text-muted)', padding: 24 }}>
             {privateLoadError ? 'Không tải được tệp bằng chứng được bảo vệ.' : 'Đang tải tệp bằng chứng...'}
           </div>
         ) : isVideo ? (
-          <div
-            style={{
-              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
-              transition: isDragging ? 'none' : 'transform 0.15s ease-out',
-              maxWidth: '90vw',
-              maxHeight: '85vh',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
+          <div style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transition: isDragging ? 'none' : 'transform 0.15s ease-out', maxWidth: '90vw', maxHeight: '85vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
             onClick={(e) => e.stopPropagation()}
           >
             <video
@@ -406,26 +296,7 @@ export const MediaLightboxModal: React.FC<MediaLightboxModalProps> = ({
       {/* Bottom Caption / Title Bar (if caption or alt provided) */}
       {(caption || alt) && (
         <div
-          className="og-media-lightbox-caption"
-          style={{
-            position: 'absolute',
-            bottom: 20,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 100000,
-            maxWidth: '80vw',
-            padding: '8px 18px',
-            backgroundColor: 'rgba(20, 20, 20, 0.85)',
-            borderRadius: 20,
-            border: '1px solid rgba(255, 255, 255, 0.12)',
-            color: '#e2e8f0',
-            fontSize: '0.85rem',
-            textAlign: 'center',
-            pointerEvents: 'none',
-            whiteSpace: 'nowrap',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-          }}
+          className="og-media-lightbox-caption" style={{ position: 'absolute', bottom: 20, left: '50%', transform: 'translateX(-50%)', zIndex: 100000, maxWidth: '80vw', padding: '8px 18px', backgroundColor: 'rgba(20, 20, 20, 0.85)', borderRadius: 14, border: '1px solid rgba(255, 255, 255, 0.12)', color: 'var(--og-color-text-muted)', textAlign: 'center', pointerEvents: 'none', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
         >
           {caption || alt}
         </div>

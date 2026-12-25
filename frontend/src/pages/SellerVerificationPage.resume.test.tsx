@@ -95,7 +95,7 @@ describe('SellerVerificationPage UC60 eKYC resume flow', () => {
     );
 
     const refreshBtn = await screen.findByRole('button', { name: 'Kiểm tra lại trạng thái' });
-    expect(screen.getByText(/Hoàn tất xác minh eKYC để tiếp tục mở thông báo #667/i)).toBeInTheDocument();
+    expect(screen.getByText(/Hoàn tất bước này để tiếp tục mở thông báo #667/i)).toBeInTheDocument();
 
     // Simulate KTV approval transitioning eKYC profile to VERIFIED before user clicks refresh
     ekycState = 'VERIFIED';

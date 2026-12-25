@@ -1,18 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useWebcam } from '../hooks/useWebcam';
 import { quickAuthApi } from '../quickAuthApi';
-import { Button, Alert } from '../../../shared/components';
+import { Alert, Button, Modal } from '../../../shared/components';
+import { Icon } from '../../../shared/components/Icon/Icon';
 
 // Mũi tên chỉ hướng di chuyển cho mỗi cue từ backend; căn giữa ngang bằng left:'50%' khi cần.
-const DIRECTION_ARROW: Record<string, { glyph: string; top?: string; bottom?: string; left?: string; right?: string; transform?: string }> = {
-  move_closer: { glyph: '⤡', bottom: '10px', left: '50%', transform: 'translateX(-50%)' },
-  move_farther: { glyph: '⤢', top: '10px', left: '50%', transform: 'translateX(-50%)' },
-  move_right: { glyph: '→', left: '14px', top: '50%', transform: 'translateY(-50%)' },
-  move_left: { glyph: '←', right: '14px', top: '50%', transform: 'translateY(-50%)' },
-  move_up: { glyph: '↑', top: '10px', left: '50%', transform: 'translateX(-50%)' },
-  move_down: { glyph: '↓', bottom: '10px', left: '50%', transform: 'translateX(-50%)' },
-  center_face: { glyph: '◎', top: '50%', left: '50%', transform: 'translate(-50%, -50%)' },
-};
+/** Góc xoay của mũi tên chỉ hướng cần dịch khuôn mặt; các gợi ý khác đã có câu hướng dẫn. */
+const DIRECTION_ANGLE: Record<string, number> = { move_left: 0, move_up: 90, move_right: 180, move_down: 270 };
 
 // Helper function to get user-friendly guidance message based on frame_status and directional_cue
 function getQuickAuthGuidance(instruction: string | undefined, frameStatus: string | undefined, directionalCue: string | undefined): string {
@@ -461,411 +455,63 @@ export const QuickFaceAuthModal: React.FC<QuickFaceAuthModalProps> = ({
 
   if (!isOpen) return null;
 
+  const scanning = status === 'READY_TO_SCAN' || status === 'SCANNING' || status === 'HOLDING' || status === 'SUCCESS' || status === 'ERROR';
+  const arrowAngle = directionalCue ? DIRECTION_ANGLE[directionalCue] : undefined;
+
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 10000,
-        backgroundColor: 'rgba(0, 0, 0, 0.75)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '16px',
-        backdropFilter: 'blur(6px)',
-      }}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="quick-auth-modal-title"
-    >
-      <div
-        style={{
-          position: 'relative',
-          width: '100%',
-          maxWidth: '560px',
-          backgroundColor: 'var(--og-color-surface, #ffffff)',
-          color: 'var(--og-color-text-primary, #1e293b)',
-          borderRadius: '20px',
-          boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.45)',
-          border: '1px solid var(--og-color-border, #e2e8f0)',
-          maxHeight: '92vh',
-          overflowY: 'auto',
-          padding: '28px 24px',
-          boxSizing: 'border-box',
-        }}
-      >
-        {/* Nút đóng [X] dạng outline SVG thanh mảnh */}
-        <button
-          type="button"
-          onClick={handleClose}
-          disabled={status === 'SUCCESS'}
-          aria-label="Đóng cửa sổ"
-          style={{
-            position: 'absolute',
-            top: '16px',
-            right: '16px',
-            width: '36px',
-            height: '36px',
-            borderRadius: '50%',
-            border: '1px solid var(--og-color-border, #e2e8f0)',
-            background: 'var(--og-color-surface-subtle, #f8fafc)',
-            color: 'var(--og-color-text-secondary, #64748b)',
-            cursor: status === 'SUCCESS' ? 'not-allowed' : 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            transition: 'all 0.2s ease',
-            padding: 0,
-          }}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <line x1="18" y1="6" x2="6" y2="18" />
-            <line x1="6" y1="6" x2="18" y2="18" />
-          </svg>
-        </button>
+    <Modal title={title} closeLabel="Đóng cửa sổ" busy={status === 'SUCCESS'} onClose={handleClose}>
+      <div className="og-face">
+        {status !== 'NEED_EKYC' && <p>{description}</p>}
 
-        {/* Tiêu đề & Phụ đề */}
-        <div style={{ textAlign: 'center', marginBottom: '18px', paddingRight: '24px', paddingLeft: '24px' }}>
-          <h3
-            id="quick-auth-modal-title"
-            style={{
-              margin: '0 0 6px',
-              fontSize: '1.25rem',
-              fontWeight: 700,
-              color: 'var(--og-color-text-primary, #1e293b)',
-            }}
-          >
-            {title}
-          </h3>
-          <p
-            style={{
-              margin: 0,
-              fontSize: '0.88rem',
-              color: 'var(--og-color-text-secondary, #64748b)',
-              lineHeight: 1.5,
-            }}
-          >
-            {description}
-          </p>
-        </div>
+        {status === 'INIT' && <div className="og-loading" role="status"><div className="og-spinner" /><p>Đang bật camera…</p></div>}
 
-        {/* Trạng thái 1: Khởi tạo */}
-        {status === 'INIT' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 0', gap: '14px' }}>
-            <div
-              style={{
-                width: '42px',
-                height: '42px',
-                border: '4px solid var(--og-color-primary, #f59e0b)',
-                borderTopColor: 'transparent',
-                borderRadius: '50%',
-                animation: 'spin 1s linear infinite',
-              }}
-            />
-            <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--og-color-text-secondary, #64748b)' }}>
-              Đang chuẩn bị camera và khởi tạo phiên bảo mật...
-            </p>
-          </div>
-        )}
-
-        {/* Trạng thái 2: Đã xác thực trước đó (Flow 2a) */}
         {status === 'ALREADY_VERIFIED' && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '32px 0', gap: '12px' }}>
-            <div
-              style={{
-                width: '52px',
-                height: '52px',
-                backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                color: '#10b981',
-                borderRadius: '50%',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '26px',
-                fontWeight: 700,
+          <div className="og-notice og-notice--success" role="status"><Icon name="check" size={18} /><p>Đã xác thực danh tính hợp lệ. Đang chuyển tiếp…</p></div>
+        )}
+
+        {status === 'NEED_EKYC' && <>
+          <p><strong>Bạn cần xác minh danh tính trước.</strong> Tài khoản chưa xác minh CCCD, hoặc ảnh khuôn mặt đã lưu hết hạn.</p>
+          <div className="og-flow__actions">
+            <Button
+              type="button"
+              onClick={() => {
+                handleClose();
+                if (onNeedEkycRef.current) {
+                  onNeedEkycRef.current();
+                }
               }}
             >
-              ✓
-            </div>
-            <p style={{ margin: 0, fontSize: '1.05rem', fontWeight: 600, color: '#10b981' }}>
-              Đã xác thực danh tính hợp lệ!
-            </p>
-            <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--og-color-text-secondary, #64748b)' }}>
-              Đang tự động chuyển tiếp...
-            </p>
+              Xác minh danh tính
+            </Button>
+            <Button variant="ghost" type="button" onClick={handleClose}>Để sau</Button>
           </div>
-        )}
+        </>}
 
-        {/* Trạng thái 3: Chưa hoàn tất eKYC */}
-        {status === 'NEED_EKYC' && (
-          <div style={{ textAlign: 'center', padding: '20px 0' }}>
-            <p style={{ margin: '0 0 8px', fontSize: '1rem', fontWeight: 600, color: 'var(--og-color-text-primary)' }}>
-              Yêu cầu hoàn tất eKYC trước
-            </p>
-            <p style={{ margin: '0 0 20px', fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', lineHeight: 1.5 }}>
-              Tài khoản của bạn chưa hoàn tất xác thực CCCD hoặc mẫu sinh trắc học đã hết hạn. Vui lòng hoàn thành eKYC để kích hoạt tính năng này.
-            </p>
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-              <Button variant="outline" type="button" onClick={handleClose}>
-                Đóng
-              </Button>
-              <Button
-                variant="primary"
-                type="button"
-                onClick={() => {
-                  handleClose();
-                  if (onNeedEkycRef.current) {
-                    onNeedEkycRef.current();
-                  }
-                }}
-              >
-                {onNeedEkyc ? 'Tiến hành nộp hồ sơ CCCD mới' : 'Đến trang eKYC'}
-              </Button>
-            </div>
+        {scanning && <>
+          {cameraError && <Alert type="danger">{cameraError}</Alert>}
+          {errorMessage && <Alert type="danger">{errorMessage}</Alert>}
+
+          <div className={`og-face__ring${status === 'SUCCESS' || status === 'HOLDING' ? ' is-good' : guidanceType === 'warning' ? ' is-warn' : ''}`}>
+            <video ref={videoRef} autoPlay playsInline muted />
+            {status !== 'SUCCESS' && arrowAngle !== undefined && (
+              <span className="og-face__arrow" style={{ transform: `rotate(${arrowAngle}deg)` }}><Icon name="back" size={48} /></span>
+            )}
+            {status === 'SUCCESS' && <div className="og-face__done" role="status"><Icon name="check" size={48} /><strong>Thành công!</strong></div>}
           </div>
-        )}
 
-        {/* Trạng thái 4: Quét khuôn mặt liên tục tự động & Giữ 2 giây */}
-        {(status === 'READY_TO_SCAN' || status === 'SCANNING' || status === 'HOLDING' || status === 'SUCCESS' || status === 'ERROR') && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '16px' }}>
-            {/* Lỗi camera nếu có */}
-            {cameraError && (
-              <div style={{ width: '100%' }}>
-                <Alert type="danger">
-                  {cameraError}
-                </Alert>
-              </div>
-            )}
-
-            {/* Thông báo lỗi nếu có */}
-            {errorMessage && (
-              <div style={{ width: '100%' }}>
-                <Alert type="danger">
-                  {errorMessage}
-                </Alert>
-              </div>
-            )}
-
-            {/* Khung tròn Camera với Radar Sweep & Glow Border */}
-            <div
-              style={{
-                position: 'relative',
-                width: 'min(320px, 78vw)',
-                height: 'min(320px, 78vw)',
-                borderRadius: '50%',
-                overflow: 'hidden',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                backgroundColor: '#0f172a',
-                border: '4px solid',
-                borderColor:
-                  status === 'SUCCESS' || status === 'HOLDING'
-                    ? '#10b981'
-                    : guidanceType === 'warning'
-                    ? '#f59e0b'
-                    : '#3b82f6',
-                boxShadow:
-                  status === 'SUCCESS' || status === 'HOLDING'
-                    ? '0 0 25px rgba(16, 185, 129, 0.45)'
-                    : guidanceType === 'warning'
-                    ? '0 0 20px rgba(245, 158, 11, 0.3)'
-                    : '0 0 20px rgba(59, 130, 246, 0.25)',
-                transition: 'all 0.3s ease',
-              }}
-            >
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  transform: 'scaleX(-1)',
-                }}
-              />
-
-              {/* Pulsing scanning guide ring */}
-              {status !== 'SUCCESS' && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: '16px',
-                    borderRadius: '50%',
-                    border: '2px dashed rgba(255, 255, 255, 0.4)',
-                    pointerEvents: 'none',
-                  }}
-                />
-              )}
-
-              {/* Directional cue arrow overlay */}
-              {status !== 'SUCCESS' && directionalCue && DIRECTION_ARROW[directionalCue] && (
-                <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
-                  <span
-                    style={{
-                      position: 'absolute',
-                      fontSize: '3rem',
-                      color: '#fbbf24',
-                      textShadow: '0 2px 8px rgba(0,0,0,0.8)',
-                      fontWeight: 700,
-                      ...DIRECTION_ARROW[directionalCue],
-                    }}
-                  >
-                    {DIRECTION_ARROW[directionalCue].glyph}
-                  </span>
-                </div>
-              )}
-
-              {/* Success overlay */}
-              {status === 'SUCCESS' && (
-                <div
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    backgroundColor: 'rgba(16, 185, 129, 0.88)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    color: '#ffffff',
-                  }}
-                >
-                  <span style={{ fontSize: '42px', fontWeight: 700 }}>✓</span>
-                  <span style={{ fontSize: '1rem', fontWeight: 700, marginTop: '6px' }}>
-                    Khớp khuôn mặt! Thành công!
-                  </span>
-                </div>
-              )}
+          {status !== 'SUCCESS' && <>
+            <div className="og-face__bar"><span style={{ width: `${holdProgress}%` }} /></div>
+            <p className="og-face__guide" role="status">
+              <strong>{status === 'HOLDING' ? `Giữ yên (${holdRemainingSeconds.toFixed(1)}s)` : 'Đang quét'}</strong>
+              {guidanceMessage}
+            </p>
+            <div className="og-flow__actions">
+              <Button variant="outline" type="button" onClick={handleClose}>Hủy xác thực</Button>
+              <Button variant="ghost" type="button" onClick={handleTestBypass}>Chấp thuận để Test luồng</Button>
             </div>
-
-            {/* Thanh tiến trình đếm giữ 2s (Progress Bar) khi khuôn mặt hợp lệ */}
-            {status !== 'SUCCESS' && (
-              <div style={{ width: '100%', maxWidth: '320px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <div
-                  style={{
-                    width: '100%',
-                    height: '6px',
-                    borderRadius: '3px',
-                    backgroundColor: 'var(--og-color-border-subtle, rgba(0, 0, 0, 0.08))',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <div
-                    style={{
-                      width: `${holdProgress}%`,
-                      height: '100%',
-                      backgroundColor: status === 'HOLDING' ? '#10b981' : '#3b82f6',
-                      transition: 'width 0.05s linear',
-                    }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Trạng thái quét & Hướng dẫn thời gian thực */}
-            {status !== 'SUCCESS' && (
-              <div style={{ textAlign: 'center', maxWidth: '380px' }}>
-                <div
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '8px',
-                    padding: '6px 16px',
-                    borderRadius: '20px',
-                    backgroundColor:
-                      status === 'HOLDING'
-                        ? 'rgba(16, 185, 129, 0.12)'
-                        : guidanceType === 'warning'
-                        ? 'rgba(245, 158, 11, 0.12)'
-                        : 'rgba(59, 130, 246, 0.12)',
-                    color:
-                      status === 'HOLDING'
-                        ? '#059669'
-                        : guidanceType === 'warning'
-                        ? '#b45309'
-                        : '#1d4ed8',
-                    fontSize: '0.86rem',
-                    fontWeight: 600,
-                    marginBottom: '8px',
-                  }}
-                >
-                  <span
-                    style={{
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      backgroundColor:
-                        status === 'HOLDING'
-                          ? '#10b981'
-                          : guidanceType === 'warning'
-                          ? '#f59e0b'
-                          : '#3b82f6',
-                      animation: status === 'HOLDING' ? 'none' : 'ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite',
-                    }}
-                  />
-                  <span>
-                    {status === 'HOLDING'
-                      ? `Giữ yên (${holdRemainingSeconds.toFixed(1)}s)...`
-                      : 'Đang quét tự động liên tục...'}
-                  </span>
-                </div>
-                <p
-                  style={{
-                    margin: 0,
-                    fontSize: '0.86rem',
-                    color: guidanceType === 'warning' ? '#b45309' : 'var(--og-color-text-secondary)',
-                    lineHeight: 1.45,
-                    fontWeight: guidanceType === 'warning' ? 500 : 400,
-                  }}
-                >
-                  {guidanceMessage}
-                </p>
-              </div>
-            )}
-
-            {/* Nút hành động: Hủy xác thực & Chấp thuận để Test */}
-            {status !== 'SUCCESS' && (
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '12px',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  flexWrap: 'wrap',
-                  width: '100%',
-                  marginTop: '6px',
-                }}
-              >
-                <Button
-                  variant="outline"
-                  type="button"
-                  onClick={handleClose}
-                  style={{ minWidth: '130px' }}
-                >
-                  Hủy xác thực
-                </Button>
-                <Button
-                  variant="primary"
-                  type="button"
-                  onClick={handleTestBypass}
-                  style={{
-                    minWidth: '200px',
-                    backgroundColor: '#10b981',
-                    borderColor: '#10b981',
-                    color: '#ffffff',
-                    fontWeight: 600,
-                    boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
-                  }}
-                >
-                  ⚡ Chấp thuận để Test luồng
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
+          </>}
+        </>}
       </div>
-    </div>
+    </Modal>
   );
 };

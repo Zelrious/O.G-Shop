@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 import { chatApi, type ChatDetail, type ConversationPage } from './chatApi';
 import { ChatContext, chatQuery, createChatMemory, type ChatRequest, type QuickChatState } from './chatContext';
+import { keepOutboxOpen } from './chatOutbox';
 import { ChatDock } from './ChatDock';
 
 export function ChatProvider({ children }: { children: ReactNode }) {
@@ -16,6 +17,7 @@ function ChatRuntime({ children, owner, enabled }: { children: ReactNode; owner:
   const navigate = useNavigate();
   const location = useLocation();
   const [memory] = useState(() => createChatMemory(owner));
+  useEffect(() => keepOutboxOpen(memory), [memory]);
   const [quick, setQuick] = useState<QuickChatState | null>(null);
   const [inbox, setInbox] = useState<ConversationPage | null>(null);
   const [inboxLoading, setInboxLoading] = useState(true);

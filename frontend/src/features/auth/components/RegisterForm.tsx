@@ -224,7 +224,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
     setError(null);
     setNotice(null);
 
-    if (!validateStep3SellerBank()) { setCheckedStep('bank'); return; }
+    if (!bankSaved && !validateStep3SellerBank()) { setCheckedStep('bank'); return; }
     if (!completedRegistration || isSubmitting) return;
 
     setIsSubmitting(true);
@@ -272,9 +272,21 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
           bankAccountHolder: seller.accountHolder.trim(),
         };
         // Lần trước có thể đã lưu nhưng mất phản hồi. Gửi lại sẽ bị coi là đổi tài khoản và đòi OTP.
-        const alreadySaved = saved.bankAttempted && isSameBank(await profileApi.getProfile(), bank);
+        const profile = saved.bankAttempted ? await profileApi.getProfile() : null;
+        if (profile?.bankAccountNumberMasked && !isSameBank(profile, bank)) {
+          // Đã lưu một tài khoản khác với tài khoản vừa sửa: khóa lại theo bản đã lưu, muốn đổi phải qua OTP ở hồ sơ.
+          setSeller((prev) => ({
+            ...prev,
+            bankName: profile.bankName ?? '',
+            accountNumber: profile.bankAccountNumberMasked ?? '',
+            accountHolder: profile.bankAccountHolder ?? '',
+          }));
+          setBankSaved(true);
+          setError('Tài khoản ngân hàng nhập lần trước đã được lưu. Bạn có thể đổi tài khoản trong Hồ sơ sau khi hoàn tất.');
+          return;
+        }
         saved.bankAttempted = true;
-        if (!alreadySaved) await profileApi.updateBankAccount(bank);
+        if (!profile?.bankAccountNumberMasked) await profileApi.updateBankAccount(bank);
         setBankSaved(true);
       }
 
@@ -478,7 +490,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
         <Alert type="info">Thông tin bán hàng đã được lưu. Bấm “Hoàn tất đăng ký bán hàng” để thử lại bước cuối.</Alert>
       )}
       {!pending && resendSeconds > 0 && (
-        <p role="timer" aria-live="off" style={{ fontSize: '0.9rem', color: 'var(--og-color-text-secondary)', marginBottom: '12px' }}>
+        <p role="timer" aria-live="off" style={{ color: 'var(--og-color-text-secondary)', marginBottom: '12px' }}>
           Bạn có thể gửi lại mã sau <strong>{resendSeconds} giây</strong>.
         </p>
       )}
@@ -541,10 +553,10 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               }}
               disabled={isSubmitting}
             >
-              ← Quay lại
+              Quay lại
             </Button>
             <Button type="submit" disabled={isSubmitting}>
-              Tiếp tục →
+              Tiếp tục
             </Button>
           </div>
         </form>
@@ -578,7 +590,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               }}
               disabled={isSubmitting || bankSaved}
             >
-              ← Quay lại
+              Quay lại
             </Button>
             <Button type="submit" isLoading={isSubmitting}>
               Hoàn tất đăng ký bán hàng
@@ -821,9 +833,9 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   const nameRow = row('Tên', fullName, 'Tên của bạn');
   const sameReturn = JSON.stringify(seller.pickupAddress) === JSON.stringify(seller.returnAddress);
   const awardedCoins = completedRegistration?.awardedCoins ?? 0;
-  const memberTitle = <>Thẻ<br />thành viên</>;
+  const memberTitle = <>Thẻ <br />thành viên</>;
   const tag: AuthTag = loginChallenge
-    ? { id: '2fa', icon: 'shield', title: <>Thêm một<br />lớp khóa</> }
+    ? { id: '2fa', icon: 'shield', title: <>Thêm một <br />lớp khóa</> }
     : screen === 'seller-prompt'
       ? {
           id: 'done', icon: 'check', flip: true,
@@ -840,7 +852,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
           }
         : screen === 'bank'
           ? {
-              id: 'bank', title: <>Tiền bán<br />về đây</>,
+              id: 'bank', title: <>Tiền bán <br />về đây</>,
               rows: [row('Ngân hàng', seller.bankName, 'Chưa chọn'), row('Chủ tài khoản', seller.accountHolder, 'Chưa nhập')],
             }
           : screen === 'account'

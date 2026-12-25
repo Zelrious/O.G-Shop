@@ -4879,19 +4879,6 @@ body.og-header-collapsed .og-listing-fixed-header-action {
 }
 
 /* TASK-0142: khối sản phẩm tương tự dưới trang chi tiết */
-.og-similar-products {
-  max-width: 1400px;
-  margin: -48px auto 0;
-  padding: 0 24px 64px;
-}
-
-.og-similar-products__title {
-  font-size: 1.15rem;
-  font-weight: 800;
-  margin: 0 0 14px;
-  color: var(--og-color-text-primary);
-}
-
 .og-similar-products__error {
   display: flex;
   flex-direction: column;
@@ -6677,19 +6664,6 @@ body.og-header-collapsed .og-listing-fixed-header-action {
   background: var(--og-color-bg);
 }
 
-.og-register-glass-card {
-  position: relative;
-  z-index: 10;
-  max-width: 480px;
-  width: 100%;
-  padding: 24px;
-  background: var(--og-color-surface);
-  border: 1px solid var(--og-color-border);
-  border-radius: 16px;
-  box-shadow: 0 12px 32px rgba(20, 35, 28, 0.08), 0 2px 6px rgba(20, 35, 28, 0.04);
-  transition: all var(--og-transition-base);
-}
-
 .og-register-form-stack {
   display: flex;
   flex-direction: column;
@@ -6718,12 +6692,6 @@ body.og-header-collapsed .og-listing-fixed-header-action {
   min-height: 44px;
   width: 100%;
   justify-content: center;
-}
-
-[data-theme='dark'] .og-register-glass-card {
-  background: var(--og-color-surface);
-  border: 1px solid var(--og-color-border);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
 }
 
 .og-register-split-container {

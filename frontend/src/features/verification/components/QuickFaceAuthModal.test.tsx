@@ -78,7 +78,7 @@ describe('QuickFaceAuthModal Component', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText(/Đang quét tự động liên tục/i)).toBeInTheDocument();
+    expect(screen.getByText('Đang quét')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Hủy xác thực/i })).toBeInTheDocument();
     expect(mockStartCamera).toHaveBeenCalled();
   });
@@ -179,8 +179,8 @@ describe('QuickFaceAuthModal Component', () => {
       await Promise.resolve();
     });
 
-    expect(screen.getByText(/Yêu cầu hoàn tất eKYC trước/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Đến trang eKYC/i })).toBeInTheDocument();
+    expect(screen.getByText(/Bạn cần xác minh danh tính trước/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Xác minh danh tính' })).toBeInTheDocument();
   });
 
   it('calls onClose and stops camera when cancel button is clicked', async () => {

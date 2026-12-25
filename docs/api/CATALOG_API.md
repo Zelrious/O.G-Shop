@@ -69,7 +69,7 @@ Các ví dụ response bên dưới giữ phần `category` cũ để mô tả c
 - **Mô tả:** Tìm kiếm, phân trang và sắp xếp các sản phẩm đang được mở bán công khai.
 - **Ràng buộc nghiệp vụ:**
   - Chỉ trả về các sản phẩm chưa bị xóa mềm (`deleted_at IS NULL`), đã có phiên bản công khai (`public_revision_id IS NOT NULL`) và có trạng thái `ACTIVE`, `RESERVED` hoặc `SOLD`. Tin LEGACY chưa qua quy trình duyệt mới không được công khai (TASK-0152).
-  - Tin hết hàng vẫn hiện, với `soldOut = true` (TASK-0155, BR-UC12-01): trạng thái khác `ACTIVE`, hoặc `ACTIVE` nhưng hết số lượng khả dụng. Frontend hiện nhãn "Hết hàng".
+  - Tin hết hàng vẫn hiện, với `soldOut = true` (TASK-0155, BR-UC12-01): trạng thái khác `ACTIVE`, hoặc `ACTIVE` nhưng hết số lượng khả dụng. Frontend hiện nhãn "Hết hàng". Với mọi giá trị `sort`, tin hết hàng luôn xếp sau tin còn hàng (TASK-0160).
   - Mua ngay, giỏ hàng, trả giá, gợi ý và hồ sơ người bán công khai chỉ nhận tin `ACTIVE` còn mua được.
   - Tuyệt đối không trả về sản phẩm ở trạng thái `DRAFT`, `HIDDEN`, `RESERVED`, `SOLD`, `REJECTED`.
 

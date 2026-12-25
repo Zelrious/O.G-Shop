@@ -1,3 +1,4 @@
+import { Icon } from '../../../shared/components/Icon/Icon';
 import React, { useEffect, useState } from 'react';
 import { Alert, Button, Input } from '../../../shared/components';
 import { authApi, AuthRequestError } from '../authApi';
@@ -142,9 +143,9 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
         >
           <div className="og-auth-badge-icon" aria-hidden="true">
             <svg width="28" height="28" viewBox="0 0 28 28" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M14 3L23 6.8V14.2C23 20.4 19.2 25.7 14 27.8C8.8 25.7 5 20.4 5 14.2V6.8L14 3Z" stroke="#1A4D2E" strokeWidth="2.2" strokeLinejoin="round"/>
-              <rect x="10.5" y="14" width="7" height="5.5" rx="1.4" fill="#1A4D2E"/>
-              <path d="M12 14V12.2C12 11.1 12.9 10.2 14 10.2C15.1 10.2 16 11.1 16 12.2V14" stroke="#1A4D2E" strokeWidth="2" strokeLinecap="round"/>
+              <path d="M14 3L23 6.8V14.2C23 20.4 19.2 25.7 14 27.8C8.8 25.7 5 20.4 5 14.2V6.8L14 3Z" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round"/>
+              <rect x="10.5" y="14" width="7" height="5.5" rx="1.4" fill="currentColor"/>
+              <path d="M12 14V12.2C12 11.1 12.9 10.2 14 10.2C15.1 10.2 16 11.1 16 12.2V14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/>
             </svg>
           </div>
           <header className="og-lawful-heading">
@@ -178,7 +179,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             <p className="og-reset-checklist-title">Mật khẩu của bạn cần có:</p>
             <ul className="og-reset-checklist-items" aria-label="Yêu cầu mật khẩu mới">
               <li className={`og-reset-check-item${hasMinLen ? ' is-met' : ''}`}>
-                <span className="og-reset-check-circle" aria-hidden="true">{hasMinLen ? '✓' : ''}</span>
+                <span className="og-reset-check-circle" aria-hidden="true">{hasMinLen && <Icon name="tick" size={12} />}</span>
                 <span>Ít nhất 8 ký tự (không chỉ gồm khoảng trắng)</span>
               </li>
               <li className="og-reset-check-item">
@@ -186,7 +187,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
                 <span>Không trùng với mật khẩu cũ</span>
               </li>
               <li className={`og-reset-check-item${matchesConfirm ? ' is-met' : ''}`}>
-                <span className="og-reset-check-circle" aria-hidden="true">{matchesConfirm ? '✓' : ''}</span>
+                <span className="og-reset-check-circle" aria-hidden="true">{matchesConfirm && <Icon name="tick" size={12} />}</span>
                 <span>Xác nhận mật khẩu trùng khớp</span>
               </li>
             </ul>
@@ -212,8 +213,8 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
         >
           <div className="og-auth-badge-icon" aria-hidden="true">
             <svg width="26" height="26" viewBox="0 0 26 26" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <circle cx="10.5" cy="10.5" r="5.5" stroke="#1A4D2E" strokeWidth="2.2"/>
-              <path d="M14.5 14.5L22 22M18.5 18.5L21.5 15.5M16 21L19 18" stroke="#1A4D2E" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
+              <circle cx="10.5" cy="10.5" r="5.5" stroke="currentColor" strokeWidth="2.2"/>
+              <path d="M14.5 14.5L22 22M18.5 18.5L21.5 15.5M16 21L19 18" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"/>
             </svg>
           </div>
           <header className="og-lawful-heading">
@@ -248,7 +249,7 @@ export const ForgotPasswordForm: React.FC<ForgotPasswordFormProps> = ({
             </Button>
 
             {wait > 0 && (
-              <p role="timer" aria-live="off" style={{ fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', textAlign: 'center', margin: 0 }}>
+              <p role="timer" aria-live="off" style={{ color: 'var(--og-color-text-secondary)', textAlign: 'center', margin: 0 }}>
                 Vui lòng chờ {wait} giây trước khi gửi lại.
               </p>
             )}

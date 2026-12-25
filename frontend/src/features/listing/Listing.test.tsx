@@ -7,7 +7,7 @@ import { SellerListingsPage } from '../../pages/SellerListingsPage';
 import { listingApi } from './listingApi';
 import { AuthContext } from '../auth/context';
 import { AuthContextType, UserPrincipal } from '../auth/types';
-import { Category } from '../marketplace/types';
+import { CONDITION_LABELS, type Category } from '../marketplace/types';
 import { SellerProductDetail, SellerProductSummary } from './types';
 
 vi.mock('./listingApi', () => ({
@@ -92,17 +92,16 @@ describe('ListingForm Component', () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText(/Tiêu đề tin đăng/i), {
+    fireEvent.change(screen.getByLabelText(/^Tên món/), {
       target: { value: 'Sony WH-1000XM4 tai nghe chống ồn' },
     });
     fireEvent.click(screen.getByRole('checkbox', { name: mockCategories[0].categoryName }));
-    fireEvent.change(screen.getByLabelText(/Tình trạng máy/i), {
-      target: { value: 'LIKE_NEW' },
-    });
-    fireEvent.change(screen.getByLabelText(/Giá niêm yết/i), {
+    fireEvent.click(screen.getByRole('combobox', { name: /Tình trạng/ }));
+    fireEvent.click(screen.getByRole('option', { name: CONDITION_LABELS.LIKE_NEW }));
+    fireEvent.change(screen.getByLabelText(/Giá mỗi món/), {
       target: { value: '4500000' },
     });
-    fireEvent.change(screen.getByLabelText(/Nội dung bài đăng/i), {
+    fireEvent.change(screen.getByLabelText(/^Mô tả/), {
       target: { value: 'Tai nghe ít dùng, còn đủ hộp và cáp sạc.' },
     });
 
@@ -159,7 +158,7 @@ describe('SellerListingItem Component', () => {
     const menu = screen.getByRole('menu');
     expect(within(menu).getByRole('menuitem', { name: /Gửi duyệt/i })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: /Sửa tin đăng/i })).toBeInTheDocument();
-    expect(within(menu).getByRole('menuitem', { name: /Kết quả kiểm duyệt/i })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Kết quả duyệt/i })).toBeInTheDocument();
     expect(within(menu).queryByRole('menuitem', { name: /Đăng lại/i })).not.toBeInTheDocument();
   });
 });
@@ -186,8 +185,8 @@ describe('SellerListingsPage Component', () => {
       </AuthContext.Provider>
     );
 
-    expect(screen.getByRole('heading', { level: 1, name: /Kích hoạt quyền Người bán/i })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Kích hoạt quyền Người bán ngay/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /Mở cửa hàng/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Mở cửa hàng' })).toBeInTheDocument();
   });
 
   it('renders empty listings state for seller with no products', async () => {
@@ -220,7 +219,7 @@ describe('SellerListingsPage Component', () => {
       expect(screen.getByText(/Bạn chưa có tin đăng nào/i)).toBeInTheDocument();
     });
 
-    expect(screen.getByRole('button', { name: /Đăng tin đầu tiên/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Đăng món đầu tiên/i })).toBeInTheDocument();
   });
 
   it('enforces manual review: DRAFT submits via action menu and has no direct publish action', async () => {
@@ -277,7 +276,7 @@ describe('SellerListingsPage Component', () => {
       expect(listingApi.submitProduct).toHaveBeenCalledWith(201);
     });
 
-    expect(await screen.findByText(/Đã gửi tin đăng cho KTV kiểm duyệt thành công/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Đã gửi tin đi duyệt/i)).toBeInTheDocument();
   });
 
   it('allows republishing a HIDDEN listing directly to ACTIVE via action menu', async () => {
@@ -336,7 +335,7 @@ describe('SellerListingsPage Component', () => {
       expect(listingApi.publishProduct).toHaveBeenCalledWith(201);
     });
 
-    expect(await screen.findByText(/Đăng bán sản phẩm thành công/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Tin đã lên chợ trở lại/i)).toBeInTheDocument();
   });
 
   it('opens live listing when clicking an ACTIVE card, uses shared Select for sorting, and confirms hide via modal', async () => {
@@ -453,7 +452,7 @@ describe('SellerListingsPage Component', () => {
 
     const searchInput = screen.getByLabelText('Tìm kiếm tin đăng');
     fireEvent.change(searchInput, { target: { value: 'không tồn tại' } });
-    expect(screen.getByText(/Không tìm thấy tin đăng phù hợp/i)).toBeInTheDocument();
+    expect(screen.getByText(/Không có tin nào khớp/i)).toBeInTheDocument();
 
     // Clear button restores listing
     fireEvent.click(screen.getByRole('button', { name: 'Xóa từ khóa tìm kiếm' }));
@@ -502,8 +501,8 @@ describe('SellerListingsPage Component', () => {
     });
 
     // Click rejected listing -> opens inline modal with full structured list without leaving the page
-    fireEvent.click(screen.getByRole('button', { name: 'Xem chi tiết' }));
-    const modal = screen.getByRole('dialog', { name: /Kết quả xét duyệt tin đăng/i });
+    fireEvent.click(screen.getByRole('button', { name: 'Xem lý do' }));
+    const modal = screen.getByRole('dialog', { name: /Kết quả duyệt tin/i });
     const listItems = within(modal).getAllByRole('listitem');
     expect(listItems).toHaveLength(2);
     expect(listItems[0]).toHaveTextContent('Video chưa quay cận cảnh góc trầy xước');
@@ -517,7 +516,7 @@ describe('SellerListingsPage Component', () => {
 
     // Re-open by clicking card title and click "Sửa tin đăng" -> navigates directly to edit page
     fireEvent.click(screen.getByRole('button', { name: 'Bàn phím cơ Custom Akko' }));
-    const reopenedModal = screen.getByRole('dialog', { name: /Kết quả xét duyệt tin đăng/i });
+    const reopenedModal = screen.getByRole('dialog', { name: /Kết quả duyệt tin/i });
     fireEvent.click(within(reopenedModal).getByRole('button', { name: 'Sửa tin đăng' }));
     expect(await screen.findByRole('heading', { name: 'Trang chỉnh sửa tin đăng' })).toBeInTheDocument();
   });
@@ -544,7 +543,6 @@ describe('SellerListingsPage Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Lý do từ chối/i)).toBeInTheDocument();
     expect(screen.getByText(/Video không quay cận cảnh góc máy có vết nứt/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Bàn phím cơ Custom Akko' }));
@@ -571,7 +569,7 @@ describe('SellerListingsPage Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/chưa có chi tiết lý do từ KTV/i)).toBeInTheDocument();
+    expect(screen.getByText(/Chưa có lý do cụ thể/i)).toBeInTheDocument();
   });
 
   it('renders eKYC badge and PENDING state on SellerListingItem', () => {
@@ -593,8 +591,7 @@ describe('SellerListingsPage Component', () => {
     );
 
     expect(screen.getByText('Chờ kiểm duyệt')).toBeInTheDocument();
-    expect(screen.getByText('Yêu cầu eKYC')).toBeInTheDocument();
-    expect(screen.getByText(/Tin đang được KTV kiểm duyệt nội dung/i)).toBeInTheDocument();
+    expect(screen.getByText('Người mua cần xác minh')).toBeInTheDocument();
   });
 
   it('allows checking requiresBuyerEkyc in ListingForm and submitting', async () => {
@@ -608,21 +605,20 @@ describe('SellerListingsPage Component', () => {
       />
     );
 
-    fireEvent.change(screen.getByLabelText(/Tiêu đề tin đăng/i), {
+    fireEvent.change(screen.getByLabelText(/^Tên món/), {
       target: { value: 'iPhone 15 Pro Max 256GB' },
     });
     fireEvent.click(screen.getByRole('checkbox', { name: mockCategories[0].categoryName }));
-    fireEvent.change(screen.getByLabelText(/Tình trạng máy/i), {
-      target: { value: 'LIKE_NEW' },
-    });
-    fireEvent.change(screen.getByLabelText(/Giá niêm yết/i), {
+    fireEvent.click(screen.getByRole('combobox', { name: /Tình trạng/ }));
+    fireEvent.click(screen.getByRole('option', { name: CONDITION_LABELS.LIKE_NEW }));
+    fireEvent.change(screen.getByLabelText(/Giá mỗi món/), {
       target: { value: '25000000' },
     });
-    fireEvent.change(screen.getByLabelText(/Nội dung bài đăng/i), {
+    fireEvent.change(screen.getByLabelText(/^Mô tả/), {
       target: { value: 'Hàng chính hãng VN/A, pin 100%' },
     });
 
-    const ekycCheckbox = screen.getByLabelText(/Yêu cầu Người mua phải hoàn tất xác thực CCCD/i);
+    const ekycCheckbox = screen.getByLabelText(/người mua đã xác minh danh tính/i);
     expect(ekycCheckbox).not.toBeChecked();
     fireEvent.click(ekycCheckbox);
     expect(ekycCheckbox).toBeChecked();

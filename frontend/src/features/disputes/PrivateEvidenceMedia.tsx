@@ -63,7 +63,7 @@ export const PrivateEvidenceImage: React.FC<{
   const { src, loading, error } = useResolvedEvidenceSrc(objectKey);
   if (error || loading || !src) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.7rem', color: '#64748b', background: '#f1f5f9', ...style }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '0.7rem', color: 'var(--og-color-text-secondary)', background: 'var(--og-color-bg-subtle)', ...style }}>
         {error ? 'Lỗi' : '...'}
       </div>
     );
@@ -78,7 +78,7 @@ export const PrivateEvidenceVideo: React.FC<{
   const { src, error } = useResolvedEvidenceSrc(objectKey);
   if (error || !src) {
     return (
-      <div style={{ padding: 12, color: '#cbd5e1', fontSize: '0.82rem', textAlign: 'center' }}>
+      <div style={{ padding: 12, color: 'var(--og-color-text-muted)', fontSize: 13, textAlign: 'center' }}>
         {error ? 'Không thể phát video bằng chứng.' : 'Đang tải video bằng chứng...'}
       </div>
     );

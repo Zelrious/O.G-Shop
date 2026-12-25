@@ -1,0 +1,77 @@
+/* Đơn mua và đơn bán (Figma: 06 Người mua, 08 Người bán). */
+.og-order-list { position: relative; display: grid; gap: 24px; transition: opacity .2s ease; }
+.og-order-list[aria-busy='true'] { opacity: .55; pointer-events: none; }
+.og-order-card { display: grid; gap: 12px; }
+.og-order-card__head, .og-order-card__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.og-order-card__who { display: flex; align-items: center; gap: 12px; min-width: 0; font-weight: 600; }
+.og-order-card__who svg { flex: none; color: var(--og-text-secondary); }
+.og-order-card__foot { padding-top: 16px; border-top: 1px solid var(--og-border-default); color: var(--og-text-secondary); font-size: 13px; }
+.og-order-card__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.og-order-item { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.og-order-item__photo { display: grid; flex: none; place-items: center; width: 72px; height: 72px; border-radius: 4px; background: var(--og-bg-subtle); color: var(--og-text-muted); object-fit: cover; }
+.og-order-item__text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.og-order-item__text > strong, .og-order-item__text > a { color: var(--og-text-primary); font-weight: 600; overflow-wrap: anywhere; }
+.og-order-item__text > span { color: var(--og-text-secondary); font-size: 13px; line-height: 19px; }
+.og-money { flex: none; color: var(--og-text-primary); font-family: var(--og-font-display); font-size: 17px; font-weight: 700; line-height: 24px; white-space: nowrap; }
+.og-money--l { font-size: 24px; line-height: 30px; }
+.og-order-pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: var(--og-text-secondary); }
+.og-order-pager > div { display: flex; gap: 8px; }
+
+.og-flow { display: grid; gap: 20px; }
+.og-flow__steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.og-flow__steps li { display: flex; flex-direction: column; justify-content: flex-end; color: var(--og-text-secondary); font-size: 13px; line-height: 19px; }
+.og-flow__steps li::before { content: ''; height: 6px; margin-bottom: 8px; border-radius: 4px; background: var(--og-border-default); order: 1; }
+.og-flow__steps .og-price-tag { align-self: flex-start; margin-bottom: 6px; order: 0; }
+.og-flow__steps strong { font-size: 14px; font-weight: 500; line-height: 22px; order: 2; }
+.og-flow__steps span.og-flow__hint { min-height: 38px; order: 3; }
+.og-flow__steps li.is-done::before { background: var(--og-brand-fill); }
+.og-flow__steps li.is-done strong { color: var(--og-text-primary); }
+.og-flow__steps li.is-now::before { background: var(--og-tag-fill); }
+.og-flow__steps li.is-now strong { color: var(--og-text-primary); font-weight: 600; }
+.og-flow__due { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; color: var(--og-text-secondary); }
+.og-flow__due p { flex: 1; min-width: 220px; margin: 0; }
+
+.og-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 20px; }
+.og-track { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.og-track li { display: flex; align-items: baseline; gap: 12px; color: var(--og-text-secondary); }
+.og-track li::before { content: ''; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--og-border-strong); transform: translateY(1px); }
+.og-track li:first-child { color: var(--og-text-primary); font-weight: 600; }
+.og-track li:first-child::before { background: var(--og-tag-fill); }
+.og-track time { margin-left: auto; color: var(--og-text-secondary); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.og-person { display: grid; gap: 6px; }
+.og-person p { margin: 0; color: var(--og-text-secondary); }
+.og-order-reviews { display: grid; gap: 16px; scroll-margin-top: 120px; }
+.og-order-reviews.is-target { outline: 2px solid var(--og-brand-text); outline-offset: 2px; }
+.og-order-review { display: grid; gap: 6px; }
+.og-order-review > div { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.og-order-review p { margin: 0; color: var(--og-text-secondary); }
+
+@media (max-width: 768px) {
+  .og-order-list { gap: 16px; }
+  .og-pair { grid-template-columns: 1fr; }
+  .og-order-item { flex-wrap: wrap; }
+  .og-order-item__photo { width: 64px; height: 64px; }
+  .og-order-item .og-money { width: 100%; text-align: right; }
+  .og-flow__steps { grid-template-columns: 1fr; gap: 0; }
+  .og-flow__steps li { display: grid; grid-template-columns: 6px minmax(0, 1fr); gap: 0 12px; padding: 0; }
+  .og-flow__steps li::before { grid-row: 1 / 4; width: 6px; height: calc(100% - 6px); margin: 0; }
+  .og-flow__steps li > * { grid-column: 2; }
+  .og-flow__steps .og-price-tag { justify-self: start; margin: 0 0 4px; }
+  .og-flow__steps span.og-flow__hint { min-height: 0; padding-bottom: 12px; }
+  .og-flow__actions .og-button { flex: 1 1 100%; }
+  .og-order-card__actions { width: 100%; }
+  .og-order-card__actions .og-button { flex: 1; }
+}
+
+/* Trả hàng, khiếu nại và đánh giá */
+.og-return__choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.og-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.og-evidence input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.og-evidence .og-button:focus-within { outline: 2px solid var(--og-brand-text); outline-offset: 2px; }
+.og-evidence img { width: 64px; height: 64px; border-radius: 4px; object-fit: cover; }
+.og-stars { display: flex; gap: 4px; }
+.og-stars button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--og-border-strong); cursor: pointer; }
+.og-stars button.is-on { color: var(--og-tag-fill); }
+.og-stars button.is-on svg { fill: currentColor; }
+.og-stars button:focus-visible { outline: 2px solid var(--og-brand-text); }
+@media (max-width: 600px) { .og-return__choices { grid-template-columns: 1fr; } }

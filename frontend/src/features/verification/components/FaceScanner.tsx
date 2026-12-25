@@ -398,135 +398,41 @@ export const FaceScanner: React.FC<FaceScannerProps> = ({
   return (
     <div className="og-face-scanner">
       {cameraError && <Alert type="danger">{cameraError}</Alert>}
+      <p className="og-muted">Nhìn thẳng, giữ khuôn mặt trong khung và <strong>giữ yên trong {Math.round(countdownDurationMs / 1000)} giây</strong>. Ảnh sẽ tự chụp.</p>
+      {canManualCapture && scanStatus !== 'SUCCESS' && <Alert type="warning">Quét hơn 20 giây chưa khớp. Bạn có thể tự chụp ảnh để kỹ thuật viên xem.</Alert>}
 
-      <Alert type="info">
-        Hệ thống đang <strong>quét khuôn mặt tự động</strong>. Vui lòng nhìn thẳng và giữ khuôn mặt trong khung hình. Khi hợp lệ, hãy <strong>giữ yên trong {Math.round(countdownDurationMs / 1000)} giây</strong> để hệ thống tự động chụp ảnh.
-      </Alert>
-
-      {canManualCapture && scanStatus !== 'SUCCESS' && (
-        <Alert type="warning">
-          Đã quét tự động hơn 20 giây nhưng chưa khớp. Bạn có thể bấm nút <strong>"📸 Chụp ảnh gửi KTV xét duyệt"</strong> bên dưới để chụp lại ảnh khuôn mặt hiện tại và gửi hồ sơ cho Kỹ thuật viên (KTV) đối chiếu xét duyệt thủ công.
-        </Alert>
-      )}
-
-      {/* Viewport camera quét khuôn mặt */}
       <div className="og-scanner-viewport">
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className="og-scanner-video"
-          style={{ display: isStreaming ? 'block' : 'none' }}
-        />
-
-        {isStreaming && (
-          <>
-            {/* Khung oval căn chỉnh & Laser quét */}
-            <div className={ovalClass}>
-              <div className="og-scanner-beam" />
+        <video ref={videoRef} autoPlay playsInline muted className="og-scanner-video" hidden={!isStreaming} />
+        {isStreaming ? <>
+          <div className={ovalClass}><div className="og-scanner-beam" /></div>
+          <div className="og-scanner-hud">
+            <div className="og-scanner-hud__message" role="status">
+              <span>{guidanceMessage}</span>
+              {scanStatus === 'HOLDING' && <span className="og-scanner-countdown-badge">{holdRemainingSeconds.toFixed(1)}s</span>}
             </div>
-
-            {/* Bảng HUD hướng dẫn thời gian thực */}
-            <div className="og-scanner-hud">
-              <div className="og-scanner-hud__message">
-                {scanStatus === 'HOLDING' ? (
-                  <>
-                    <span>⏳</span>
-                    <span>{guidanceMessage}</span>
-                    <span className="og-scanner-countdown-badge">{holdRemainingSeconds.toFixed(1)}s</span>
-                  </>
-                ) : guidanceType === 'warning' ? (
-                  <>
-                    <span>⚠️</span>
-                    <span>{guidanceMessage}</span>
-                  </>
-                ) : (
-                  <>
-                    <span>🔍</span>
-                    <span>{guidanceMessage}</span>
-                  </>
-                )}
-              </div>
-
-              {/* Thanh tiến trình đếm 2 giây */}
-              {scanStatus === 'HOLDING' && (
-                <div className="og-scanner-progress-bar">
-                  <div
-                    className="og-scanner-progress-fill"
-                    style={{ width: `${holdProgress}%` }}
-                  />
-                </div>
-              )}
-            </div>
-          </>
+            {scanStatus === 'HOLDING' && <div className="og-scanner-progress-bar"><div className="og-scanner-progress-fill" style={{ width: `${holdProgress}%` }} /></div>}
+          </div>
+        </> : (
+          <div className="og-scanner-off"><p>Camera đang tắt</p><Button onClick={startCamera}>Bật camera</Button></div>
         )}
+      </div>
 
-        {!isStreaming && (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#ffffff',
-              padding: '24px',
-              textAlign: 'center',
+      {isStreaming && (
+        <div className="og-flow__actions">
+          {canManualCapture && <Button type="button" onClick={handleManualCaptureForKtv}>Chụp ảnh gửi kỹ thuật viên</Button>}
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => {
+              stopCamera();
+              if (onBack) onBack();
             }}
           >
-            <span style={{ fontSize: '3.5rem', marginBottom: '12px' }}>📷</span>
-            <p style={{ margin: '0 0 16px', fontSize: '0.95rem', opacity: 0.9 }}>
-              Camera đang tắt hoặc chưa được kích hoạt
-            </p>
-            <Button variant="primary" onClick={startCamera}>
-              Bật Camera Quét Khuôn Mặt
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Nút điều khiển */}
-      <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
-        {isStreaming && (
-          <>
-            {canManualCapture && (
-              <Button
-                type="button"
-                variant="gold"
-                onClick={handleManualCaptureForKtv}
-              >
-                📸 Chụp ảnh gửi KTV xét duyệt
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                stopCamera();
-                if (onBack) onBack();
-              }}
-            >
-              Quay lại bước trước
-            </Button>
-            <Button
-              type="button"
-              variant="primary"
-              style={{
-                backgroundColor: '#10b981',
-                borderColor: '#10b981',
-                color: '#ffffff',
-                fontWeight: 600,
-                boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
-              }}
-              onClick={handleTestBypass}
-            >
-              ⚡ Chấp thuận để Test luồng
-            </Button>
-          </>
-        )}
-      </div>
+            Quay lại
+          </Button>
+          <Button type="button" variant="ghost" onClick={handleTestBypass}>Chấp thuận để Test luồng</Button>
+        </div>
+      )}
     </div>
   );
 };

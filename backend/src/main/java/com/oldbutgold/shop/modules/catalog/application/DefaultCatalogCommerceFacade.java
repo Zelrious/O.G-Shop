@@ -89,7 +89,7 @@ public class DefaultCatalogCommerceFacade implements CatalogCommerceFacade {
     public int sellableQuantity(long productId) {
         return productRepository.findById(productId)
                 .filter(ProductEntity::isPubliclyListed)
-                .map(p -> p.isMultiQuantity() ? Math.max(0, p.getQuantityAvailable() != null ? p.getQuantityAvailable() : 0) : 1)
+                .map(ProductEntity::getSellableQuantity)
                 .orElse(0);
     }
 

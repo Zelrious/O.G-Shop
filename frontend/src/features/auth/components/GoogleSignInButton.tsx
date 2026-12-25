@@ -112,18 +112,12 @@ export function GoogleSignInButton({
         </div>
       )}
       {configured === false && (
-        <p style={{ textAlign: 'center', fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', margin: '12px 0' }}>
+        <p style={{ textAlign: 'center', color: 'var(--og-color-text-secondary)', margin: '12px 0' }}>
           Đăng nhập Google chưa được cấu hình.
         </p>
       )}
       {configured !== false && (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'center',
-            alignItems: 'center',
-            width: '100%',
-          }}
+        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', width: '100%' }}
         >
           <div
             ref={container}
@@ -138,13 +132,14 @@ export function GoogleSignInButton({
               overflow: 'hidden',
               boxShadow: 'none',
               background: 'transparent',
+              colorScheme: 'light', // Khung của Google là nền sáng; khác chế độ thì trình duyệt tô nền trắng.
               transition: 'transform 0.18s ease, box-shadow 0.18s ease',
               ...(busy ? { pointerEvents: 'none', opacity: 0.6 } : undefined),
             }}
           />
         </div>
       )}
-      {busy && <p role="status" style={{ textAlign: 'center', fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', marginTop: 8 }}>Đang xác minh Google…</p>}
+      {busy && <p role="status" style={{ textAlign: 'center', color: 'var(--og-color-text-secondary)', marginTop: 8 }}>Đang xác minh Google…</p>}
       {error && (
         <div style={{ marginTop: 12 }}>
           <Alert type="danger">{error}</Alert>

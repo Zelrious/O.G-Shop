@@ -4,6 +4,7 @@ import { ProfileInfoTab } from './components/ProfileInfoTab';
 import { SecurityTab } from './components/SecurityTab';
 import { SellerBankTab } from './components/SellerBankTab';
 import { UserProfile } from './types';
+import { authApi } from '../auth';
 import { profileApi } from './profileApi';
 import { MemoryRouter } from 'react-router-dom';
 import { quickAuthApi } from '../verification';
@@ -47,7 +48,7 @@ describe('Profile Feature Components', () => {
 
     expect(screen.getByDisplayValue('Nguyễn Văn A')).toBeInTheDocument();
     expect(screen.getByDisplayValue('buyer@example.com')).toBeInTheDocument();
-    expect(screen.getByDisplayValue('0901234567')).toBeInTheDocument();
+    expect(screen.getByText('0901234567')).toBeInTheDocument();
 
     const nameInput = screen.getByDisplayValue('Nguyễn Văn A');
     fireEvent.change(nameInput, { target: { value: 'Nguyễn Văn B' } });
@@ -115,13 +116,28 @@ describe('Profile Feature Components', () => {
 
     await waitFor(() => {
       expect(updateSpy).toHaveBeenCalledWith(
-        { fullName: 'Nguyễn Văn Đã Đổi', phoneNumber: '0901234567' },
+        { fullName: 'Nguyễn Văn Đã Đổi' },
         validFile
       );
       expect(onUpdate).toHaveBeenCalledWith(updatedUser);
       expect(mockReloadCurrentUser).toHaveBeenCalled();
       expect(screen.getByText('Cập nhật thông tin hồ sơ thành công!')).toBeInTheDocument();
     });
+  });
+
+  it('gửi ảnh đại diện chỉ kèm họ tên, vì máy chủ từ chối trường lạ như số điện thoại', async () => {
+    vi.restoreAllMocks();
+    const append = vi.spyOn(FormData.prototype, 'append');
+    const fetchSpy = vi.spyOn(authApi, 'authorizedFetch').mockResolvedValue(new Response(JSON.stringify(mockProfile)));
+    const RealBlob = globalThis.Blob; const parts: string[] = [];
+    vi.stubGlobal('Blob', class extends RealBlob { constructor(data: BlobPart[], options?: BlobPropertyBag) { super(data, options); parts.push(String(data[0])); } });
+    const file = new File(['image-bytes'], 'avatar.jpg', { type: 'image/jpeg' });
+    try {
+      await profileApi.updateProfileWithAvatar({ fullName: 'Nguyễn Văn A' }, file);
+      expect(fetchSpy).toHaveBeenCalledWith('/profile/with-avatar', expect.objectContaining({ method: 'PUT' }));
+      expect(parts.map((part) => JSON.parse(part) as unknown)).toEqual([{ fullName: 'Nguyễn Văn A' }]);
+      expect(append).toHaveBeenCalledWith('avatar', file);
+    } finally { vi.stubGlobal('Blob', RealBlob); append.mockRestore(); fetchSpy.mockRestore(); }
   });
 
   it('SecurityTab validates password length and match', () => {
@@ -163,7 +179,7 @@ describe('Profile Feature Components', () => {
     expect(screen.getByText(/MB Bank/)).toBeInTheDocument();
     expect(screen.getByText('******4321')).toBeInTheDocument();
     expect(screen.getByText('NGUYEN VAN A')).toBeInTheDocument();
-    expect(screen.getByText('Tài khoản Người mua')).toBeInTheDocument();
+    expect(screen.getByText('Chưa xác minh')).toBeInTheDocument();
   });
 
   it('SellerBankTab requests OTP when changing bank for non-verified user', async () => {
@@ -185,7 +201,7 @@ describe('Profile Feature Components', () => {
     fireEvent.click(changeBtn);
 
     expect(profileApi.requestBankChangeOtp).toHaveBeenCalled();
-    expect(await screen.findByText(/Xác thực thay đổi tài khoản/i)).toBeInTheDocument();
+    expect(await screen.findByText('Đổi tài khoản ngân hàng')).toBeInTheDocument();
     expect(screen.getByText(/bu\*\*\*@example.com/)).toBeInTheDocument();
   });
 
@@ -214,7 +230,7 @@ describe('Profile Feature Components', () => {
     const changeBtn = screen.getByRole('button', { name: /Thay đổi tài khoản ngân hàng/i });
     fireEvent.click(changeBtn);
 
-    const faceOption = await screen.findByText(/Quét khuôn mặt Quick Face Auth/i);
+    const faceOption = await screen.findByText('Quét khuôn mặt');
     fireEvent.click(faceOption);
 
     expect(await screen.findByText(/Xác thực nhanh khuôn mặt/i)).toBeInTheDocument();

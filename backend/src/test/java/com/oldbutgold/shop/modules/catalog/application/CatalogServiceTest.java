@@ -192,6 +192,14 @@ class CatalogServiceTest {
         assertThat(catalogService.getProductDetail(500L).soldOut()).isTrue();
         product.setQuantitySold(0);
         assertThat(catalogService.getProductDetail(500L).soldOut()).isFalse();
+
+        // TASK-0160: tin cũ chỉ bán 1 món dù DB ghi 10; tin nhiều món báo đúng số còn lại.
+        setField(product, "quantityTotal", 10);
+        assertThat(catalogService.getProductDetail(500L).quantityAvailable()).isEqualTo(1);
+        product.setWorkflowModel(ProductEntity.WORKFLOW_MULTI_QUANTITY);
+        product.setQuantitySold(4);
+        product.setQuantityHeld(1);
+        assertThat(catalogService.getProductDetail(500L).quantityAvailable()).isEqualTo(5);
     }
 
     @Test

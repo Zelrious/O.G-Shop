@@ -3,7 +3,9 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../features/auth';
 import { Category, marketplaceApi } from '../features/marketplace';
 import { CreateOrUpdateProductPayload, ListingForm, listingApi, SellerProductDetail } from '../features/listing';
-import { Alert } from '../shared/components';
+import { SellerUpgradePrompt } from '../features/listing/components/SellerUpgradePrompt';
+import { Alert, Button } from '../shared/components';
+import { Icon } from '../shared/components/Icon/Icon';
 
 export const EditListingPage: React.FC = () => {
   const { productId } = useParams<{ productId: string }>();
@@ -128,41 +130,18 @@ export const EditListingPage: React.FC = () => {
     }
   };
 
-  if (!isSeller) {
-    return (
-      <div className="og-seller-upgrade-prompt">
-        <h1 className="og-seller-upgrade-prompt__title">Kích hoạt quyền Người bán</h1>
-        <p className="og-seller-upgrade-prompt__desc">
-          Bạn cần kích hoạt quyền Người bán trước khi quản lý tin đăng.
-        </p>
-        <Link to="/seller-verification" className="og-button og-button--primary">
-          Kích hoạt ngay
-        </Link>
-      </div>
-    );
-  }
+  if (!isSeller) return <SellerUpgradePrompt />;
 
   if (isLoading) {
-    return (
-      <div className="og-detail-loading" aria-busy="true">
-        <div className="og-spinner" />
-        <p>Đang tải thông tin tin đăng...</p>
-      </div>
-    );
+    return <div className="og-loading" aria-busy="true" role="status"><div className="og-spinner" /><p>Đang tải tin đăng…</p></div>;
   }
 
   if (loadError) {
     return (
-      <div className="og-detail-error" role="alert">
+      <div className="og-return">
+        <Link to="/seller/listings" className="og-back"><Icon name="back" size={18} />Tin đăng</Link>
         <Alert type="danger">{loadError}</Alert>
-        <div style={{ marginTop: '16px', display: 'flex', gap: '8px' }}>
-          <button type="button" className="og-button og-button--primary" onClick={loadData}>
-             Thử lại
-          </button>
-          <Link to="/seller/listings" className="og-button og-button--ghost">
-            ← Quay lại danh sách tin
-          </Link>
-        </div>
+        <div className="og-flow__actions"><Button onClick={loadData}>Thử lại</Button></div>
       </div>
     );
   }
@@ -172,29 +151,15 @@ export const EditListingPage: React.FC = () => {
   }
 
   return (
-    <div className="og-listing-form-page">
-      <div className="og-listing-form-page__header">
-        <nav aria-label="Breadcrumb" className="og-listing-form-page__breadcrumb">
-          <Link to="/seller/listings" className="og-listing-form-page__breadcrumb-link">
-            <span aria-hidden="true">←</span>
-            <span>Quay lại danh sách tin đăng</span>
-          </Link>
-        </nav>
-        <h1 className="og-listing-form-page__title">Chỉnh sửa tin đăng</h1>
-        <p className="og-listing-form-page__subtitle">
-          Cập nhật thông tin chi tiết cho món đồ &ldquo;{initialData.title}&rdquo;.
-        </p>
-        <div className="og-listing-form-page__required-note">
-          Trường có dấu <span className="og-form-required">*</span> là bắt buộc.
-        </div>
-      </div>
-
+    <>
+      <Link to="/seller/listings" className="og-back"><Icon name="back" size={18} />Tin đăng</Link>
+      <h1 className="og-title-l og-compose-title">Sửa tin</h1>
       <ListingForm
         categories={categories}
         initialData={initialData}
         onSubmit={handleUpdate}
         isSubmitting={isSubmitting}
-        submitButtonLabel="Cập nhật tin đăng"
+        submitButtonLabel="Lưu tin"
         errorMessage={errorMessage}
         mediaList={initialData.media}
         onUploadMedia={handleUploadMedia}
@@ -202,6 +167,6 @@ export const EditListingPage: React.FC = () => {
         onSubmitForReview={handleSubmitForReview}
         isMediaActionLoading={isMediaLoading}
       />
-    </div>
+    </>
   );
 };

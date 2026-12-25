@@ -51,7 +51,7 @@ export const LoginPage: React.FC = () => {
   return (
     <div className="og-lawful-register" data-screen="login">
       <div className="og-lawful-card">
-        <RegisterVisualPanel tag={twoFactor ? { id: '2fa', icon: 'shield', title: <>Thêm một<br />lớp khóa</> } : undefined} />
+        <RegisterVisualPanel tag={twoFactor ? { id: '2fa', icon: 'shield', title: <>Thêm một <br />lớp khóa</> } : undefined} />
         <div className="og-lawful-panel">
           <header className="og-lawful-nav">
             <button

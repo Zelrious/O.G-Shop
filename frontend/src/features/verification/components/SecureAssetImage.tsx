@@ -90,7 +90,7 @@ export const SecureAssetImage: React.FC<SecureAssetImageProps> = ({
         }}
       >
         {fallbackIcon && <div style={{ marginBottom: '6px' }}>{fallbackIcon}</div>}
-        <small style={{ fontSize: '0.8rem' }}>{hasError ? 'Không thể tải ảnh' : fallbackText}</small>
+        <small style={{ fontSize: 13 }}>{hasError ? 'Không thể tải ảnh' : fallbackText}</small>
       </div>
     );
   }
@@ -113,7 +113,7 @@ export const SecureAssetImage: React.FC<SecureAssetImageProps> = ({
         }}
       >
         <span className="og-spinner" style={{ marginBottom: '6px' }} />
-        <small style={{ fontSize: '0.8rem' }}>Đang tải ảnh bảo mật...</small>
+        <small style={{ fontSize: 13 }}>Đang tải ảnh bảo mật...</small>
       </div>
     );
   }
@@ -141,31 +141,12 @@ export const SecureAssetImage: React.FC<SecureAssetImageProps> = ({
 
       {/* Lightbox / Zoom Modal for KTV Inspection */}
       {isZoomed && blobUrl && (
-        <div
+        <div className="og-modal-backdrop"
           role="dialog"
           aria-modal="true"
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 9999,
-            backgroundColor: 'rgba(0, 0, 0, 0.85)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '24px',
-            backdropFilter: 'blur(4px)',
-          }}
           onClick={() => setIsZoomed(false)}
         >
-          <div
-            style={{
-              position: 'relative',
-              maxWidth: '90vw',
-              maxHeight: '90vh',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-            }}
+          <div className="og-modal-dialog og-modal-form"
             onClick={(e) => e.stopPropagation()}
           >
             <img
@@ -179,31 +160,13 @@ export const SecureAssetImage: React.FC<SecureAssetImageProps> = ({
                 boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
               }}
             />
-            <div
-              style={{
-                marginTop: '12px',
-                color: '#fff',
-                fontSize: '0.9rem',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '16px',
-              }}
+            <div style={{ marginTop: '12px', color: 'var(--og-color-text-inverse)', display: 'flex', alignItems: 'center', gap: '16px' }}
             >
               <span>{alt}</span>
-              <button
+              <button className="og-button og-button--outline og-button--sm"
                 type="button"
-                onClick={() => setIsZoomed(false)}
-                style={{
-                  padding: '4px 12px',
-                  backgroundColor: 'rgba(255,255,255,0.2)',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontSize: '0.85rem',
-                }}
-              >
-                ✕ Đóng (ESC)
+                onClick={() => setIsZoomed(false)}>
+                Đóng
               </button>
             </div>
           </div>

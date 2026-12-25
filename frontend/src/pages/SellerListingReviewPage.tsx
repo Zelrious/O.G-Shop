@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { listingApi, type SellerProductDetail, LISTING_STATUS_LABELS } from '../features/listing';
+import { listingApi, type SellerProductDetail, LISTING_STATUS_LABELS, LISTING_STATUS_VARIANTS } from '../features/listing';
 import { ListingFeeDialog } from '../features/listing/components/ListingFeeDialog';
-import { Alert } from '../shared/components';
-import '../features/listing/review.css';
+import { Alert, Badge, Button } from '../shared/components';
+import { Icon } from '../shared/components/Icon/Icon';
 
 export function SellerListingReviewPage() {
   const { productId } = useParams();
@@ -20,17 +20,24 @@ export function SellerListingReviewPage() {
       .finally(() => { if (!ignore) setLoading(false); });
     return () => { ignore = true; };
   }, [productId, refresh]);
-  return <section className="og-review-workspace"><header className="og-review-heading"><div><span className="og-eyebrow">TIN ĐĂNG CỦA BẠN</span><h1>Kết quả kiểm duyệt</h1></div><Link to="/seller/listings" className="og-button og-button--outline">Về danh sách tin</Link></header>
-    {loading && <p role="status" aria-busy="true">Đang tải kết quả...</p>}
-    {error && <Alert type="danger">{error}<button className="og-button og-button--outline" onClick={() => setRefresh(n => n + 1)}>Thử lại</button></Alert>}
-    {!loading && !error && product && <article className="og-review-detail"><header className="og-review-detail__heading"><div><span className="og-status-pill">{LISTING_STATUS_LABELS[product.status] ?? product.status}</span><h2>{product.title}</h2><p>Tin #{product.productId} · {product.reviewedAt ? `Xét duyệt lúc ${new Date(product.reviewedAt).toLocaleString('vi-VN')}` : 'Chưa có thời điểm xét duyệt'}</p></div></header>
-      <div className="og-review-history">
-        {product.status === 'APPROVED_AWAITING_FEE' && <><h3>Nội dung đã được phê duyệt</h3><p>Trả phần phí còn thiếu để mở bán. Số tiền theo bản đã duyệt; thao tác thử lại không tạo khoản thu trùng.</p><button className="og-button og-button--primary" onClick={() => setPayOpen(true)}>Xem và trả phí</button></>}
-        {product.status === 'REJECTED' && <><Alert type="warning">{product.rejectionReason || 'Chưa có chi tiết lý do từ KTV.'}</Alert><p>Sửa đúng phần được yêu cầu rồi gửi duyệt lại. Phí đã đóng trước đó được bảo toàn.</p><Link className="og-button og-button--primary" to={`/seller/listings/${product.productId}/edit`}>Sửa tin đăng</Link></>}
-        {product.status === 'PENDING' && <><h3>Đang chờ KTV đối chiếu</h3><p>Bạn sẽ nhận thông báo khi quyết định được ghi nhận.</p></>}
-        {product.status === 'ACTIVE' && <><Alert type="success">Tin hiện đang mở bán trên chợ.</Alert><Link className="og-button og-button--primary" to={`/products/${product.productId}`}>Xem trên chợ</Link></>}
-        {!['ACTIVE', 'PENDING', 'REJECTED', 'APPROVED_AWAITING_FEE'].includes(product.status) && <p>Trạng thái hiện tại: {LISTING_STATUS_LABELS[product.status] ?? product.status}. Xem danh sách tin để chọn thao tác tiếp theo.</p>}
-      </div></article>}
+  return <>
+    <Link to="/seller/listings" className="og-back"><Icon name="back" size={18} />Tin đăng</Link>
+    <div className="og-page-head">
+      <div className="og-page-head__title">
+        <h1 className="og-title-l">Kết quả duyệt tin</h1>
+        {product && <Badge variant={LISTING_STATUS_VARIANTS[product.status] ?? 'neutral'}>{LISTING_STATUS_LABELS[product.status] ?? product.status}</Badge>}
+      </div>
+    </div>
+    {loading && <div className="og-loading" role="status" aria-busy="true"><div className="og-spinner" /><p>Đang tải kết quả…</p></div>}
+    {error && <Alert type="danger">{error}{' '}<button type="button" className="og-link-button" onClick={() => setRefresh(n => n + 1)}>Thử lại</button></Alert>}
+    {!loading && !error && product && <section className="og-panel og-return">
+      <h2 className="og-title-s">{product.title}</h2>
+      {product.reviewedAt && <p className="og-muted">Duyệt lúc {new Date(product.reviewedAt).toLocaleString('vi-VN')}</p>}
+      {product.status === 'APPROVED_AWAITING_FEE' && <><p>Tin đã được duyệt. Trả phí đăng là tin lên chợ ngay.</p><div className="og-flow__actions"><Button variant="gold" onClick={() => setPayOpen(true)}>Xem và trả phí</Button></div></>}
+      {product.status === 'REJECTED' && <><Alert type="warning">{product.rejectionReason || 'Chưa có lý do cụ thể.'}</Alert><p>Sửa theo góp ý rồi gửi duyệt lại. Phí đã trả trước đó vẫn được giữ.</p><div className="og-flow__actions"><Link className="og-button og-button--primary" to={`/seller/listings/${product.productId}/edit`}>Sửa tin đăng</Link></div></>}
+      {product.status === 'PENDING' && <p>Kỹ thuật viên đang xem ảnh và video. Bạn sẽ nhận thông báo khi có kết quả.</p>}
+      {product.status === 'ACTIVE' && <><p>Tin đang hiện trên chợ.</p><div className="og-flow__actions"><Link className="og-button og-button--primary" to={`/products/${product.productId}`}>Xem trên chợ</Link></div></>}
+    </section>}
     {payOpen && product && <ListingFeeDialog productId={product.productId} onClose={() => setPayOpen(false)} onPaid={() => { setPayOpen(false); setRefresh(n => n + 1); }} />}
-  </section>;
+  </>;
 }

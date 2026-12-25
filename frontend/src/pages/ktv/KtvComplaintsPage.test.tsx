@@ -42,7 +42,8 @@ it('handles malformed SUPPLEMENTED event metadata safely on both KtvComplaintsPa
   expect(await screen.findByRole('article', { name: 'Hồ sơ #88' })).toBeInTheDocument();
 
   render(<SystemComplaintsPage />);
-  expect(await screen.findByText(/Hồ sơ #88 · Đang xem xét/)).toBeInTheDocument();
+  const mine = await screen.findByRole('heading', { name: 'Hồ sơ #88' });
+  expect(mine.closest('article')).toHaveTextContent('Đang xem xét');
 });
 
 it('opens a specific system issue by URL /ktv/complaints/:caseId and shows 404 alert if missing', async () => {

@@ -112,16 +112,16 @@ describe('SellerDashboardPage', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('7.250.000₫')).toBeInTheDocument();
+      expect(screen.getByText('7,250,000 VNĐ')).toBeInTheDocument();
       expect(screen.getByText('3 đơn')).toBeInTheDocument();
       expect(screen.getByText('2 tin')).toBeInTheDocument();
-      expect(screen.getByText('4.8 / 5.0')).toBeInTheDocument();
-      expect(screen.getByText('#OG-ORD-901')).toBeInTheDocument();
+      expect(screen.getByText('4.8 / 5')).toBeInTheDocument();
+      expect(screen.getByText(/Đơn 901/)).toBeInTheDocument();
       expect(screen.getByText('Máy film Olympus OM-1')).toBeInTheDocument();
       expect(screen.getByText('Nguyễn Minh Quân')).toBeInTheDocument();
     });
 
-    expect(screen.queryByText('#OG-ORD-8821')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Đơn 8821/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Xác nhận đơn' })).toHaveAttribute('href', '/seller/orders/901');
   });
 
@@ -153,8 +153,8 @@ describe('SellerDashboardPage', () => {
 
     await waitFor(() => {
       expect(screen.getByText(/Mất kết nối máy chủ tổng quan/i)).toBeInTheDocument();
-      expect(screen.getByText('Chưa có đánh giá')).toBeInTheDocument();
-      expect(screen.getByText(/Hiện chưa có đơn hàng nào đang chờ đóng gói/i)).toBeInTheDocument();
+      expect(screen.getAllByText('Chưa có').length).toBeGreaterThan(0);
+      expect(screen.getByText('Chưa có đơn nào chờ gửi.')).toBeInTheDocument();
     });
   });
 });

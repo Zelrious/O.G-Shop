@@ -72,23 +72,7 @@ export const BankSelect: React.FC<BankSelectProps> = ({
 
       {/* Main Trigger / Search Input */}
       <div
-        className="og-bank-combobox-trigger"
-        style={{
-          position: 'relative',
-          display: 'flex',
-          alignItems: 'center',
-          background: 'var(--og-color-surface, #ffffff)',
-          border: '1.5px solid var(--og-color-border, #cbd5e1)',
-          borderRadius: '10px',
-          padding: '0 14px',
-          minHeight: '46px',
-          boxSizing: 'border-box',
-          cursor: disabled ? 'not-allowed' : 'pointer',
-          opacity: disabled ? 0.6 : 1,
-          transition: 'border-color 0.2s ease, box-shadow 0.2s ease',
-          boxShadow: isOpen ? '0 0 0 3px rgba(59, 130, 246, 0.12)' : 'none',
-          borderColor: isOpen ? 'var(--og-color-primary, #3b82f6)' : 'var(--og-color-border, #cbd5e1)',
-        }}
+        className="og-bank-combobox-trigger" style={{ position: 'relative', display: 'flex', alignItems: 'center', background: 'var(--og-color-surface)', border: '1.5px solid var(--og-color-border)', borderRadius: 8, padding: '0 14px', minHeight: '46px', boxSizing: 'border-box', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.6 : 1, transition: 'border-color 0.2s ease, box-shadow 0.2s ease', boxShadow: isOpen ? '0 0 0 3px rgba(59, 130, 246, 0.12)' : 'none', borderColor: isOpen ? 'var(--og-color-primary)' : 'var(--og-color-border)' }}
         onClick={() => !disabled && setIsOpen((prev) => !prev)}
       >
         <input
@@ -109,17 +93,7 @@ export const BankSelect: React.FC<BankSelectProps> = ({
           disabled={disabled}
           required={required && !value}
           placeholder={selectedBank ? `${selectedBank.shortName} - ${selectedBank.name}` : placeholder}
-          className="og-bank-search-input"
-          style={{
-            flex: 1,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            font: 'inherit',
-            fontSize: '0.94rem',
-            color: 'var(--og-color-text-primary, #0f172a)',
-            padding: '10px 0',
-          }}
+          className="og-bank-search-input og-input"
           aria-expanded={isOpen}
           aria-haspopup="listbox"
           autoComplete="off"
@@ -152,7 +126,7 @@ export const BankSelect: React.FC<BankSelectProps> = ({
             strokeLinecap="round"
             strokeLinejoin="round"
             style={{
-              color: 'var(--og-color-text-secondary, #64748b)',
+              color: 'var(--og-color-text-secondary)',
               transform: isOpen ? 'rotate(180deg)' : 'none',
               transition: 'transform 0.2s ease',
               flexShrink: 0,
@@ -169,30 +143,10 @@ export const BankSelect: React.FC<BankSelectProps> = ({
         <div
           role="listbox"
           aria-label="Danh sách ngân hàng khả dụng"
-          className="og-bank-combobox-dropdown"
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            left: 0,
-            right: 0,
-            zIndex: 1050,
-            maxHeight: '270px',
-            overflowY: 'auto',
-            background: 'var(--og-color-surface, #ffffff)',
-            border: '1px solid var(--og-color-border, #e2e8f0)',
-            borderRadius: '12px',
-            boxShadow: '0 14px 30px -4px rgba(0, 0, 0, 0.2)',
-            padding: '8px',
-          }}
+          className="og-bank-combobox-dropdown og-panel" style={{ position: 'absolute', top: 'calc(100% + 6px)', left: 0, right: 0, zIndex: 1050, maxHeight: '270px', overflowY: 'auto' }}
         >
           {filteredBanks.length === 0 ? (
-            <div
-              style={{
-                padding: '14px 16px',
-                fontSize: '0.88rem',
-                color: 'var(--og-color-text-secondary, #64748b)',
-                textAlign: 'center',
-              }}
+            <div style={{ padding: '14px 16px', color: 'var(--og-color-text-secondary)', textAlign: 'center' }}
             >
               Không tìm thấy ngân hàng nào khớp &ldquo;{searchQuery}&rdquo;. Bạn vẫn có thể giữ tên đã nhập.
             </div>
@@ -208,18 +162,7 @@ export const BankSelect: React.FC<BankSelectProps> = ({
                     e.stopPropagation();
                     handleSelectBank(bank);
                   }}
-                  className="og-bank-option-row"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '10px 14px',
-                    borderRadius: '8px',
-                    cursor: 'pointer',
-                    gap: '14px',
-                    background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'transparent',
-                    transition: 'background 0.15s ease',
-                  }}
+                  className="og-bank-option-row" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 14px', borderRadius: 8, cursor: 'pointer', gap: '14px', background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'transparent', transition: 'background 0.15s ease' }}
                   onMouseEnter={(e) => {
                     if (!isSelected) {
                       (e.currentTarget as HTMLElement).style.background =
@@ -234,31 +177,17 @@ export const BankSelect: React.FC<BankSelectProps> = ({
                 >
                   {/* Left: Tên ngân hàng */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0, flex: 1 }}>
-                    <div style={{ fontWeight: 600, fontSize: '0.92rem', color: 'var(--og-color-text-primary, #0f172a)' }}>
+                    <div style={{ fontWeight: 600, color: 'var(--og-color-text-primary)' }}>
                       {bank.shortName}
                     </div>
-                    <div
-                      style={{
-                        fontSize: '0.78rem',
-                        color: 'var(--og-color-text-secondary, #64748b)',
-                        whiteSpace: 'nowrap',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                      }}
+                    <div style={{ fontSize: 13, color: 'var(--og-color-text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
                     >
                       {bank.name}
                     </div>
                   </div>
 
                   {/* Right: Logo ngân hàng (không viền bọc, phù hợp với màu nền sáng/tối) */}
-                  <div
-                    style={{
-                      flexShrink: 0,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      marginRight: '6px',
-                    }}
+                  <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', marginRight: '6px' }}
                   >
                     <img
                       src={bank.logo}

@@ -3,35 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import { AppFooter } from './AppFooter';
 
-describe('AppFooter Component (Requirement 1, 2, 3)', () => {
-  it('renders footer highlights, brand info, policy links, and payment & shipping logos', () => {
-    render(
-      <MemoryRouter>
-        <AppFooter />
-      </MemoryRouter>
-    );
-
-    // 4 Project criteria cards
-    expect(screen.getByText('Ký Quỹ An Toàn Escrow')).toBeInTheDocument();
-    expect(screen.getByText('Kiểm Định Minh Bạch')).toBeInTheDocument();
-    expect(screen.getByText('Trả Giá Linh Hoạt')).toBeInTheDocument();
-    expect(screen.getByText('Thanh Toán Tiện Lợi')).toBeInTheDocument();
-
-    // Navigation links
-    expect(screen.getByRole('link', { name: /Giỏ hàng của bạn/i })).toHaveAttribute('href', '/cart');
-    expect(screen.getByRole('link', { name: /Đơn mua của tôi/i })).toHaveAttribute('href', '/orders');
-    expect(screen.getByRole('link', { name: /Kênh Người Bán/i })).toHaveAttribute('href', '/seller');
-
-    // Payment brand logos
-    expect(screen.getByText(/VNPay QR/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/VietQR/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/Visa/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/Mastercard/i)).toBeInTheDocument();
-    expect(screen.getByText(/Thẻ ATM/i)).toBeInTheDocument();
-
-    // Shipping brand logos
-    expect(screen.getByText(/Giao Hàng Nhanh/i)).toBeInTheDocument();
-    expect(screen.getByText(/Viettel Post/i)).toBeInTheDocument();
-    expect(screen.getByText(/GHTK/i)).toBeInTheDocument();
+describe('AppFooter', () => {
+  it('dẫn tới các trang có thật và nêu đúng đối tác đang tích hợp', () => {
+    render(<MemoryRouter><AppFooter /></MemoryRouter>);
+    expect(screen.getByRole('link', { name: 'Giỏ hàng' })).toHaveAttribute('href', '/cart');
+    expect(screen.getByRole('link', { name: 'Đơn mua' })).toHaveAttribute('href', '/orders');
+    expect(screen.getByRole('link', { name: 'Kênh người bán' })).toHaveAttribute('href', '/seller');
+    expect(screen.getByRole('link', { name: 'Khiếu nại' })).toHaveAttribute('href', '/system-complaints');
+    expect(screen.getByRole('link', { name: '1900 8888' })).toHaveAttribute('href', 'tel:19008888');
+    expect(screen.getByRole('link', { name: 'hotro@oldbutgold.vn' })).toHaveAttribute('href', 'mailto:hotro@oldbutgold.vn');
+    expect(screen.getByRole('list', { name: 'Thanh toán' })).toHaveTextContent('VNPayVietQRVisaMastercardThẻ ATM');
+    expect(screen.getByRole('list', { name: 'Vận chuyển' })).toHaveTextContent('Giao Hàng Nhanh');
+    // Chỉ nêu đơn vị giao đang dùng thật.
+    expect(screen.queryByText(/Viettel Post|GHTK/i)).not.toBeInTheDocument();
   });
 });

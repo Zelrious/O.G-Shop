@@ -120,34 +120,19 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
       </Alert>
 
       {/* Grid 3 ô tải ảnh bắt buộc */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
-          gap: '16px',
-        }}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}
       >
         {/* 1. Mặt trước CCCD */}
-        <div
-          style={{
-            border: frontFile ? '2px solid var(--og-color-success)' : '2px dashed var(--og-color-border-strong)',
-            borderRadius: 'var(--og-radius-lg)',
-            padding: '20px',
-            textAlign: 'center',
-            backgroundColor: 'var(--og-color-surface-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-          }}
+        <div style={{ border: frontFile ? '2px solid var(--og-color-success)' : '2px dashed var(--og-color-border-strong)', borderRadius: 'var(--og-radius-lg)', padding: '20px', textAlign: 'center', backgroundColor: 'var(--og-color-surface-subtle)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
         >
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>1. Mặt trước CCCD *</span>
+              <span style={{ fontWeight: 600 }}>1. Mặt trước CCCD *</span>
               <Badge variant={frontFile ? 'success' : 'neutral'}>
                 {frontFile ? '✓ Đã tải' : 'Bắt buộc'}
               </Badge>
             </div>
-            <p style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', margin: '0 0 12px' }}>
+            <p style={{ fontSize: 13, color: 'var(--og-color-text-secondary)', margin: '0 0 12px' }}>
               Chụp rõ 4 góc, đủ thông tin và ảnh chân dung
             </p>
             {frontPreview ? (
@@ -157,15 +142,14 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
                 style={{ width: '100%', maxHeight: '140px', objectFit: 'contain', borderRadius: '6px', marginBottom: '10px' }}
               />
             ) : (
-              <div style={{ padding: '24px 0', color: 'var(--og-color-text-muted)', fontSize: '2rem' }}>🪪</div>
+              <div style={{ padding: '24px 0', color: 'var(--og-color-text-muted)', fontSize: '2rem' }}></div>
             )}
           </div>
           <div>
             <input
               ref={frontInputRef}
               type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
+              accept="image/*" style={{ display: 'none' }}
               onChange={(e) => handleFileSelect(e.target.files?.[0], setFrontFile, setFrontPreview, 'Mặt trước CCCD')}
             />
             <Button
@@ -180,26 +164,16 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
         </div>
 
         {/* 2. Mặt sau CCCD */}
-        <div
-          style={{
-            border: backFile ? '2px solid var(--og-color-success)' : '2px dashed var(--og-color-border-strong)',
-            borderRadius: 'var(--og-radius-lg)',
-            padding: '20px',
-            textAlign: 'center',
-            backgroundColor: 'var(--og-color-surface-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-          }}
+        <div style={{ border: backFile ? '2px solid var(--og-color-success)' : '2px dashed var(--og-color-border-strong)', borderRadius: 'var(--og-radius-lg)', padding: '20px', textAlign: 'center', backgroundColor: 'var(--og-color-surface-subtle)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
         >
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>2. Mặt sau CCCD *</span>
+              <span style={{ fontWeight: 600 }}>2. Mặt sau CCCD *</span>
               <Badge variant={backFile ? 'success' : 'neutral'}>
                 {backFile ? '✓ Đã tải' : 'Bắt buộc'}
               </Badge>
             </div>
-            <p style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', margin: '0 0 12px' }}>
+            <p style={{ fontSize: 13, color: 'var(--og-color-text-secondary)', margin: '0 0 12px' }}>
               Rõ nét chip điện tử, con dấu và dải mã MRZ
             </p>
             {backPreview ? (
@@ -209,15 +183,14 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
                 style={{ width: '100%', maxHeight: '140px', objectFit: 'contain', borderRadius: '6px', marginBottom: '10px' }}
               />
             ) : (
-              <div style={{ padding: '24px 0', color: 'var(--og-color-text-muted)', fontSize: '2rem' }}>📄</div>
+              <div style={{ padding: '24px 0', color: 'var(--og-color-text-muted)', fontSize: '2rem' }}></div>
             )}
           </div>
           <div>
             <input
               ref={backInputRef}
               type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
+              accept="image/*" style={{ display: 'none' }}
               onChange={(e) => handleFileSelect(e.target.files?.[0], setBackFile, setBackPreview, 'Mặt sau CCCD')}
             />
             <Button
@@ -232,26 +205,16 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
         </div>
 
         {/* 3. Ảnh thẻ chân dung 3x4 / 4x6 */}
-        <div
-          style={{
-            border: portraitFile ? '2px solid var(--og-color-success)' : '2px dashed var(--og-color-border-strong)',
-            borderRadius: 'var(--og-radius-lg)',
-            padding: '20px',
-            textAlign: 'center',
-            backgroundColor: 'var(--og-color-surface-subtle)',
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'space-between',
-          }}
+        <div style={{ border: portraitFile ? '2px solid var(--og-color-success)' : '2px dashed var(--og-color-border-strong)', borderRadius: 'var(--og-radius-lg)', padding: '20px', textAlign: 'center', backgroundColor: 'var(--og-color-surface-subtle)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}
         >
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-              <span style={{ fontWeight: 600, fontSize: '0.92rem' }}>3. Ảnh thẻ chân dung *</span>
+              <span style={{ fontWeight: 600 }}>3. Ảnh thẻ chân dung *</span>
               <Badge variant={portraitFile ? 'success' : 'neutral'}>
                 {portraitFile ? '✓ Đã tải' : 'Bắt buộc'}
               </Badge>
             </div>
-            <p style={{ fontSize: '0.8rem', color: 'var(--og-color-text-secondary)', margin: '0 0 12px' }}>
+            <p style={{ fontSize: 13, color: 'var(--og-color-text-secondary)', margin: '0 0 12px' }}>
               Ảnh chụp chân dung 3x4 hoặc 4x6 rõ mặt, nhìn thẳng
             </p>
             {portraitPreview ? (
@@ -261,15 +224,14 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
                 style={{ width: '100%', maxHeight: '140px', objectFit: 'contain', borderRadius: '6px', marginBottom: '10px' }}
               />
             ) : (
-              <div style={{ padding: '24px 0', color: 'var(--og-color-text-muted)', fontSize: '2rem' }}>👤</div>
+              <div style={{ padding: '24px 0', color: 'var(--og-color-text-muted)', fontSize: '2rem' }}></div>
             )}
           </div>
           <div>
             <input
               ref={portraitInputRef}
               type="file"
-              accept="image/*"
-              style={{ display: 'none' }}
+              accept="image/*" style={{ display: 'none' }}
               onChange={(e) => handleFileSelect(e.target.files?.[0], setPortraitFile, setPortraitPreview, 'Ảnh thẻ chân dung')}
             />
             <Button
@@ -309,21 +271,15 @@ export const CccdUploader: React.FC<CccdUploaderProps> = ({ onOcrComplete, initi
 
       {/* Bảng kết quả trích xuất cho phép rà soát */}
       {ocrData && !isProcessing && (
-        <div
-          style={{
-            padding: '20px',
-            backgroundColor: 'var(--og-color-surface)',
-            border: '1px solid var(--og-color-border)',
-            borderRadius: 'var(--og-radius-md)',
-          }}
+        <div style={{ padding: '20px', backgroundColor: 'var(--og-color-surface)', border: '1px solid var(--og-color-border)', borderRadius: 'var(--og-radius-md)' }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap', gap: '8px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h4 style={{ margin: 0, color: 'var(--og-color-primary)', fontSize: '1rem' }}>
+              <h4 className="og-title-item" style={{ margin: 0 }}>
                 ✓ Thông tin trích xuất từ thẻ CCCD (Đã đối chiếu khuôn mặt thành công)
               </h4>
             </div>
-            <span style={{ fontSize: '0.8rem', color: 'var(--og-color-text-muted)' }}>
+            <span style={{ fontSize: 13, color: 'var(--og-color-text-muted)' }}>
               Vui lòng kiểm tra lại tính chính xác
             </span>
           </div>

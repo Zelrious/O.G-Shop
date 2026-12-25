@@ -3,11 +3,13 @@ import { Outlet, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../features/auth';
 import { AppHeader } from './AppHeader';
 import { AppFooter } from './AppFooter';
+import { useUserTheme } from './useUserTheme';
 import { MobileBottomNavigation } from './MobileBottomNavigation';
 import { AccountAccessBanner } from '../../features/account-management/AccountAccessBanner';
 
 export const AppLayout: React.FC = () => {
   const { user, isAuthenticated, isLoading } = useAuth();
+  useUserTheme();
   const isInbox = useLocation().pathname === '/messages';
 
   // Admin and KTV roles do not operate in buyer marketplace interface

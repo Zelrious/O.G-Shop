@@ -73,7 +73,7 @@ describe('AddressBookTab Component', () => {
     });
   });
 
-  it('renders addresses list with GHN status badges and seller pickup notice', async () => {
+  it('lists addresses and flags only the ones that cannot be delivered to', async () => {
     render(<AddressBookTab />);
 
     await waitFor(() => {
@@ -81,12 +81,9 @@ describe('AddressBookTab Component', () => {
       expect(screen.getByText('Trần Văn Cũ')).toBeInTheDocument();
     });
 
-    // Check Seller pickup banner notice
-    expect(screen.getByText(/Địa chỉ lấy hàng cho Người bán:/)).toBeInTheDocument();
-
-    // Check GHN normalization badges
-    expect(screen.getByText('✓ Đã chuẩn hóa GHN')).toBeInTheDocument();
-    expect(screen.getByText('⚠️ Cần cập nhật chuẩn GHN')).toBeInTheDocument();
+    expect(screen.getByText('Mặc định')).toBeInTheDocument();
+    // Chỉ địa chỉ thiếu mã GHN mới bị nhắc chọn lại
+    expect(screen.getAllByText('Chọn lại phường xã để giao được hàng')).toHaveLength(1);
   });
 
   it('cascades dropdowns when creating new address with GHN master data', async () => {
@@ -96,49 +93,52 @@ describe('AddressBookTab Component', () => {
       expect(screen.getByText('Nguyễn Văn Seller')).toBeInTheDocument();
     });
 
-    // Click "+ Thêm địa chỉ mới"
-    const addBtn = screen.getByRole('button', { name: '+ Thêm địa chỉ mới' });
+    // Click "Thêm địa chỉ mới"
+    const addBtn = screen.getByRole('button', { name: 'Thêm địa chỉ mới' });
     fireEvent.click(addBtn);
 
     // Form appears
-    expect(screen.getByText('Thêm địa chỉ mới')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Địa chỉ mới' })).toBeInTheDocument();
 
     // Fill personal info
-    fireEvent.change(screen.getByPlaceholderText('Ví dụ: Nguyễn Văn A'), {
+    fireEvent.change(screen.getByLabelText('Họ và tên'), {
       target: { value: 'Địa Chỉ Mới' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Ví dụ: 0987654321'), {
+    fireEvent.change(screen.getByLabelText('Số điện thoại'), {
       target: { value: '0912345678' },
     });
-    fireEvent.change(screen.getByPlaceholderText('Ví dụ: 123 Lê Lợi, Tòa nhà ABC, Phòng 402'), {
+    fireEvent.change(screen.getByLabelText('Số nhà, tên đường'), {
       target: { value: '789 Nguyễn Huệ' },
     });
 
     // Verify Province select
-    const provinceSelect = await screen.findByLabelText(/Tỉnh \/ Thành phố \(GHN\)/);
-    expect(profileApi.getProvinces).toHaveBeenCalled();
+    const choose = async (label: string, option: string) => {
+      const trigger = screen.getByRole('combobox', { name: new RegExp(label) });
+      await waitFor(() => expect(trigger).toBeEnabled());
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole('option', { name: option }));
+    };
 
     // Select Province: TP. Hồ Chí Minh (202)
-    fireEvent.change(provinceSelect, { target: { value: '202' } });
+    await choose('Tỉnh, thành phố', 'TP. Hồ Chí Minh');
+    expect(profileApi.getProvinces).toHaveBeenCalled();
 
     // Verify District select is populated
     await waitFor(() => {
       expect(profileApi.getDistricts).toHaveBeenCalledWith(202);
     });
 
-    const districtSelect = screen.getByLabelText(/Quận \/ Huyện \(GHN\)/);
-    fireEvent.change(districtSelect, { target: { value: '1442' } });
+    await choose('Quận, huyện', 'Quận 1');
 
     // Verify Ward select is populated
     await waitFor(() => {
       expect(profileApi.getWards).toHaveBeenCalledWith(1442);
     });
 
-    const wardSelect = screen.getByLabelText(/Phường \/ Xã \(GHN\)/);
-    fireEvent.change(wardSelect, { target: { value: '20101' } });
+    await choose('Phường, xã', 'Phường Bến Nghé');
 
     // Submit form
-    const saveBtn = screen.getByRole('button', { name: 'Lưu địa chỉ chuẩn GHN' });
+    const saveBtn = screen.getByRole('button', { name: 'Lưu địa chỉ' });
     fireEvent.click(saveBtn);
 
     await waitFor(() => {

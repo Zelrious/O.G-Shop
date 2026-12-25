@@ -1,15 +1,16 @@
 import { useEffect, useState, useLayoutEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../features/auth';
-import { Alert } from '../shared/components';
+import { Alert, Button } from '../shared/components';
+import { Icon } from '../shared/components/Icon/Icon';
 import { ConfirmDialog } from '../shared/components/Dialog/ConfirmDialog';
 import { blockScopeLabels, chatApi, type BlockScope, type BlockedBuyer } from '../features/chat-offer/chatApi';
 import '../features/chat-offer/chat.css';
 
 const SCOPE_OPTIONS: { value: BlockScope; title: string; description: string }[] = [
-  { value: 'CHAT', title: 'Chặn tin nhắn', description: 'Ngăn nhắn tin mới 2 chiều giữa hai tài khoản; vẫn cho xem/mua hàng và giữ nghĩa vụ đơn cũ.' },
-  { value: 'PURCHASE', title: 'Chặn mua hàng', description: 'Ẩn sản phẩm & gian hàng 2 chiều giữa hai tài khoản, ngăn trả giá và đặt mua mới (kể cả khi sau này đăng bán); vẫn giữ đơn cũ.' },
-  { value: 'ALL', title: 'Chặn cả tin nhắn & mua hàng', description: 'Ẩn sản phẩm & gian hàng 2 chiều và chặn toàn bộ tin nhắn, trả giá, đặt mua mới giữa hai tài khoản; vẫn giữ nghĩa vụ đơn cũ.' },
+  { value: 'CHAT', title: 'Chặn tin nhắn', description: 'Hai bên không nhắn tin mới, vẫn xem và mua hàng được.' },
+  { value: 'PURCHASE', title: 'Chặn mua hàng', description: 'Hai bên không thấy món đồ của nhau, không trả giá hay đặt mua.' },
+  { value: 'ALL', title: 'Chặn cả hai', description: 'Dừng mọi trao đổi mới giữa hai bên.' },
 ];
 
 export function BlockedBuyersPage() {
@@ -86,7 +87,7 @@ export function BlockedBuyersPage() {
       setData({ owner, items });
       setNotice(
         decision.blocked
-          ? `Đã cập nhật mức chặn (${blockScopeLabels[scope]}). Quan hệ chặn áp dụng 2 chiều; hồ sơ và nghĩa vụ đơn cũ vẫn được giữ.`
+          ? `Đã cập nhật mức chặn (${blockScopeLabels[scope]}). Đơn đang có vẫn tiếp tục như bình thường.`
           : 'Đã bỏ chặn tài khoản này.'
       );
       setDecision(null);
@@ -110,46 +111,33 @@ export function BlockedBuyersPage() {
   }
 
   return (
-    <section className="og-blocks-page">
-      <header className="og-chat-heading">
-        <div>
-          <span className="og-eyebrow">QUẢN LÝ TƯƠNG TÁC CÁ NHÂN</span>
-          <h1>Danh sách tài khoản bị chặn</h1>
-          <p>Chặn tương tác 2 chiều theo mức (tin nhắn, mua hàng hoặc cả hai). Chặn mua hàng sẽ tự động ẩn sản phẩm và gian hàng giữa hai tài khoản, vẫn giữ nguyên lịch sử và nghĩa vụ đơn cũ, tách biệt hoàn toàn với Báo cáo vi phạm gửi KTV.</p>
-        </div>
-        <Link to="/messages" className="og-button og-button--outline">Về tin nhắn</Link>
-      </header>
-
+    <>
+      <div className="og-page-head"><h1 className="og-title-l">Danh sách chặn</h1></div>
       {notice && <div role="status"><Alert type="success">{notice}</Alert></div>}
       {error && <div role="alert"><Alert type="danger">{error}</Alert></div>}
 
-      <div className="og-blocks-search">
-        <form onSubmit={e => { e.preventDefault(); void search(); }}>
+      <section className="og-panel og-return">
+        <form className="og-find" onSubmit={e => { e.preventDefault(); void search(); }}>
           <input
+            className="og-input"
             aria-label="Tìm người dùng theo tên hoặc mã"
-            placeholder="Tên hoặc mã người dùng (ít nhất 2 ký tự)"
+            placeholder="Tên hoặc mã người dùng"
             value={query}
             maxLength={100}
             onChange={e => setQuery(e.target.value)}
           />
-          <button className="og-button og-button--outline" disabled={searching || query.trim().length < 2}>
-            {searching ? 'Đang tìm...' : 'Tìm người dùng'}
-          </button>
+          <Button type="submit" variant="outline" disabled={query.trim().length < 2} isLoading={searching}>Tìm người dùng</Button>
         </form>
-        {searched && !searching && !results.length && <p role="status">Không có người dùng phù hợp.</p>}
+        {searched && !searching && !results.length && <p role="status" className="og-muted">Không có người dùng phù hợp.</p>}
         {results.length > 0 && (
-          <ul className="og-blocks-list">
+          <ul className="og-rows">
             {results.map(person => {
               const existing = items.find(item => item.buyerId === person.userId);
               return (
                 <li key={person.userId}>
-                  <div>
-                    <strong>{person.name}</strong>
-                    <small>Tài khoản #{person.userId}</small>
-                  </div>
-                  <button
-                    className="og-button og-button--outline"
-                    disabled={busy}
+                  <div className="og-rows__text"><strong>{person.name}</strong><small>#{person.userId}</small></div>
+                  <Button
+                    type="button" variant="outline" size="sm" disabled={busy}
                     onClick={() => {
                       setDecision({ id: person.userId, name: person.name, blocked: true, editing: Boolean(existing) });
                       setScope(existing?.blockScope ?? 'ALL');
@@ -157,45 +145,34 @@ export function BlockedBuyersPage() {
                     }}
                   >
                     {existing ? 'Đổi mức chặn' : 'Chặn'}
-                  </button>
+                  </Button>
                 </li>
               );
             })}
           </ul>
         )}
-      </div>
+      </section>
 
       {loading ? (
-        <p role="status">Đang tải danh sách...</p>
+        <div className="og-loading" role="status"><div className="og-spinner" /><p>Đang tải danh sách…</p></div>
       ) : !items.length ? (
-        <div className="og-blocks-search">
-          <h2>Chưa có tài khoản bị chặn</h2>
-          <p>Tìm người dùng ở trên hoặc thao tác trực tiếp trong khung chat khi cần quản lý tương tác.</p>
-        </div>
+        <div className="og-empty"><Icon name="ban" size={32} /><h2 className="og-title-s">Bạn chưa chặn ai</h2></div>
       ) : (
-        <div className="og-blocks-search">
-          <h2>{items.length} tài khoản đang bị chặn</h2>
-          <ul className="og-blocks-list">
+        <section className="og-panel og-return">
+          <h2 className="og-title-s">{items.length} tài khoản đang bị chặn</h2>
+          <ul className="og-rows">
             {items.map(item => {
               const currentScope: BlockScope = item.blockScope ?? 'ALL';
               return (
                 <li key={item.buyerId}>
-                  <div>
-                    <div className="og-blocks-item-head">
-                      <strong>{item.name}</strong>
-                      <span className={`og-block-scope-badge og-block-scope-badge--${currentScope.toLowerCase()}`}>
-                        {blockScopeLabels[currentScope]}
-                      </span>
-                      <span className="og-blocks-item-meta">
-                        #{item.buyerId} · {new Date(item.blockedAt).toLocaleString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
-                      </span>
-                    </div>
-                    {item.reason && <p className="og-blocks-item-reason">{item.reason}</p>}
+                  <div className="og-rows__text">
+                    <strong>{item.name}</strong>
+                    {item.reason && <span>{item.reason}</span>}
+                    <small>{blockScopeLabels[currentScope]}, từ {new Date(item.blockedAt).toLocaleDateString('vi-VN')}</small>
                   </div>
-                  <div className="og-blocks-actions">
-                    <button
-                      className="og-button og-button--outline"
-                      disabled={busy}
+                  <div className="og-rows__actions">
+                    <Button
+                      type="button" variant="outline" size="sm" disabled={busy}
                       onClick={() => {
                         setDecision({ id: item.buyerId, name: item.name, blocked: true, editing: true });
                         setScope(currentScope);
@@ -203,23 +180,22 @@ export function BlockedBuyersPage() {
                       }}
                     >
                       Đổi mức chặn
-                    </button>
-                    <button
-                      className="og-button og-button--ghost"
-                      disabled={busy}
+                    </Button>
+                    <Button
+                      type="button" variant="ghost" size="sm" disabled={busy}
                       onClick={() => {
                         setDecision({ id: item.buyerId, name: item.name, blocked: false });
                         setReason('');
                       }}
                     >
                       Bỏ chặn
-                    </button>
+                    </Button>
                   </div>
                 </li>
               );
             })}
           </ul>
-        </div>
+        </section>
       )}
 
       <ConfirmDialog
@@ -249,7 +225,7 @@ export function BlockedBuyersPage() {
                   ))}
                 </div>
                 <label className="og-block-reason-label">
-                  Lý do (tùy chọn — chỉ lưu cho riêng bạn, không gửi tố cáo KTV)
+                  Ghi chú cho riêng bạn
                   <textarea
                     className="og-input"
                     maxLength={500}
@@ -271,6 +247,6 @@ export function BlockedBuyersPage() {
         onConfirm={() => void commit()}
         onCancel={() => { if (!busy) setDecision(null); }}
       />
-    </section>
+    </>
   );
 }

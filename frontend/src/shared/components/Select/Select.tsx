@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { Icon } from '../Icon/Icon';
 
 export interface SelectOption { value: string; label: string; description?: string; badge?: ReactNode; disabled?: boolean }
 interface Props { label: string; value: string; options: SelectOption[]; onChange: (value: string) => void; size?: 'sm' | 'md'; disabled?: boolean; error?: string; searchable?: boolean; placeholder?: string; hideLabel?: boolean }
@@ -40,7 +41,7 @@ export function Select({ label, value, options, onChange, size = 'md', disabled,
   return <div className={`og-select og-select--${size}`}>
     <span id={`${id}-label`} className={hideLabel ? 'og-sr-only' : 'og-select__label'}>{label}</span>
     <button ref={trigger} type="button" className="og-select__trigger" role="combobox" aria-labelledby={`${id}-label`} aria-label={label} aria-expanded={open} aria-controls={open ? `${id}-list` : undefined} aria-haspopup="listbox" aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} disabled={disabled} onClick={() => open ? close() : show()} onKeyDown={e => { if (['ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); show(); } }}>
-      <span id={`${id}-value`} className="og-select__value"><strong>{selected?.label ?? placeholder}</strong>{selected?.description && <small>{selected.description}</small>}</span>{selected?.badge}<span aria-hidden="true">▾</span>
+      <span id={`${id}-value`} className="og-select__value"><strong>{selected?.label ?? placeholder}</strong>{selected?.description && <small>{selected.description}</small>}</span>{selected?.badge}<Icon name="chevron" size={16} className="og-select__chevron" />
     </button>
     {error && <small id={`${id}-error`} className="og-select__error">{error}</small>}
     {open && createPortal(<div ref={panel} className="og-select__popover" style={position} tabIndex={-1} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node) && e.relatedTarget !== trigger.current) close(false); }} onKeyDown={e => {
@@ -56,7 +57,7 @@ export function Select({ label, value, options, onChange, size = 'md', disabled,
     }}>
       {searchable && <input autoFocus aria-label={`Tìm ${label.toLocaleLowerCase('vi')}`} placeholder={`Tìm ${label.toLocaleLowerCase('vi')}…`} value={query} onChange={e => { setQuery(e.target.value); setActive(0); }} role="combobox" aria-expanded="true" aria-controls={`${id}-list`} aria-activedescendant={filtered[active] ? `${id}-option-${active}` : undefined} />}
       <div id={`${id}-list`} role="listbox" tabIndex={searchable ? undefined : -1} aria-label={label} aria-activedescendant={filtered[active] ? `${id}-option-${active}` : undefined}>
-        {filtered.map((o, i) => <div id={`${id}-option-${i}`} key={o.value} role="option" aria-selected={o.value === value} aria-disabled={o.disabled || undefined} className={`og-select__option ${i === active ? 'is-active' : ''}`} onPointerMove={() => setActive(i)} onMouseDown={e => e.preventDefault()} onClick={() => choose(i)}><span className="og-select__value"><strong>{o.label}</strong>{o.description && <small>{o.description}</small>}</span>{o.badge}<span aria-hidden="true">{o.value === value ? '✓' : ''}</span></div>)}
+        {filtered.map((o, i) => <div id={`${id}-option-${i}`} key={o.value} role="option" aria-selected={o.value === value} aria-disabled={o.disabled || undefined} className={`og-select__option ${i === active ? 'is-active' : ''}`} onPointerMove={() => setActive(i)} onMouseDown={e => e.preventDefault()} onClick={() => choose(i)}><span className="og-select__value"><strong>{o.label}</strong>{o.description && <small>{o.description}</small>}</span>{o.badge}{o.value === value && <Icon name="tick" size={16} />}</div>)}
       </div>{!filtered.length && <p role="status">Không có kết quả phù hợp.</p>}
     </div>, document.body)}
   </div>;

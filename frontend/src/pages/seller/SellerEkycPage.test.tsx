@@ -60,13 +60,11 @@ describe('SellerEkycPage Component', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Hồ sơ định danh eKYC Người bán')).toBeInTheDocument();
-      expect(screen.getByText(/Đã kích hoạt Người bán/i)).toBeInTheDocument();
-      expect(screen.getByText(/Đã xác thực eKYC CCCD/i)).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Xác minh' })).toBeInTheDocument();
+      expect(screen.getByText('Đã xác minh')).toBeInTheDocument();
       expect(screen.getByText('001******345')).toBeInTheDocument();
       expect(screen.getByText('TRAN VAN BAN HANG')).toBeInTheDocument();
-      expect(screen.getByText(/Đã đối soát KTV & AI/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Cập nhật lại hồ sơ eKYC mới/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Đổi CCCD khác' })).toBeInTheDocument();
     });
   });
 
@@ -96,15 +94,15 @@ describe('SellerEkycPage Component', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Cập nhật lại hồ sơ eKYC mới/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Đổi CCCD khác' })).toBeInTheDocument();
     });
 
     // Click update eKYC button
-    fireEvent.click(screen.getByRole('button', { name: /Cập nhật lại hồ sơ eKYC mới/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Đổi CCCD khác' }));
 
     // Modal opens
     await waitFor(() => {
-      expect(screen.getByText('Xác thực khuôn mặt đối chiếu hồ sơ cũ')).toBeInTheDocument();
+      expect(screen.getByText('Quét khuôn mặt')).toBeInTheDocument();
     });
 
     // Click close/cancel on modal
@@ -113,8 +111,8 @@ describe('SellerEkycPage Component', () => {
 
     // Modal is closed, and user remains on seller eKYC page
     await waitFor(() => {
-      expect(screen.queryByText('Xác thực khuôn mặt đối chiếu hồ sơ cũ')).not.toBeInTheDocument();
-      expect(screen.getByText('Hồ sơ định danh eKYC Người bán')).toBeInTheDocument();
+      expect(screen.queryByText('Quét khuôn mặt')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Xác minh' })).toBeInTheDocument();
     });
   });
 });

@@ -45,12 +45,12 @@ describe('Quick chat and inbox handoff', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
     await screen.findByText('Mất kết nối');
     fireEvent.click(screen.getByRole('button', { name: 'Mở hộp thư đầy đủ' }));
-    await screen.findByRole('textbox', { name: 'Soạn tin nhắn' });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Gửi lại' }));
     await waitFor(() => expect(chatApi.send).toHaveBeenCalledTimes(2));
     expect(vi.mocked(chatApi.send).mock.calls[0]).toEqual(vi.mocked(chatApi.send).mock.calls[1]);
   });
   it('keeps the selected attachment when opening the full inbox', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:local'), revokeObjectURL: vi.fn() }));
     render(<App />); fireEvent.click(screen.getByRole('button', { name: 'Hỏi người bán' }));
     await screen.findByRole('textbox', { name: 'Soạn tin nhắn' });
     const file = new File(['photo'], 'detail.jpg', { type: 'image/jpeg' });
@@ -76,19 +76,23 @@ describe('Quick chat and inbox handoff', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mở lại chat với Lan' }));
     await waitFor(() => expect(chatApi.read).toHaveBeenCalledWith(3, 6));
   });
-  it('prevents a second send during a handoff and clears the shared draft after acknowledgement', async () => {
+  it('keeps the sending bubble during a handoff, sends once, and replaces it with the saved message', async () => {
     let acknowledge!: (message: ChatMessage) => void;
     vi.mocked(chatApi.send).mockReturnValue(new Promise(resolve => { acknowledge = resolve; }));
     render(<App />); fireEvent.click(screen.getByRole('button', { name: 'Hỏi người bán' }));
     fireEvent.change(await screen.findByRole('textbox', { name: 'Soạn tin nhắn' }), { target: { value: 'Đang gửi một lần' } });
     fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
     fireEvent.click(screen.getByRole('button', { name: 'Mở hộp thư đầy đủ' }));
-    expect(await screen.findByRole('textbox', { name: 'Soạn tin nhắn' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Đang gửi...' }));
+    expect(await screen.findByText('Đang gửi...')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Soạn tin nhắn' })).toHaveValue('');
+    const saved: ChatMessage = { id: 7, senderId: 1, type: 'TEXT', content: 'Đang gửi một lần', createdAt: detail.serverTime, replyTo: null, offerId: null, media: null };
+    vi.mocked(chatApi.detail).mockResolvedValue({ ...detail, messages: { items: [saved], nextBefore: null } });
+    acknowledge(saved);
+    await waitFor(() => expect(document.querySelector('[data-message-id="7"]')).not.toBeNull());
+    expect(screen.queryByText('Đang gửi...')).not.toBeInTheDocument();
+    // Khung chat nhanh vẫn được giữ nhưng ẩn ở /messages; getByRole chỉ lấy khung đang hiện.
+    expect(within(screen.getByRole('log')).getAllByText('Đang gửi một lần')).toHaveLength(1);
     expect(chatApi.send).toHaveBeenCalledTimes(1);
-    acknowledge({ id: 7, senderId: 1, type: 'TEXT', content: 'Đang gửi một lần', createdAt: detail.serverTime, replyTo: null, offerId: null, media: null });
-    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Soạn tin nhắn' })).toHaveValue(''));
-    expect(screen.getByRole('textbox', { name: 'Soạn tin nhắn' })).toBeEnabled();
   });
   it('discards the previous owner draft and cached inbox when the account changes', async () => {
     const { rerender } = render(<App />); fireEvent.click(screen.getByRole('button', { name: 'Hỏi người bán' }));
@@ -97,6 +101,18 @@ describe('Quick chat and inbox handoff', () => {
     expect(screen.queryByRole('textbox', { name: 'Soạn tin nhắn' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Hỏi người bán' }));
     expect(await screen.findByRole('textbox', { name: 'Soạn tin nhắn' })).toHaveValue('');
+  });
+  it('stops sending queued messages once the account changes', async () => {
+    let acknowledge!: (message: ChatMessage) => void;
+    vi.mocked(chatApi.send).mockReturnValue(new Promise(resolve => { acknowledge = resolve; }));
+    const { rerender } = render(<App />); fireEvent.click(screen.getByRole('button', { name: 'Hỏi người bán' }));
+    const editor = await screen.findByRole('textbox', { name: 'Soạn tin nhắn' });
+    for (const value of ['Tin một', 'Tin hai']) { fireEvent.change(editor, { target: { value } }); fireEvent.click(screen.getByRole('button', { name: 'Gửi' })); }
+    expect(screen.getAllByText('Đang gửi...')).toHaveLength(2);
+    actor.userId = 8; rerender(<App />);
+    acknowledge({ id: 7, senderId: 1, type: 'TEXT', content: 'Tin một', createdAt: detail.serverTime, replyTo: null, offerId: null, media: null });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(chatApi.send).toHaveBeenCalledTimes(1);
   });
   it('opens full-screen chat on mobile and exposes no customer chat for staff', async () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));

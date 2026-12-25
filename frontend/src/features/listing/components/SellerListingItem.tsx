@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
-import { Badge } from '../../../shared/components';
-import { Icon, type IconName } from '../../../shared/components/Icon/Icon';
+import { Badge, Button } from '../../../shared/components';
+import { Icon } from '../../../shared/components/Icon/Icon';
+import { formatVnd } from '../../../shared/utils/currency';
+import './seller-listings.css';
 import { LISTING_STATUS_LABELS, LISTING_STATUS_VARIANTS, SellerProductSummary } from '../types';
 
 export interface SellerListingItemProps {
@@ -14,17 +16,6 @@ export interface SellerListingItemProps {
   onOpenModeration?: (product: SellerProductSummary) => void;
   isActionLoading: boolean;
 }
-
-const STATUS_ICON_MAP: Record<string, IconName> = {
-  ACTIVE: 'check',
-  SOLD: 'check',
-  RESERVED: 'clock',
-  PENDING: 'clock',
-  APPROVED_AWAITING_FEE: 'credit',
-  REJECTED: 'alert',
-  HIDDEN: 'eyeOff',
-  DRAFT: 'file',
-};
 
 export const SellerListingItem: React.FC<SellerListingItemProps> = ({
   product,
@@ -100,14 +91,8 @@ export const SellerListingItem: React.FC<SellerListingItemProps> = ({
     };
   }, [isMenuOpen]);
 
-  const formattedPrice = new Intl.NumberFormat('vi-VN', {
-    style: 'currency',
-    currency: 'VND',
-  }).format(product.listedPrice);
-
   const statusVariant = LISTING_STATUS_VARIANTS[product.status] || 'neutral';
   const statusLabel = LISTING_STATUS_LABELS[product.status] || product.status;
-  const statusIcon = STATUS_ICON_MAP[product.status] || 'info';
 
   const isLive = product.status === 'ACTIVE';
   const canEdit = ['DRAFT', 'ACTIVE', 'HIDDEN', 'REJECTED'].includes(product.status);
@@ -117,7 +102,7 @@ export const SellerListingItem: React.FC<SellerListingItemProps> = ({
 
   const categoriesList = (product.categories?.length ? product.categories : [product.category])
     .map((c) => c.categoryName)
-    .join(' · ');
+    .join(', ');
 
   const trimmedRejectionReason = product.rejectionReason?.trim() ?? '';
 
@@ -135,122 +120,37 @@ export const SellerListingItem: React.FC<SellerListingItemProps> = ({
     onOpenModeration?.(product);
   };
 
+  const quantity = product.quantityTotal ?? 1;
+  const details = [
+    categoriesList,
+    product.location,
+    quantity > 1 && `đã bán ${product.quantitySold ?? 0}/${quantity}`,
+  ].filter(Boolean).join(', ');
+
   return (
-    <article
-      className={`og-seller-listing-item ${product.status === 'REJECTED' ? 'og-seller-listing-item--rejected' : ''}`}
-      aria-labelledby={`product-title-${product.productId}`}
-      onClick={handleOpenCard}
-    >
-      {/* Zone 1: Square Image with Fallback */}
-      <div className="og-seller-listing-item__thumb-wrap">
-        {product.thumbnailUrl && !imgFailed ? (
-          <img
-            src={product.thumbnailUrl}
-            alt={product.title}
-            className="og-seller-listing-item__thumb"
-            loading="lazy"
-            onError={() => setImgFailed(true)}
-          />
-        ) : (
-          <div className="og-seller-listing-item__thumb-placeholder" aria-hidden="true">
-            <Icon name="package" size={20} />
-          </div>
-        )}
+    <article className="og-listing-row" aria-labelledby={`product-title-${product.productId}`}>
+      <div className="og-listing-row__photo">
+        {product.thumbnailUrl && !imgFailed
+          ? <img src={product.thumbnailUrl} alt="" loading="lazy" onError={() => setImgFailed(true)} />
+          : <Icon name="image" size={24} />}
       </div>
 
-      {/* Zone 2: Structured Info Hierarchy (Status -> Title -> Metadata -> Compact Status Note) */}
-      <div className="og-seller-listing-item__info">
-        <div className="og-seller-listing-item__status-row">
-          <Badge variant={statusVariant} className="og-seller-status-badge">
-            <Icon name={statusIcon} size={13} />
-            <span>{statusLabel}</span>
-          </Badge>
-          {product.requiresBuyerEkyc && (
-            <span className="og-seller-ekyc-pill">
-              <Icon name="shield" size={12} />
-              <span>Yêu cầu eKYC</span>
-            </span>
-          )}
+      <div className="og-listing-row__text">
+        <div className="og-listing-row__badges">
+          <Badge variant={statusVariant}>{statusLabel}</Badge>
+          {product.requiresBuyerEkyc && <Badge variant="neutral">Người mua cần xác minh</Badge>}
         </div>
-
-        <h3 id={`product-title-${product.productId}`} className="og-seller-listing-item__title">
-          <button
-            type="button"
-            className="og-seller-listing-item__title-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenCard();
-            }}
-          >
-            {product.title}
-          </button>
-        </h3>
-
-        <div className="og-seller-listing-item__meta">
-          <span className="og-seller-listing-item__category">{categoriesList}</span>
-          {product.location && (
-            <span className="og-seller-listing-item__location">· {product.location}</span>
-          )}
-          {(product.quantityTotal ?? 1) > 1 && (
-            <span className="og-seller-listing-item__location">
-              · Đã bán {product.quantitySold ?? 0}/{product.quantityTotal}
-            </span>
-          )}
-        </div>
-
-        {product.status === 'PENDING' && (
-          <div className="og-seller-listing-item__inline-note og-seller-listing-item__inline-note--pending">
-            <Icon name="clock" size={14} />
-            <span>Tin đang được KTV kiểm duyệt nội dung và video cận cảnh.</span>
-          </div>
-        )}
-
-        {product.status === 'APPROVED_AWAITING_FEE' && (
-          <div className="og-seller-listing-item__inline-note og-seller-listing-item__inline-note--pending">
-            <Icon name="credit" size={14} />
-            <span>Nội dung đã đạt duyệt · Cần thanh toán phí đăng tin để mở bán.</span>
-          </div>
-        )}
-
-        {product.status === 'REJECTED' && (
-          <div className="og-seller-reject-summary">
-            <p className="og-seller-reject-summary__text">
-              <span className="og-seller-reject-summary__label">Lý do từ chối: </span>
-              {trimmedRejectionReason ? (
-                trimmedRejectionReason
-              ) : (
-                <span className="og-seller-reject-summary__empty">chưa có chi tiết lý do từ KTV</span>
-              )}
-            </p>
-            <button
-              type="button"
-              className="og-seller-reject-summary__link"
-              onClick={handleOpenModeration}
-            >
-              Xem chi tiết
-            </button>
-          </div>
-        )}
+        <h3 id={`product-title-${product.productId}`}><button type="button" onClick={handleOpenCard}>{product.title}</button></h3>
+        <p>{details}</p>
+        {product.status === 'REJECTED' && <p className="is-danger">{trimmedRejectionReason || 'Chưa có lý do cụ thể.'}</p>}
       </div>
 
-      {/* Zone 3: Prominent Price & Action Menu */}
-      <div
-        className="og-seller-listing-item__right"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="og-seller-listing-item__price">{formattedPrice}</div>
-
-        <div className="og-seller-listing-item__actions">
-          {product.status === 'APPROVED_AWAITING_FEE' && onPayFee && (
-            <button
-              type="button"
-              className="og-button og-button--primary og-button--sm"
-              onClick={() => onPayFee(product.productId)}
-              disabled={isActionLoading}
-            >
-              Trả phí
-            </button>
-          )}
+      <div className="og-listing-row__side">
+        <strong>{formatVnd(product.listedPrice)}</strong>
+        <div className="og-listing-row__actions">
+          {product.status === 'APPROVED_AWAITING_FEE' && onPayFee && <Button size="sm" variant="gold" onClick={() => onPayFee(product.productId)} disabled={isActionLoading}>Trả phí</Button>}
+          {product.status === 'REJECTED' && <Button size="sm" variant="outline" onClick={handleOpenModeration}>Xem lý do</Button>}
+          {product.status === 'DRAFT' && <Button size="sm" variant="outline" onClick={() => navigate(`/seller/listings/${product.productId}/edit`)}>Viết tiếp</Button>}
 
           <button
             ref={triggerRef}
@@ -299,7 +199,7 @@ export const SellerListingItem: React.FC<SellerListingItemProps> = ({
                 onClick={handleOpenModeration}
               >
                 <Icon name="info" size={16} />
-                <span>{product.status === 'REJECTED' ? 'Xem lý do từ chối' : 'Kết quả kiểm duyệt'}</span>
+                <span>{product.status === 'REJECTED' ? 'Xem lý do từ chối' : 'Kết quả duyệt'}</span>
               </button>
 
               {product.status === 'APPROVED_AWAITING_FEE' && onPayFee && (

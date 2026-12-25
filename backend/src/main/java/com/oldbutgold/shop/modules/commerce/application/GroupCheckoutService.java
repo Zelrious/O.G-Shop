@@ -401,7 +401,7 @@ public class GroupCheckoutService {
                     var agreement = negotiatedCheckoutFacade.preview(buyerId, product.getId(), itemReq.acceptedOfferId());
                     if (agreement != null && agreement.price() != null) {
                         agreedPrice = agreement.price();
-                        priceSource = "NEGOTIATED_OFFER";
+                        priceSource = "OFFER";
                     }
                 } catch (RuntimeException ex) {
                     // TASK-0149: báo rõ giá thương lượng đã được thay hoặc hết hiệu lực thay vì lặng lẽ dùng giá niêm yết;
@@ -845,7 +845,7 @@ public class GroupCheckoutService {
             if (itemReq.acceptedOfferId() != null && negotiatedCheckoutFacade != null) {
                 var agreement = negotiatedCheckoutFacade.bind(buyerId, product.getId(), itemReq.acceptedOfferId(), requestDigest);
                 agreedPrice = agreement.price();
-                priceSource = "NEGOTIATED_OFFER";
+                priceSource = "OFFER";
             }
             if (itemReq.expectedUnitPrice() != null && itemReq.expectedUnitPrice().compareTo(agreedPrice) != 0) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT, "Giá sản phẩm \"" + product.getTitle() + "\" đã đổi từ "

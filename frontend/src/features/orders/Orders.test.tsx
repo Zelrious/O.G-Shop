@@ -71,7 +71,7 @@ describe('BuyerOrdersView Component', () => {
       </MemoryRouter>
     );
 
-    expect(screen.getByText(/Đơn Mua Của Bạn/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: 'Đơn mua' })).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText('Đồng hồ Seiko Vintage 1970')).toBeInTheDocument();
@@ -404,7 +404,7 @@ describe('SellerOrderDetailView Component with GHN', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Đơn bán #201 (SL-10)')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { level: 1, name: 'Đóng gói và gửi thôi' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Tạo vận đơn GHN/i })).toBeInTheDocument();
     });
     // TASK-0137: the header shows a readable status, never the raw code.
@@ -430,7 +430,7 @@ describe('SellerOrderDetailView Component with GHN', () => {
       </MemoryRouter>
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận Đơn hàng' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận đơn' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận đơn hàng' }));
 
@@ -465,7 +465,7 @@ describe('SellerOrderDetailView Component with GHN', () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByTestId('seller-accept-due')).toHaveTextContent('Hạn tiếp nhận');
+    expect(await screen.findByTestId('seller-accept-due')).toHaveTextContent(/Xác nhận trước .* tiền về lại người mua/);
     fireEvent.click(screen.getByRole('button', { name: 'Từ chối nhận đơn' }));
     const dialog = await screen.findByRole('dialog');
 
@@ -577,10 +577,10 @@ describe('SellerOrderDetailView Component with GHN', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Tạo vận đơn GHN/i }));
 
-    expect(screen.getByText('Khối lượng kiện hàng (gram) *')).toBeInTheDocument();
+    expect(screen.getByText('Khối lượng cả kiện (gram)')).toBeInTheDocument();
 
 
-    const submitBtn = screen.getByRole('button', { name: /Xác nhận tạo vận đơn GHN/i });
+    const submitBtn = screen.getByRole('button', { name: 'Xác nhận tạo vận đơn' });
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
@@ -622,7 +622,7 @@ describe('SellerOrderDetailView Component with GHN', () => {
       expect(screen.getByText('Chờ lấy hàng')).toBeInTheDocument();
     });
 
-    const printBtn = screen.getByRole('button', { name: /In Phiếu Giao Hàng A5/i });
+    const printBtn = screen.getByRole('button', { name: 'In phiếu giao hàng' });
     fireEvent.click(printBtn);
 
     await waitFor(() => {
@@ -658,10 +658,9 @@ describe('BuyerOrderDetailView Component with GHN Tracking', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Đơn hàng #201')).toBeInTheDocument();
       expect(screen.getByText('GHN-BUYER-777')).toBeInTheDocument();
       expect(screen.getByText('Đang giao hàng')).toBeInTheDocument();
-      expect(screen.getByText(/Gửi từ: Kho Hà Nội/i)).toBeInTheDocument();
+      expect(screen.getByText(/Số 123 Đường Nguyễn Trãi/)).toBeInTheDocument();
     });
   });
 
@@ -682,8 +681,8 @@ describe('BuyerOrderDetailView Component with GHN Tracking', () => {
     );
 
     fireEvent.click(await screen.findByTestId('buyer-cancel-paid'));
-    expect(await screen.findByText(/Người bán đã tiếp nhận đơn nhưng chưa giao/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Đồng ý Hủy Đơn' }));
+    expect(await screen.findByText(/Người bán đã nhận đơn nhưng chưa giao/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hủy đơn' }));
 
     await waitFor(() => expect(ordersApi.cancelBuyerOrder).toHaveBeenCalledWith(201, 'Tôi đổi ý, không muốn mua nữa'));
   });
@@ -703,7 +702,7 @@ describe('BuyerOrderDetailView Component with GHN Tracking', () => {
       </MemoryRouter>
     );
 
-    expect(await screen.findByText('Đơn hàng #201')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Hàng đang trên đường' })).toBeInTheDocument();
     expect(screen.queryByTestId('buyer-cancel-paid')).not.toBeInTheDocument();
   });
 });

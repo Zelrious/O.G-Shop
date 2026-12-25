@@ -1,0 +1,5 @@
+.og-stepper { display: inline-flex; flex: none; align-items: center; width: 118px; height: 44px; border: 1px solid var(--og-border-strong); border-radius: 8px; background: var(--og-bg-surface); color: var(--og-text-primary); }
+.og-stepper button { display: grid; flex: none; place-items: center; width: 40px; height: 100%; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.og-stepper button:hover:not(:disabled) { color: var(--og-brand-text); }
+.og-stepper button:disabled { opacity: .35; cursor: not-allowed; }
+.og-stepper span { flex: 1; text-align: center; font-weight: 600; }

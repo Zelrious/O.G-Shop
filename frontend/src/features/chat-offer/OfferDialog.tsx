@@ -1,18 +1,22 @@
+import { Icon } from '../../shared/components/Icon/Icon';
 import { useEffect, useRef, useState } from 'react';
 import { Alert } from '../../shared/components';
 import { chatApi, money, type ChatDetail, type ChatOffer } from './chatApi';
+import { formatNumber } from '../../shared/utils/currency';
 import '../listing/review.css';
 
 interface Props {
   detail: ChatDetail;
   counter?: ChatOffer;
+  /** Giá người mua đã chọn ở trang món đồ. */
+  initialPrice?: number;
   onClose: () => void;
   onDone: (offer: ChatOffer) => void;
 }
 
-export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
+export function OfferDialog({ detail, counter, initialPrice, onClose, onDone }: Props) {
   // Store raw integer string for submission
-  const initialValue = String(counter?.price ?? detail.product.price);
+  const initialValue = String(counter?.price ?? initialPrice ?? detail.product.price);
   const [rawPrice, setRawPrice] = useState(initialValue.replace(/\D/g, ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,9 +38,9 @@ export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
     };
   }, []);
 
-  // Format with thousand separators: e.g. "600.000"
+  // Dấu phẩy hàng nghìn: 600,000
   const formattedDisplayPrice = rawPrice
-    ? new Intl.NumberFormat('vi-VN').format(Number(rawPrice))
+    ? formatNumber(Number(rawPrice))
     : '';
 
   const handlePriceChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -113,13 +117,12 @@ export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
       >
         <header>
           <div>
-            <span className="og-eyebrow">THƯƠNG LƯỢNG</span>
             <h2 id="offer-dialog-title">{counter ? 'Đề nghị giá khác' : 'Gửi đề nghị trả giá'}</h2>
           </div>
-          <button className="og-button og-button--ghost" onClick={onClose} disabled={busy} aria-label="Đóng đề nghị">×</button>
+          <button type="button" className="og-icon-button" onClick={onClose} disabled={busy} aria-label="Đóng đề nghị"><Icon name="close" size={18} /></button>
         </header>
         <p><strong>{detail.conversation.title}</strong></p>
-        <p>Giá niêm yết: {money(detail.product.price)} · Cho 1 món</p>
+        <p>Giá niêm yết: {money(detail.product.price)}, cho 1 món</p>
         <form onSubmit={e => { e.preventDefault(); void submit(); }}>
           <div>
             <label htmlFor="offer-price-input">Giá bạn đề nghị (đồng)</label>
@@ -128,28 +131,19 @@ export function OfferDialog({ detail, counter, onClose, onDone }: Props) {
                 id="offer-price-input"
                 type="text"
                 inputMode="numeric"
-                placeholder="Nhập số tiền (VD: 500.000)"
+                placeholder="Nhập số tiền (VD: 500,000)"
                 value={formattedDisplayPrice}
-                onChange={handlePriceChange}
-                style={{ paddingRight: '56px', fontSize: '1.05rem', fontWeight: 600 }}
+                onChange={handlePriceChange} style={{ paddingRight: '56px', fontSize: '1.05rem', fontWeight: 600 }}
                 required
                 disabled={busy}
               />
-              <span
-                style={{
-                  position: 'absolute',
-                  right: '12px',
-                  fontWeight: 700,
-                  fontSize: '0.85rem',
-                  color: 'var(--og-color-primary, #047857)',
-                  pointerEvents: 'none',
-                }}
+              <span style={{ position: 'absolute', right: '12px', fontWeight: 700, color: 'var(--og-color-primary)', pointerEvents: 'none' }}
               >
                 VNĐ
               </span>
             </div>
             {fieldErrors.price && (
-              <span style={{ fontSize: '0.82rem', color: 'var(--og-color-danger, #dc2626)', display: 'block', marginTop: '4px' }}>
+              <span style={{ fontSize: 13, color: 'var(--og-color-danger)', display: 'block', marginTop: '4px' }}>
                 {fieldErrors.price}
               </span>
             )}

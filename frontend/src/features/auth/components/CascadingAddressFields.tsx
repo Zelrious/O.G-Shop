@@ -243,21 +243,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
           />
           {activeDropdown === 'province' && !disabled && filteredProvinces.length > 0 && (
             <div
-              className="og-combobox-dropdown"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% - 10px)',
-                left: 0,
-                right: 0,
-                zIndex: 1040,
-                maxHeight: '200px',
-                overflowY: 'auto',
-                background: 'var(--og-color-surface-elevated, var(--og-color-surface))',
-                border: '1px solid var(--og-color-border-strong)',
-                borderRadius: '8px',
-                boxShadow: '0 6px 20px rgba(0,0,0,0.12)',
-                padding: '4px',
-              }}
+              className="og-combobox-dropdown" style={{ position: 'absolute', top: 'calc(100% - 10px)', left: 0, right: 0, zIndex: 1040, maxHeight: '200px', overflowY: 'auto', background: 'var(--og-color-surface-elevated)', border: '1px solid var(--og-color-border-strong)', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,0.12)', padding: '4px' }}
             >
               {filteredProvinces.map((p) => (
                 <div
@@ -265,14 +251,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
                   onClick={() => {
                     onChange({ ...value, province: p.provinceName, district: '', ward: '' });
                     setActiveDropdown(null);
-                  }}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '0.88rem',
-                    color: 'var(--og-color-text-primary)',
-                  }}
+                  }} style={{ padding: '8px 12px', borderRadius: 8, cursor: 'pointer', color: 'var(--og-color-text-primary)' }}
                   onMouseEnter={(e) => {
                     (e.currentTarget as HTMLElement).style.background = 'var(--og-color-surface-hover, rgba(0,0,0,0.05))';
                   }}
@@ -306,21 +285,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
           />
           {activeDropdown === 'district' && !disabled && districts.length > 0 && (
             <div
-              className="og-combobox-dropdown"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% - 10px)',
-                left: 0,
-                right: 0,
-                zIndex: 1040,
-                maxHeight: '200px',
-                overflowY: 'auto',
-                background: 'var(--og-color-surface-elevated, var(--og-color-surface))',
-                border: '1px solid var(--og-color-border-strong)',
-                borderRadius: '8px',
-                boxShadow: '0 6px 20px rgba(0,0,0,0.12)',
-                padding: '4px',
-              }}
+              className="og-combobox-dropdown" style={{ position: 'absolute', top: 'calc(100% - 10px)', left: 0, right: 0, zIndex: 1040, maxHeight: '200px', overflowY: 'auto', background: 'var(--og-color-surface-elevated)', border: '1px solid var(--og-color-border-strong)', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,0.12)', padding: '4px' }}
             >
               {filteredDistricts.map((d) => (
                 <div
@@ -328,14 +293,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
                   onClick={() => {
                     onChange({ ...value, district: d.districtName, ward: '' });
                     setActiveDropdown(null);
-                  }}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '0.88rem',
-                    color: 'var(--og-color-text-primary)',
-                  }}
+                  }} style={{ padding: '8px 12px', borderRadius: 8, cursor: 'pointer', color: 'var(--og-color-text-primary)' }}
                   onMouseEnter={(e) => {
                     (e.currentTarget as HTMLElement).style.background = 'var(--og-color-surface-hover, rgba(0,0,0,0.05))';
                   }}
@@ -369,21 +327,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
           />
           {activeDropdown === 'ward' && !disabled && wards.length > 0 && (
             <div
-              className="og-combobox-dropdown"
-              style={{
-                position: 'absolute',
-                top: 'calc(100% - 10px)',
-                left: 0,
-                right: 0,
-                zIndex: 1040,
-                maxHeight: '200px',
-                overflowY: 'auto',
-                background: 'var(--og-color-surface-elevated, var(--og-color-surface))',
-                border: '1px solid var(--og-color-border-strong)',
-                borderRadius: '8px',
-                boxShadow: '0 6px 20px rgba(0,0,0,0.12)',
-                padding: '4px',
-              }}
+              className="og-combobox-dropdown" style={{ position: 'absolute', top: 'calc(100% - 10px)', left: 0, right: 0, zIndex: 1040, maxHeight: '200px', overflowY: 'auto', background: 'var(--og-color-surface-elevated)', border: '1px solid var(--og-color-border-strong)', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,0.12)', padding: '4px' }}
             >
               {filteredWards.map((w) => (
                 <div
@@ -391,14 +335,7 @@ export const CascadingAddressFields: React.FC<CascadingAddressFieldsProps> = ({
                   onClick={() => {
                     onChange({ ...value, ward: w.wardName });
                     setActiveDropdown(null);
-                  }}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    cursor: 'pointer',
-                    fontSize: '0.88rem',
-                    color: 'var(--og-color-text-primary)',
-                  }}
+                  }} style={{ padding: '8px 12px', borderRadius: 8, cursor: 'pointer', color: 'var(--og-color-text-primary)' }}
                   onMouseEnter={(e) => {
                     (e.currentTarget as HTMLElement).style.background = 'var(--og-color-surface-hover, rgba(0,0,0,0.05))';
                   }}

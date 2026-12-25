@@ -101,9 +101,9 @@ export interface ProductFilterParams {
 }
 
 export const CONDITION_LABELS: Record<string, string> = {
-  LIKE_NEW: 'Như mới (Like New)',
-  GOOD: 'Tốt (Đã dùng kỹ)',
-  FAIR: 'Khá (Trầy xước nhẹ)',
-  POOR: 'Cũ (Có hao mòn)',
-  FOR_PARTS: 'Rã xác / Lấy linh kiện',
+  LIKE_NEW: 'Như mới',
+  GOOD: 'Khá tốt',
+  FAIR: 'Chấp nhận được',
+  POOR: 'Có hao mòn',
+  FOR_PARTS: 'Lấy linh kiện',
 };

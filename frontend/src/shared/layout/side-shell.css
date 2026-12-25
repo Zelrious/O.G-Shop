@@ -1,0 +1,57 @@
+/* Khung menu bên của khu tài khoản và người bán (Figma: 07 Tài khoản, 08 Người bán). */
+[data-ui='user'] .og-main-viewport:has(> .og-side) { max-width: none; padding: 0; }
+.og-side { display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 48px; width: 100%; max-width: 1440px; margin: 0 auto; padding: 40px 48px 96px; box-sizing: border-box; }
+.og-side__aside { position: sticky; top: 100px; display: grid; align-self: start; gap: 16px; }
+.og-side__who { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.og-side__who > div { display: grid; min-width: 0; }
+.og-side__who strong { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.og-side__who small { color: var(--og-text-secondary); font-size: 13px; line-height: 19px; }
+.og-side__who small.is-verified { color: var(--og-state-success); }
+.og-side__avatar { display: grid; flex: none; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--og-brand-soft); color: var(--og-brand-text); font-size: 13px; font-weight: 600; object-fit: cover; }
+.og-side__nav { display: grid; gap: 2px; }
+.og-side__item { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; color: var(--og-text-primary); font-size: 14px; }
+.og-side__item svg { flex: none; }
+.og-side__item:hover { background: var(--og-bg-subtle); color: var(--og-text-primary); }
+.og-side__item[aria-current='page'] { background: var(--og-tag-fill); color: var(--og-tag-on); font-weight: 600; }
+.og-side__footer .og-button { width: 100%; }
+.og-side__main { display: grid; align-content: start; gap: 24px; min-width: 0; }
+.og-side__main > * { min-width: 0; }
+
+/* Đầu trang và nhãn quay lại dùng chung trong khung */
+.og-page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; }
+.og-page-head__title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; min-width: 0; }
+.og-page-head__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.og-back { display: inline-flex; align-items: center; gap: 8px; justify-self: start; min-height: 32px; color: var(--og-brand-text); font-weight: 600; }
+.og-back + .og-page-head { margin-top: -8px; }
+.og-loading { display: grid; justify-items: center; gap: 12px; padding: 64px 0; color: var(--og-text-secondary); text-align: center; }
+.og-loading p { margin: 0; }
+.og-empty { display: grid; justify-items: center; gap: 12px; padding: 56px 24px; border-radius: 14px; background: var(--og-bg-surface); color: var(--og-text-secondary); text-align: center; }
+.og-empty p { max-width: 440px; margin: 0; }
+.og-empty > svg { color: var(--og-text-muted); }
+
+.og-side__home { display: none; }
+.og-account-list { display: grid; margin: 0; padding: 4px 16px; border-radius: 14px; background: var(--og-bg-surface); list-style: none; }
+.og-account-list > li + li { border-top: 1px solid var(--og-border-default); }
+.og-account-list a, .og-account-list__row { display: flex; align-items: center; gap: 12px; min-height: 52px; color: var(--og-text-primary); font-weight: 500; }
+.og-account-list a > :last-child, .og-account-list__row > :last-child { margin-left: auto; }
+.og-account-list svg { flex: none; color: var(--og-text-secondary); }
+.og-account-list input { width: 20px; height: 20px; accent-color: var(--og-brand-fill); }
+.og-account-shop { display: flex; align-items: center; gap: 12px; padding: 20px 16px; border-radius: 14px; background: var(--og-bg-ink); color: var(--og-text-on-ink-muted); }
+.og-account-shop:hover { color: var(--og-text-on-ink-muted); }
+.og-account-shop > span { display: grid; flex: 1; }
+.og-account-shop strong { color: var(--og-text-on-fill); }
+
+@media (max-width: 1080px) { .og-side { grid-template-columns: 216px minmax(0, 1fr); gap: 32px; padding-inline: 24px; } }
+@media (max-width: 860px) {
+  .og-side { display: block; padding: 24px 16px 48px; }
+  .og-side__aside { display: none; }
+  .og-side__home { display: inline-flex; }
+  /* Trang chi tiết đã có nút quay về danh sách của nó. */
+  .og-side__main:has(.og-back:not(.og-side__home)) > .og-side__home { display: none; }
+  .og-side__aside--tabs { position: static; display: block; margin: -24px -16px 24px; border-bottom: 1px solid var(--og-border-default); }
+  .og-side__aside--tabs .og-side__who, .og-side__aside--tabs .og-side__footer { display: none; }
+  .og-side__aside--tabs .og-side__nav { display: flex; gap: 0; overflow-x: auto; padding: 0 8px; scrollbar-width: none; }
+  .og-side__aside--tabs .og-side__item { flex: none; min-height: 48px; border-bottom: 3px solid transparent; border-radius: 0; color: var(--og-text-secondary); }
+  .og-side__aside--tabs .og-side__item svg { display: none; }
+  .og-side__aside--tabs .og-side__item[aria-current='page'] { border-bottom-color: var(--og-tag-fill); background: none; color: var(--og-text-primary); }
+}

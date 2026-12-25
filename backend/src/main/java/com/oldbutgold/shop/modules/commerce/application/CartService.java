@@ -597,6 +597,11 @@ public class CartService {
                 ? negotiatedCheckoutFacade.findPurchaseBlockedSellerIdsForBuyer(cart.userId())
                 : Set.of();
 
+        // Cùng nguồn giá đã chốt với chợ và trang chi tiết (chỉ đề nghị còn hiệu lực, chưa dùng cho đơn nào).
+        Map<Long, NegotiatedCheckoutFacade.Agreement> agreements = negotiatedCheckoutFacade != null && !rows.isEmpty()
+                ? negotiatedCheckoutFacade.findActiveAcceptedOffersForBuyer(cart.userId())
+                : Map.of();
+
         List<CartItemResponse> items = new ArrayList<>(rows.size());
         int totalQty = 0;
         BigDecimal referenceTotal = BigDecimal.ZERO;
@@ -628,7 +633,10 @@ public class CartService {
             }
 
             long itemVersion = itemVersions.getOrDefault(row.productId(), 0L);
-            BigDecimal unitPrice = row.listedPrice() != null ? row.listedPrice() : BigDecimal.ZERO;
+            BigDecimal listedPrice = row.listedPrice() != null ? row.listedPrice() : BigDecimal.ZERO;
+            NegotiatedCheckoutFacade.Agreement agreement = agreements.get(row.productId());
+            // TASK-0156: giá thỏa thuận chỉ áp cho 1 món; từ 2 món tính lại theo giá niêm yết.
+            BigDecimal unitPrice = agreement != null && row.quantity() == 1 ? agreement.price() : listedPrice;
             if ("OK".equals(availabilityStatus) || "INSUFFICIENT_STOCK".equals(availabilityStatus)) {
                 int effectiveQty = Math.min(row.quantity(), Math.max(0, row.quantityAvailable()));
                 referenceTotal = referenceTotal.add(unitPrice.multiply(BigDecimal.valueOf(effectiveQty)));
@@ -638,7 +646,9 @@ public class CartService {
             items.add(new CartItemResponse(
                     row.productId(),
                     row.title(),
-                    unitPrice,
+                    listedPrice,
+                    agreement != null ? agreement.price() : null,
+                    agreement != null ? agreement.offerId() : null,
                     row.quantity(),
                     row.quantityAvailable(),
                     row.returnAllowed(),

@@ -63,7 +63,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
                     {scanResult.isSimulated ? 'eKYC mô phỏng — ArcFace' : 'eKYC sandbox'}
                   </Badge>
                 </div>
-                <div style={{ fontSize: '0.85rem' }}>
+                <div>
                   • Độ sai lệch Cosine: <code>{scanResult.distance}</code> (Ngưỡng yêu cầu: &le; {scanResult.thresholdUsed ? scanResult.thresholdUsed.toFixed(2) : '0.68'})<br />
                   {scanResult.confidenceScore !== undefined && (
                     <>• Độ tin cậy sinh trắc học: <strong>{(scanResult.confidenceScore * 100).toFixed(1)}%</strong><br /></>
@@ -75,7 +75,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
           )}
 
           <Button type="button" variant="outline" onClick={handleRetake}>
-            🔄 Quét lại khuôn mặt khác
+            Quét lại khuôn mặt khác
           </Button>
         </div>
       )}

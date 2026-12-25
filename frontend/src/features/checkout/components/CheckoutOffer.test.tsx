@@ -13,7 +13,7 @@ it('previews the accepted offer price and forwards its source to checkout', asyn
   render(<MemoryRouter><CheckoutView productId={10} offerId={9} /></MemoryRouter>);
   expect(await screen.findByText(/Giá đã thương lượng cho 1 món/)).toBeInTheDocument();
   expect(checkoutApi.getCheckoutPreview).toHaveBeenCalledWith(10, undefined, 9, undefined);
-  fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Đặt hàng và thanh toán' }));
   await waitFor(() => expect(checkoutApi.buyNow).toHaveBeenCalledWith({ productId: 10, offerId: 9, addressId: 1, newAddress: undefined, voucherCode: undefined, commandKey: expect.any(String), quickAuthResultId: undefined }));
 });
 it('explains a stale offer without replacing it with a sold-product error', async () => {
@@ -37,9 +37,9 @@ it('allows buyer to choose between listed price and eligible accepted offer when
   render(<MemoryRouter><CheckoutView productId={10} /></MemoryRouter>);
 
   // Shows pricing choice options
-  expect(await screen.findByText(/Lựa chọn mức giá áp dụng:/)).toBeInTheDocument();
-  const listedRadio = screen.getByRole('radio', { name: /Giá niêm yết:/i });
-  const offerRadio = screen.getByRole('radio', { name: /Giá thương lượng đã chấp nhận:/i });
+  expect(await screen.findByRole('radiogroup', { name: 'Mức giá áp dụng' })).toBeInTheDocument();
+  const listedRadio = screen.getByRole('radio', { name: /Giá niêm yết/i });
+  const offerRadio = screen.getByRole('radio', { name: /Giá đã thương lượng/i });
   expect(listedRadio).toBeChecked();
   expect(offerRadio).not.toBeChecked();
 
@@ -48,6 +48,6 @@ it('allows buyer to choose between listed price and eligible accepted offer when
   expect(checkoutApi.getCheckoutPreview).toHaveBeenCalledWith(10, undefined, 9, undefined);
 
   // Buy now submits with offerId and stable commandKey
-  fireEvent.click(screen.getByRole('button', { name: /Xác nhận Mua ngay/i }));
+  fireEvent.click(screen.getByRole('button', { name: 'Đặt hàng và thanh toán' }));
   await waitFor(() => expect(checkoutApi.buyNow).toHaveBeenCalledWith({ productId: 10, offerId: 9, addressId: 1, newAddress: undefined, voucherCode: undefined, commandKey: expect.any(String), quickAuthResultId: undefined }));
 });

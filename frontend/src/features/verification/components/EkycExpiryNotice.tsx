@@ -1,5 +1,6 @@
 import React from 'react';
-import { Alert, Button } from '../../../shared/components';
+import { Button } from '../../../shared/components';
+import { Icon } from '../../../shared/components/Icon/Icon';
 import type { EkycStatus } from '../ekycApi';
 import { getEkycExpiryState } from '../ekycExpiry';
 
@@ -15,24 +16,13 @@ export const EkycExpiryNotice: React.FC<EkycExpiryNoticeProps> = ({ status, onRe
   if (!state) return null;
   const date = state.expiresAt.toLocaleDateString('vi-VN');
   return (
-    <Alert type={state.kind === 'expired' ? 'danger' : 'warning'}>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-        <strong>
-          {state.kind === 'expired'
-            ? `Xác thực danh tính (eKYC) đã hết hạn ngày ${date}`
-            : `eKYC sẽ hết hạn ngày ${date} (còn ${state.daysLeft} ngày)`}
-        </strong>
-        <span style={{ fontSize: '0.9rem' }}>
-          {state.kind === 'expired'
-            ? 'Tin đăng của bạn đang tạm ngưng bán và bạn chưa đăng được tin mới. Làm lại eKYC với đúng CCCD đã đăng ký; sau khi KTV duyệt, tin sẽ tự hiện lại trên chợ.'
-            : 'Sau ngày này tin đăng sẽ tạm ngưng bán cho tới khi bạn làm lại eKYC. Hãy làm lại sớm để không bị gián đoạn.'}
-        </span>
-        <div>
-          <Button variant={state.kind === 'expired' ? 'primary' : 'outline'} onClick={onRenew} isLoading={isLoading}>
-            Làm lại eKYC
-          </Button>
-        </div>
-      </div>
-    </Alert>
+    <div className={`og-notice og-notice--${state.kind === 'expired' ? 'danger' : 'warning'}`} role="alert">
+      <Icon name="shield" size={18} />
+      <p>
+        <strong>{state.kind === 'expired' ? `Xác minh danh tính đã hết hạn ngày ${date}.` : `Xác minh danh tính hết hạn ngày ${date}, còn ${state.daysLeft} ngày.`}</strong>{' '}
+        {state.kind === 'expired' ? 'Tin đăng đang tạm ngưng bán. Làm lại với đúng CCCD đã đăng ký, tin sẽ hiện lại sau khi được duyệt.' : 'Sau ngày này tin đăng tạm ngưng bán cho tới khi bạn làm lại.'}
+      </p>
+      <Button size="sm" variant={state.kind === 'expired' ? 'primary' : 'outline'} onClick={onRenew} isLoading={isLoading}>Xác minh lại</Button>
+    </div>
   );
 };

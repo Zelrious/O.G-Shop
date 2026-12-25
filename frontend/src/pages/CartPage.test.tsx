@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../features/auth/context';
 import type { AuthContextType, UserPrincipal } from '../features/auth/types';
@@ -34,6 +34,8 @@ vi.mock('../features/cart/cartApi', async () => {
     },
   };
 });
+
+const ShowSearch = () => <p data-testid="checkout-search">{useLocation().search}</p>;
 
 function makeUser(userId: number, email: string): UserPrincipal {
   return {
@@ -449,6 +451,37 @@ describe('CartPage & CartContext (UC23 DB-Backed Persistent Cart Sync)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('cart-price-changed-101')).toHaveTextContent('Giá đã thay đổi');
     });
+  });
+
+  it('uses the agreed price for one item, falls back to the listed price from two, and passes the offer to checkout', async () => {
+    const offered = { listedPrice: 2000000, agreedPrice: 1700000, acceptedOfferId: 77 };
+    vi.mocked(cartApi.getCart).mockResolvedValue(makeServerCart(11, [makeServerItem({ ...offered, quantity: 2 })], 1));
+    vi.mocked(cartApi.updateItemQuantity).mockResolvedValue(makeServerCart(11, [makeServerItem({ ...offered, quantity: 1 })], 2));
+    render(
+      <MemoryRouter initialEntries={['/cart']}>
+        <AuthContext.Provider value={makeAuth(makeUser(11, 'a@ogshop.test'))}>
+          <CartProvider>
+            <Routes>
+              <Route path="/cart" element={<CartPage />} />
+              <Route path="/checkout" element={<ShowSearch />} />
+            </Routes>
+          </CartProvider>
+        </AuthContext.Provider>
+      </MemoryRouter>
+    );
+
+    expect(await screen.findByTestId('cart-offer-single-101')).toHaveTextContent('chỉ áp dụng khi mua 1 món');
+    await waitFor(() => expect(screen.getByTestId('cart-reference-total')).toHaveTextContent('4,000,000'));
+    expect(screen.queryByText('Giá của bạn')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Giảm về 1' }));
+    expect(await screen.findByText('Giá của bạn')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('cart-reference-total')).toHaveTextContent('1,700,000'));
+    expect(screen.queryByTestId('cart-price-changed-101')).not.toBeInTheDocument();
+
+    await waitFor(() => expect(screen.getByTestId('cart-checkout-btn')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('cart-checkout-btn'));
+    expect(await screen.findByTestId('checkout-search')).toHaveTextContent('?productId=101&offerId=77');
   });
 
   it('hides Buyer A cart immediately on render when switching to Buyer B while B is still loading', async () => {

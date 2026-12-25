@@ -71,6 +71,7 @@
   border: 1px solid transparent;
   border-radius: 10px;
   background: var(--og-color-bg-subtle);
+  color: var(--og-text-primary);
 }
 
 .og-lawful-nav .og-lawful-close {
@@ -175,7 +176,7 @@
 .og-lawful-register .og-input[aria-invalid='true'] {
   border-color: var(--og-color-danger, #dc2626);
   border-width: 1.5px;
-  background: #fffafa;
+  background: var(--og-bg-surface);
 }
 
 .og-lawful-register .og-alert {
@@ -346,6 +347,8 @@
 
 @media (max-width: 820px) {
   .og-lawful-register { padding: 24px 16px; }
+  /* Logo đã nằm ở dải thẻ phía trên biểu mẫu. */
+  .og-lawful-nav .og-lawful-brand { visibility: hidden; }
 
   .og-lawful-card {
     width: min(100%, 620px);
@@ -381,20 +384,9 @@
   font-size: 14px;
   font-weight: 600;
 }
-:root:not([data-theme='dark']) .og-lawful-register {
-  --og-auth-border-secondary: #b6c1b8;
-  --og-color-bg: #f3f5f4;
-  --og-color-bg-subtle: #f5f2ea;
-  --og-color-border: #b6c1b8;
-  --og-color-border-strong: #b6c1b8;
-  --og-color-text-primary: #101712;
-  --og-color-text-secondary: #58675f;
-  --og-color-primary: #1a4d2e;
-  --og-color-primary-fill: #1a4d2e;
-}
-
-[data-theme='dark'] .og-lawful-register {
-  --og-auth-border-secondary: var(--og-color-border-strong);
+.og-lawful-register {
+  --og-auth-border-secondary: var(--og-border-strong);
+  color: var(--og-text-primary);
 }
 
 .og-seller-prompt-illus {
@@ -414,7 +406,8 @@
   height: 56px;
   margin: 0 auto;
   border-radius: 16px;
-  background: #e8f4ec;
+  background: var(--og-brand-soft);
+  color: var(--og-brand-text);
 }
 
 .og-lawful-forgot-row {
@@ -534,10 +527,6 @@
   }
 }
 
-:root:not([data-theme='dark']) .og-lawful-register[data-screen='confirm'] {
-  --og-color-bg-subtle: #fbf9f4;
-}
-
 .og-lawful-register .og-form-group { margin: 0; }
 
 .og-lawful-register .og-label {
@@ -565,34 +554,34 @@
   font: inherit;
   font-weight: 600;
 }
-/* ---- Trạng thái sai thông tin theo Figma v3 (đăng nhập + đăng ký) ---- */
-.og-lawful-register:not([data-screen^='forgot']) {
-  --og-err: #b3261e;
-  --og-err-bg: #fbe6e3;
+/* ---- Trạng thái sai thông tin theo Figma v3 (đăng nhập, đăng ký, quên mật khẩu) ---- */
+.og-lawful-register {
+  --og-err: var(--og-state-danger);
+  --og-err-bg: var(--og-state-danger-bg);
 }
-.og-lawful-register:not([data-screen^='forgot']) .og-alert--danger {
+.og-lawful-register .og-alert--danger {
   gap: 10px;
   padding: 12px 14px;
   border: 0;
   background: var(--og-err-bg);
-  color: #14231b;
+  color: var(--og-text-primary);
   font-size: 14px;
   line-height: 22px;
 }
-.og-lawful-register:not([data-screen^='forgot']) .og-alert--danger > span { display: inline-flex; padding-top: 2px; color: var(--og-err); }
+.og-lawful-register .og-alert--danger > span { display: inline-flex; padding-top: 2px; color: var(--og-err); }
 /* Viền 1px + bóng 1px = 2px, để ô không xê dịch khi báo lỗi. */
-.og-lawful-register:not([data-screen^='forgot']) .og-input[aria-invalid='true'],
-.og-lawful-register:not([data-screen^='forgot']) [data-checked] .og-input:required:enabled:placeholder-shown {
+.og-lawful-register .og-input[aria-invalid='true'],
+.og-lawful-register [data-checked] .og-input:required:enabled:placeholder-shown {
   border: 1px solid var(--og-err);
   box-shadow: 0 0 0 1px var(--og-err);
   background-color: var(--og-color-surface);
 }
-.og-lawful-register:not([data-screen^='forgot']) [data-checked] .og-bank-combobox-trigger:has(input:required) {
+.og-lawful-register [data-checked] .og-bank-combobox-trigger:has(input:required) {
   border-color: var(--og-err) !important;
   box-shadow: 0 0 0 1px var(--og-err) !important;
 }
-.og-lawful-register:not([data-screen^='forgot']) .og-otp-field--invalid .og-otp-box {
+.og-lawful-register .og-otp-field--invalid .og-otp-box {
   border: 2px solid var(--og-err);
   color: var(--og-err);
 }
-.og-lawful-register:not([data-screen^='forgot']) .og-otp-field--invalid .og-otp-char { color: var(--og-err); }
+.og-lawful-register .og-otp-field--invalid .og-otp-char { color: var(--og-err); }

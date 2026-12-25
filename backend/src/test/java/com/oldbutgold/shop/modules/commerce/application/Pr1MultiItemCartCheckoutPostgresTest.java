@@ -71,6 +71,15 @@ class Pr1MultiItemCartCheckoutPostgresTest {
     private OrderManagementService orderManagementService;
 
     @Autowired
+    private CartService cartService;
+
+    @Autowired
+    private com.oldbutgold.shop.modules.communication.application.ChatService chatService;
+
+    @Autowired
+    private com.oldbutgold.shop.modules.communication.application.OfferService offerService;
+
+    @Autowired
     private MockMvc mockMvc;
 
     @Autowired
@@ -284,6 +293,48 @@ class Pr1MultiItemCartCheckoutPostgresTest {
         assertThat(exec.response().orders()).hasSize(1);
         assertThat(exec.response().orders().getFirst().items()).hasSize(2);
         assertThat(exec.response().expectedTotal()).isEqualByComparingTo("430000");
+    }
+
+    @Test
+    @DisplayName("TASK-0160: cart shows the agreed price for one item and group checkout charges it")
+    void acceptedOfferPriceFlowsFromCartToGroupOrder() {
+        Long offered = createActiveUc83Product(sellerA, "PR1 Offered", new BigDecimal("200000"), 3, true, false, "CARRIER");
+        Long plain = createActiveUc83Product(sellerA, "PR1 Plain", new BigDecimal("150000"), 2, true, false, "CARRIER");
+        Long cartBuyer = Row65PostgresFixtureHelper.createTestUser(jdbcTemplate, "pr1_offer_buyer");
+        Row65PostgresFixtureHelper.grantRole(jdbcTemplate, cartBuyer, "BUYER");
+        long conversation = chatService.start(cartBuyer, new com.oldbutgold.shop.modules.communication.api.ChatDtos.Start(offered, null)).conversation().id();
+        var offer = offerService.propose(cartBuyer, conversation, new com.oldbutgold.shop.modules.communication.api.ChatDtos.Proposal(UUID.randomUUID(), new BigDecimal("170000"), null));
+        offerService.decide(sellerA, offer.id(), new com.oldbutgold.shop.modules.communication.api.ChatDtos.Decide(
+                UUID.randomUUID(), com.oldbutgold.shop.modules.communication.api.ChatDtos.Decision.ACCEPT, offer.version(), null, null));
+
+        cartService.addItem(cartBuyer, new com.oldbutgold.shop.modules.commerce.api.CartDtos.AddCartItemRequest(plain, 1, "PR1-OC1-" + UUID.randomUUID()));
+        var one = cartService.addItem(cartBuyer, new com.oldbutgold.shop.modules.commerce.api.CartDtos.AddCartItemRequest(offered, 1, "PR1-OC2-" + UUID.randomUUID()));
+        var line = one.items().stream().filter(i -> i.productId() == offered).findFirst().orElseThrow();
+        assertThat(line.listedPrice()).isEqualByComparingTo("200000");
+        assertThat(line.agreedPrice()).isEqualByComparingTo("170000");
+        assertThat(line.acceptedOfferId()).isEqualTo(offer.id());
+        assertThat(one.items().stream().filter(i -> i.productId() == plain).findFirst().orElseThrow().agreedPrice()).isNull();
+        assertThat(one.referenceTotalAmount()).isEqualByComparingTo("320000");
+
+        // Từ 2 món thì tổng tính lại theo giá niêm yết.
+        var two = cartService.addItem(cartBuyer, new com.oldbutgold.shop.modules.commerce.api.CartDtos.AddCartItemRequest(offered, 1, "PR1-OC3-" + UUID.randomUUID()));
+        assertThat(two.referenceTotalAmount()).isEqualByComparingTo("550000");
+
+        var preview = groupCheckoutService.previewCheckout(cartBuyer, new GroupCheckoutPreviewRequest("CARRIER", "GHN", null, 0L, List.of(
+                new GroupCheckoutPreviewItemRequest(offered, 1, offer.id(), new BigDecimal("170000"), true),
+                new GroupCheckoutPreviewItemRequest(plain, 1, null, new BigDecimal("150000"), true))));
+        assertThat(preview.canCheckout()).isTrue();
+        assertThat(preview.requiresReconfirmation()).isFalse();
+        assertThat(preview.paymentGroups().getFirst().groupSubtotal()).isEqualByComparingTo("320000");
+
+        var exec = groupCheckoutService.executeCheckout(cartBuyer, new GroupCheckoutRequest(
+                "PR1-OFFER-" + UUID.randomUUID(), DEFAULT_ADDRESS, "CARRIER", "GHN", "VNPAY", null, 0L,
+                List.of(new GroupCheckoutItemRequest(offered, 1, offer.id()), new GroupCheckoutItemRequest(plain, 1, null))));
+        assertThat(exec.response().orders()).hasSize(1);
+        assertThat(exec.response().expectedTotal()).isEqualByComparingTo("350000");
+
+        // Giá đã dùng cho một đơn thì giỏ trở lại giá niêm yết.
+        assertThat(cartService.getCart(cartBuyer).items()).allSatisfy(i -> assertThat(i.agreedPrice()).isNull());
     }
 
     @Test

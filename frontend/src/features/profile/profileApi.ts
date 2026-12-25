@@ -47,12 +47,13 @@ export const profileApi = {
     return parseResponse<UserProfile>(res);
   },
 
+  /** Chỉ gửi họ tên: máy chủ từ chối trường lạ, số điện thoại phải đổi qua luồng xác thực riêng. */
   async updateProfileWithAvatar(
-    payload: { fullName: string; phoneNumber?: string },
+    payload: { fullName: string },
     avatarFile: File
   ): Promise<UserProfile> {
     const formData = new FormData();
-    const profileBlob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+    const profileBlob = new Blob([JSON.stringify({ fullName: payload.fullName })], { type: 'application/json' });
     formData.append('profile', profileBlob);
     formData.append('avatar', avatarFile);
 

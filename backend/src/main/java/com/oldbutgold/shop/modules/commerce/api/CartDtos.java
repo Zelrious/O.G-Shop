@@ -19,6 +19,9 @@ public final class CartDtos {
             long productId,
             String title,
             BigDecimal listedPrice,
+            /** Giá Người bán đã chấp nhận cho Người mua này, chỉ áp cho 1 món; null khi không có. */
+            BigDecimal agreedPrice,
+            Long acceptedOfferId,
             int quantity,
             int quantityAvailable,
             Boolean returnAllowed,

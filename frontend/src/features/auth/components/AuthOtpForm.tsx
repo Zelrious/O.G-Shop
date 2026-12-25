@@ -104,7 +104,7 @@ export function AuthOtpForm({ challenge, onChange, onVerify, onCancel, genericNo
         </Button>
       </form>
 
-      <div role="timer" aria-live="off" className="og-otp-timer-notice" style={{ marginTop: '12px', fontSize: '0.88rem', color: 'var(--og-color-text-secondary)', textAlign: 'center' }}>
+      <div role="timer" aria-live="off" className="og-otp-timer-notice" style={{ marginTop: '12px', color: 'var(--og-color-text-secondary)', textAlign: 'center' }}>
         {wait ? `Có thể gửi lại sau ${wait} giây.` : 'Bạn có thể gửi lại mã.'}
       </div>
 

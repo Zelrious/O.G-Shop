@@ -1,8 +1,30 @@
-.og-checkout-columns { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; align-items: start; }
-.og-checkout-columns > div { min-width: 0; }
-.og-checkout-address-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-.og-checkout-page h1, .og-checkout-page h2 { overflow-wrap: anywhere; }
-@media (max-width: 760px) {
-  .og-checkout-columns, .og-checkout-address-fields { grid-template-columns: minmax(0, 1fr); }
-  .og-checkout-page { padding-inline: 0 !important; }
+/* Đặt hàng, thanh toán và kết quả thanh toán (Figma: 06 Người mua). */
+.og-buy { display: grid; gap: 24px; }
+.og-buy > *, .og-buy__cols > * { min-width: 0; }
+.og-buy__cols { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: start; gap: 32px; }
+.og-buy__main { display: grid; gap: 20px; }
+.og-buy__main > * { min-width: 0; }
+.og-buy__total { position: sticky; top: 92px; display: grid; gap: 16px; }
+.og-buy__total p, .og-buy__note { margin: 0; color: var(--og-text-secondary); font-size: 13px; line-height: 19px; }
+.og-buy__code { display: flex; gap: 8px; }
+.og-buy__code .og-input { flex: 1; min-width: 0; }
+.og-buy__error { margin: 0; color: var(--og-state-danger); font-size: 13px; }
+.og-buy__stack { display: grid; gap: 12px; }
+.og-buy__stack p { margin: 0; }
+.og-buy .og-form__row--2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.og-buy__order + .og-buy__order { padding-top: 20px; border-top: 1px solid var(--og-border-default); }
+.og-buy__order { display: grid; gap: 12px; }
+.og-buy__qr { display: grid; justify-items: center; gap: 8px; }
+.og-buy__qr img { width: 220px; height: 220px; padding: 12px; border-radius: 8px; background: #fff; object-fit: contain; }
+.og-buy__copy { display: inline-flex; align-items: center; gap: 8px; }
+
+.og-result { display: grid; justify-items: start; gap: 24px; width: 100%; max-width: 900px; margin: 0 auto; }
+.og-result > p { margin: 0; color: var(--og-text-secondary); font-size: 16px; line-height: 26px; }
+.og-result > .og-panel, .og-result > .og-notice { width: 100%; box-sizing: border-box; }
+
+@media (max-width: 1080px) { .og-buy__cols { grid-template-columns: minmax(0, 1fr); } .og-buy__total { position: static; } }
+@media (max-width: 600px) {
+  .og-buy .og-form__row, .og-buy .og-form__row--2 { grid-template-columns: minmax(0, 1fr); }
+  .og-result .og-store__actions { width: 100%; }
+  .og-result .og-store__actions .og-button { flex: 1 1 100%; }
 }
