@@ -4,7 +4,7 @@ import { useAuth } from '../features/auth';
 import { Button } from '../shared/components';
 import { Icon } from '../shared/components/Icon/Icon';
 import { ThemeContext } from '../shared/context/themeContext';
-import { ACCOUNT_ITEMS } from '../shared/layout/accountNav';
+import { accountItems } from '../shared/layout/accountNav';
 import { initials } from '../shared/utils/initials';
 
 /** Trang mục lục khu tài khoản trên điện thoại, nơi không có menu bên. */
@@ -27,7 +27,7 @@ export function AccountHubPage() {
         <Icon name="chevron" size={18} />
       </Link>
       <ul className="og-account-list">
-        {ACCOUNT_ITEMS.map((item) => (
+        {accountItems(user.roles).map((item) => (
           <li key={item.to}><Link to={item.to}><Icon name={item.icon} size={20} />{item.label}<Icon name="chevron" size={18} /></Link></li>
         ))}
         {theme && (

@@ -26,6 +26,8 @@ public class ChatRepository {
         +" AND x.message_id>p.cleared_through_message_id AND NOT (x.sender_id<>? AND "+hiddenFromRecipient("x")+"))) ";
     /** Điều kiện tin nằm sau mốc đã xóa của người xem; tham số: conversation, actor. */
     private static final String AFTER_CLEARED=" AND message_id>COALESCE((SELECT p.cleared_through_message_id FROM public.conversation_user_preferences p WHERE p.conversation_id=? AND p.user_id=?),0)";
+    /** Hội thoại đang hiện trong hộp thư của {@code actor}, tức chưa xóa hoặc đã có tin mới. */
+    public boolean listed(long actor,long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM public.conversations c"+PREFERENCE+" WHERE c.conversation_id=? AND "+LISTED+")",Boolean.class,actor,id,actor));}
     public boolean pinned(long actor,long id){return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM public.conversation_user_preferences WHERE user_id=? AND conversation_id=? AND pinned_at IS NOT NULL)",Boolean.class,actor,id));}
     public long pinnedCount(long actor){return jdbc.queryForObject("SELECT count(*) FROM public.conversation_user_preferences WHERE user_id=? AND pinned_at IS NOT NULL",Long.class,actor);}
     /** Tuần tự hóa các lệnh ghim của một người để không vượt giới hạn khi gửi đồng thời. */

@@ -97,6 +97,15 @@ class ChatOfferPostgresTest {
         chat.clear(buyer,conversation);assertThat(listed(buyer)).isEmpty();
         chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Hello",null));assertThat(listed(buyer)).containsExactly(conversation);
     }
+    @Test void clearedConversationCannotTakeAPinSlotUntilANewMessage(){
+        chat.send(buyer,conversation,new Send(UUID.randomUUID(),"Tin cu",null));
+        chat.clear(buyer,conversation);
+        assertThatThrownBy(()->chat.pin(buyer,conversation,true)).isInstanceOfSatisfying(CommunicationException.class,e->assertThat(e.code()).isEqualTo("CHAT_CONVERSATION_CLEARED"));
+        assertThat(id("SELECT count(*) FROM public.conversation_user_preferences WHERE user_id=? AND pinned_at IS NOT NULL",buyer)).isZero();
+        chat.pin(buyer,conversation,false);chat.pin(seller,conversation,true);
+        chat.send(seller,conversation,new Send(UUID.randomUUID(),"Tin moi",null));
+        chat.pin(buyer,conversation,true);assertThat(chat.detail(buyer,conversation,null,50).conversation().pinned()).isTrue();
+    }
     @Test void pinnedConversationsComeFirstForTheirOwnerAndAreLimited()throws Exception{
         var others=new ArrayList<Long>();for(int i=0;i<5;i++)others.add(anotherConversation());
         for(long c:others)chat.send(buyer,c,new Send(UUID.randomUUID(),"Hello",null));

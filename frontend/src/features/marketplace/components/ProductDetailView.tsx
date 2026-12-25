@@ -220,7 +220,7 @@ export function ProductDetailView({ product }: { product: ProductDetail }) {
         {product.sellerSuspended && <p role="status" className="og-notice og-notice--warning og-detail__state"><Icon name="info" /><span>Người bán đang tạm ngưng bán để xác thực lại danh tính. Bạn chưa thể mua hoặc thêm món này vào giỏ lúc này.</span></p>}
 
         {!agreedPrice && (
-          <OfferPanel key={product.productId} price={product.listedPrice} disabled={soldOut} onSend={(offerPrice) => withLogin('gửi đề nghị giá', () => openChat({ productId: product.productId, offer: true, offerPrice }))} />
+          <OfferPanel key={product.productId} price={product.listedPrice} disabled={cannotBuy} onSend={(offerPrice) => withLogin('gửi đề nghị giá', () => openChat({ productId: product.productId, offer: true, offerPrice }))} />
         )}
 
         {!cannotBuy && (

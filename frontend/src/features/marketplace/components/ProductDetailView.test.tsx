@@ -55,6 +55,7 @@ describe('TASK-0158 seller suspended while re-verifying identity', () => {
     expect(await screen.findByText(/Người bán đang tạm ngưng bán để xác thực lại danh tính/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Thêm vào giỏ' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Mua ngay' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Gửi đề nghị' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Thêm vào giỏ' }));
     expect(cartApi.addItem).not.toHaveBeenCalled();
   });

@@ -157,7 +157,7 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
   };
   const editFailed = (item: OutboxItem) => {
     if (!selectedId) return;
-    const text = draft.trim() ? item.text + '\n' + draft : item.text;
+    const text = [item.text, draft].filter(part => part.trim()).join('\n');
     drafts.current.set(selectedId, text); setDraft(text);
     if (item.file) { files.current.set(selectedId, item.file); setFile(item.file); }
     removeFromOutbox(memory, selectedId, item.id);
@@ -176,7 +176,8 @@ export function ConversationWorkspace({ compact = false, initialQuery = '', isAc
     try {
       await chatApi.clear(deleteTarget.id);
       drafts.current.delete(deleteTarget.id); files.current.delete(deleteTarget.id);
-      for (const item of outboxItems(memory, deleteTarget.id)) if (item.status === 'failed') removeFromOutbox(memory, deleteTarget.id, item.id);
+      // Tin đã gửi cũng phải bỏ, nếu không nó hiện lại khi mở hội thoại trống; tin đang gửi thì giữ vì sẽ tới sau mốc xóa.
+      for (const item of outboxItems(memory, deleteTarget.id)) if (item.status !== 'sending') removeFromOutbox(memory, deleteTarget.id, item.id);
       setDeleteTarget(null);
       if (selected.current === deleteTarget.id) setParams({});
       refreshThread();

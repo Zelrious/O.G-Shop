@@ -307,8 +307,10 @@ public class ChatService {
     /** Số hội thoại tối đa một người được ghim. */
     public static final int MAX_PINNED=5;
     @Transactional public void pin(long actor,long id,boolean pinned){
-        owned(actor,id,false);
+        // Khóa hội thoại khi ghim để không chen với lệnh xóa đang chạy.
+        owned(actor,id,pinned);
         if(!pinned){repository.unpin(actor,id);return;}
+        if(!repository.listed(actor,id))throw problem(409,"CHAT_CONVERSATION_CLEARED","Bạn đã xóa hội thoại này. Hội thoại sẽ hiện lại khi có tin nhắn mới.");
         repository.lockPins(actor);
         if(repository.pinned(actor,id))return;
         if(repository.pinnedCount(actor)>=MAX_PINNED)throw problem(409,"CHAT_PIN_LIMIT","Bạn chỉ ghim được tối đa "+MAX_PINNED+" hội thoại. Hãy bỏ ghim một hội thoại khác.");

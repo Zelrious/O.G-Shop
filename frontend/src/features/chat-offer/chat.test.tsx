@@ -11,7 +11,7 @@ import { chatApi, ChatApiError, type ChatDetail, type ChatOffer, type ChatMessag
 import { notificationTarget } from '../notifications/notificationApi';
 const actor = vi.hoisted(() => ({ userId: 1, roles: ['BUYER'] }));
 vi.mock('../auth', () => ({ useAuth: () => ({ user: actor }) }));
-vi.mock('./chatApi', async original => ({ ...await original<typeof import('./chatApi')>(), chatApi: { list: vi.fn(), detail: vi.fn(), start: vi.fn(), send: vi.fn(), read: vi.fn(), propose: vi.fn(), decide: vi.fn(), mediaBlob: vi.fn(), blocks: vi.fn(), searchBuyers: vi.fn(), block: vi.fn(), reportMessage: vi.fn(), pin: vi.fn(), clear: vi.fn() } }));
+vi.mock('./chatApi', async original => ({ ...await original<typeof import('./chatApi')>(), chatApi: { list: vi.fn(), detail: vi.fn(), start: vi.fn(), send: vi.fn(), media: vi.fn(), read: vi.fn(), propose: vi.fn(), decide: vi.fn(), mediaBlob: vi.fn(), blocks: vi.fn(), searchBuyers: vi.fn(), block: vi.fn(), reportMessage: vi.fn(), pin: vi.fn(), clear: vi.fn() } }));
 const offer: ChatOffer = { id: 9, conversationId: 3, proposerId: 1, parentId: null, price: 80000, status: 'PENDING', createdAt: '2026-10-12T01:00:00Z', expiresAt: null, respondedAt: null, respondedBy: null, version: 2, productVersion: 7, orderId: null, buyerFee: 0, sellerFee: 8000, allowedActions: ['ACCEPT', 'COUNTER', 'REJECT'], canCheckout: false };
 const detail: ChatDetail = { conversation: { id: 3, buyerId: 1, sellerId: 2, productId: 10, title: 'Máy ảnh', thumbnail: null, partnerName: 'Lan', role: 'BUYER', lastActivity: '2026-10-12T01:00:00Z', preview: '', unread: 0, blocked: false }, product: { id: 10, sellerId: 2, title: 'Máy ảnh', price: 100000, thumbnail: null, status: 'ACTIVE', version: 7, revisionId: 10, available: 1, returnAllowed: true, requiresEkyc: false, deleted: false }, messages: { items: [], nextBefore: null }, offers: [], peerReadMessageId: 0, canSend: true, canOffer: true, restrictionReason: null, quota: { images: 0, videos: 0, bytes: 0, maxImages: 5, maxVideos: 1, maxBytes: 47185920, date: '2026-10-12' }, serverTime: '2026-10-12T01:00:00Z' };
 const image: ChatMessage = { id: 5, senderId: 2, type: 'IMAGE', content: '', createdAt: detail.serverTime, replyTo: null, offerId: null, media: { mime: 'image/png', bytes: 100, duration: null, available: true } };
@@ -430,6 +430,35 @@ describe('Negotiation and private chat', () => {
     await waitFor(() => expect(chatApi.clear).toHaveBeenCalledWith(3));
     expect(await screen.findByText('Chọn cuộc trò chuyện')).toBeInTheDocument();
     expect(await screen.findByText('Bắt đầu cuộc trò chuyện')).toBeInTheDocument();
+  });
+
+  it('does not bring back a sent bubble when the conversation is deleted before the next poll', async () => {
+    vi.mocked(chatApi.clear).mockResolvedValue();
+    vi.mocked(chatApi.send).mockResolvedValue({ ...image, id: 77, senderId: 1, type: 'TEXT', content: 'Tin vừa gửi', media: null });
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Soạn tin nhắn' }), { target: { value: 'Tin vừa gửi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+    await waitFor(() => expect(chatApi.send).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText('Tin vừa gửi')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tùy chọn hội thoại với Lan: Máy ảnh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa hội thoại' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Xóa hội thoại' }));
+    expect(await screen.findByText('Chọn cuộc trò chuyện')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Máy ảnh'));
+    expect(await screen.findByRole('textbox', { name: 'Soạn tin nhắn' })).toBeInTheDocument();
+    expect(screen.queryByText('Tin vừa gửi')).not.toBeInTheDocument();
+  });
+
+  it('puts a failed photo without caption back into the editor without a leading blank line', async () => {
+    vi.mocked(chatApi.media).mockRejectedValue(new Error('Chưa gửi được'));
+    render(<MemoryRouter initialEntries={['/messages?conversationId=3']}><MessagesPage /></MemoryRouter>);
+    const editor = await screen.findByRole('textbox', { name: 'Soạn tin nhắn' });
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi' }));
+    await screen.findByText('Chưa gửi được');
+    fireEvent.change(editor, { target: { value: 'Ảnh mặt sau' } });
+    fireEvent.click(screen.getByRole('button', { name: /^(Sửa|Chỉnh sửa)/ }));
+    expect(editor).toHaveValue('Ảnh mặt sau');
   });
 
   it('allows a pure BUYER to manage BlockedBuyersPage and blocks staff (KTV) without calling API', async () => {
